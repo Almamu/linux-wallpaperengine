@@ -93,6 +93,8 @@ struct ImageAnimationLayer {
     UserSettingUniquePtr visible;
     UserSettingUniquePtr blend;
     UserSettingUniquePtr animation;
+    /** additive layers add their motion (offset from their first frame) on top of the layers below */
+    bool additive = false;
 };
 
 struct ImageData {
