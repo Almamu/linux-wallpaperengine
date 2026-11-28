@@ -732,9 +732,20 @@ void CImage::updatePuppetAnimation () {
 	return;
     }
 
-    // pick the animation from the first visible animation layer, defaulting to the first animation available
-    const PuppetAnimation* animation = &this->m_puppetAnimations.front ();
-    float rate = 1.0f;
+    const size_t boneCount = this->m_puppetBones.size ();
+    const auto usable = [boneCount] (const PuppetAnimation& animation) {
+	return animation.tracks.size () == boneCount && !animation.tracks.front ().empty ();
+    };
+
+    // Wallpaper Engine plays every visible animation layer at once: normal layers blend towards
+    // their pose by the layer's weight, additive ones add their motion on top (e.g. blinking on
+    // top of breathing). Motion is measured against each animation's first frame, which uses the
+    // same angle and scale conventions as the keyframes (decomposing the bind matrices doesn't:
+    // mirrored bones would turn into 180° rotations). The pose starts from the first frame of
+    // the first playing animation, which normally equals the bind pose.
+    std::vector<PuppetAnimationFrame> pose;
+
+    bool animated = false;
     for (const auto& layer : this->getImage ().animationLayers) {
 	if (!layer->visible->value->getBool ()) {
 	    continue;
@@ -745,41 +756,50 @@ void CImage::updatePuppetAnimation () {
 	    this->m_puppetAnimations.begin (), this->m_puppetAnimations.end (),
 	    [animationId] (const PuppetAnimation& cur) { return cur.id == animationId; }
 	);
-	if (match == this->m_puppetAnimations.end ()) {
+	if (match == this->m_puppetAnimations.end () || !usable (*match)) {
 	    continue;
 	}
 
-	animation = &*match;
-	rate = layer->rate->value->getFloat ();
-	break;
+	if (pose.empty ()) {
+	    pose.resize (boneCount);
+	    for (size_t bone = 0; bone < boneCount; bone++) {
+		pose[bone] = match->tracks[bone].front ();
+	    }
+	}
+
+	const float weight = std::clamp (layer->blend->value->getFloat (), 0.0f, 1.0f);
+	const float framePosition = this->puppetFramePosition (*match, layer->rate->value->getFloat ());
+	for (size_t bone = 0; bone < boneCount; bone++) {
+	    const auto sample = this->samplePuppetPose (*match, framePosition, bone);
+	    if (layer->additive) {
+		const auto& rest = match->tracks[bone].front ();
+		pose[bone].position += (sample.position - rest.position) * weight;
+		pose[bone].rotation += (sample.rotation - rest.rotation) * weight;
+		pose[bone].scale += (sample.scale - rest.scale) * weight;
+	    } else {
+		pose[bone].position = glm::mix (pose[bone].position, sample.position, weight);
+		pose[bone].rotation = glm::mix (pose[bone].rotation, sample.rotation, weight);
+		pose[bone].scale = glm::mix (pose[bone].scale, sample.scale, weight);
+	    }
+	}
+	animated = true;
     }
 
-    const size_t boneCount = this->m_puppetBones.size ();
-    if (animation->tracks.size () != boneCount || animation->tracks.front ().empty ()) {
-	return;
-    }
-
-    const size_t sampleCount = animation->tracks.front ().size ();
-    const auto span = static_cast<float> (sampleCount - 1);
-    float framePosition = this->getScene ().getTime () * animation->fps * rate;
-    if (span <= 0.0f) {
-	framePosition = 0.0f;
-    } else if (animation->loop) {
-	framePosition = std::fmod (framePosition, span);
-	if (framePosition < 0.0f) {
-	    framePosition += span;
+    // no usable layer: play the first animation, as before
+    if (!animated) {
+	const auto& animation = this->m_puppetAnimations.front ();
+	if (!usable (animation)) {
+	    return;
 	}
-    } else if (animation->mirror) {
-	framePosition = std::fmod (std::abs (framePosition), span * 2.0f);
-	if (framePosition > span) {
-	    framePosition = span * 2.0f - framePosition;
+	const float framePosition = this->puppetFramePosition (animation, 1.0f);
+	pose.resize (boneCount);
+	for (size_t bone = 0; bone < boneCount; bone++) {
+	    pose[bone] = this->samplePuppetPose (animation, framePosition, bone);
 	}
-    } else {
-	framePosition = std::clamp (framePosition, 0.0f, span);
     }
 
     std::vector<glm::mat4> skin (boneCount);
-    this->evaluatePuppetSkin (*animation, framePosition, skin);
+    this->puppetSkinFromPose (pose, skin);
 
     this->m_puppetSkinnedPositions.resize (this->m_puppetRawPositions.size ());
     const size_t vertexCount = this->m_puppetRawPositions.size () / 3;
@@ -817,36 +837,65 @@ void CImage::updatePuppetAnimation () {
     this->updatePuppetPositionBuffer (this->m_puppetSize, this->m_puppetSkinnedPositions);
 }
 
-void CImage::evaluatePuppetSkin (
-    const PuppetAnimation& animation, const float framePosition, std::vector<glm::mat4>& skin
+float CImage::puppetFramePosition (const PuppetAnimation& animation, const float rate) const {
+    const auto span = static_cast<float> (animation.tracks.front ().size () - 1);
+    float framePosition = this->getScene ().getTime () * animation.fps * rate;
+    if (span <= 0.0f) {
+	return 0.0f;
+    }
+    if (animation.loop) {
+	framePosition = std::fmod (framePosition, span);
+	return framePosition < 0.0f ? framePosition + span : framePosition;
+    }
+    if (animation.mirror) {
+	framePosition = std::fmod (std::abs (framePosition), span * 2.0f);
+	return framePosition > span ? span * 2.0f - framePosition : framePosition;
+    }
+    return std::clamp (framePosition, 0.0f, span);
+}
+
+CImage::PuppetAnimationFrame CImage::samplePuppetPose (
+    const PuppetAnimation& animation, const float framePosition, const size_t bone
 ) const {
-    const size_t boneCount = this->m_puppetBones.size ();
-    const size_t sampleCount = animation.tracks.front ().size ();
+    const size_t sampleCount = animation.tracks[bone].size ();
     const auto frame = std::min (static_cast<size_t> (framePosition), sampleCount - 1);
     const size_t nextFrame = std::min (frame + 1, sampleCount - 1);
     const float blend = framePosition - static_cast<float> (frame);
+    const auto& from = animation.tracks[bone][frame];
+    const auto& to = animation.tracks[bone][nextFrame];
+    return { .position = glm::mix (from.position, to.position, blend),
+	     .rotation = glm::mix (from.rotation, to.rotation, blend),
+	     .scale = glm::mix (from.scale, to.scale, blend) };
+}
 
+void CImage::puppetSkinFromPose (const std::vector<PuppetAnimationFrame>& pose, std::vector<glm::mat4>& skin) const {
+    const size_t boneCount = this->m_puppetBones.size ();
     std::vector<glm::mat4> world (boneCount);
     for (size_t index = 0; index < boneCount; index++) {
-	const auto& from = animation.tracks[index][frame];
-	const auto& to = animation.tracks[index][nextFrame];
-	const glm::vec3 position = glm::mix (from.position, to.position, blend);
-	const glm::vec3 rotation = glm::mix (from.rotation, to.rotation, blend);
-	const glm::vec3 scale = glm::mix (from.scale, to.scale, blend);
-
 	// keyframes live in the same space as the bind matrices (frame 0 usually reproduces the
 	// bind pose exactly), so the rotations must not be mirrored here; the y flip for drawing
 	// happens later for the whole mesh
-	glm::mat4 local = glm::translate (glm::mat4 (1.0f), position);
-	local = glm::rotate (local, rotation.z, glm::vec3 (0.0f, 0.0f, 1.0f));
-	local = glm::rotate (local, rotation.y, glm::vec3 (0.0f, 1.0f, 0.0f));
-	local = glm::rotate (local, rotation.x, glm::vec3 (1.0f, 0.0f, 0.0f));
-	local = glm::scale (local, scale);
+	glm::mat4 local = glm::translate (glm::mat4 (1.0f), pose[index].position);
+	local = glm::rotate (local, pose[index].rotation.z, glm::vec3 (0.0f, 0.0f, 1.0f));
+	local = glm::rotate (local, pose[index].rotation.y, glm::vec3 (0.0f, 1.0f, 0.0f));
+	local = glm::rotate (local, pose[index].rotation.x, glm::vec3 (1.0f, 0.0f, 0.0f));
+	local = glm::scale (local, pose[index].scale);
 
 	const int parent = this->m_puppetBones[index].parent;
 	world[index] = parent >= 0 ? world[parent] * local : local;
 	skin[index] = world[index] * this->m_puppetBones[index].inverseBindWorld;
     }
+}
+
+void CImage::evaluatePuppetSkin (
+    const PuppetAnimation& animation, const float framePosition, std::vector<glm::mat4>& skin
+) const {
+    const size_t boneCount = this->m_puppetBones.size ();
+    std::vector<PuppetAnimationFrame> pose (boneCount);
+    for (size_t bone = 0; bone < boneCount; bone++) {
+	pose[bone] = this->samplePuppetPose (animation, framePosition, bone);
+    }
+    this->puppetSkinFromPose (pose, skin);
 }
 
 glm::vec2 CImage::computePuppetCanvasSize (const glm::vec2& size) const {

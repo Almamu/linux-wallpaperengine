@@ -62,15 +62,15 @@ protected:
     void updateScreenSpacePosition ();
 
 private:
-    struct PuppetBone {
-	int parent = -1;
-	glm::mat4 inverseBindWorld = glm::mat4 (1.0f);
-    };
-
     struct PuppetAnimationFrame {
 	glm::vec3 position = {};
 	glm::vec3 rotation = {};
 	glm::vec3 scale = glm::vec3 (1.0f);
+    };
+
+    struct PuppetBone {
+	int parent = -1;
+	glm::mat4 inverseBindWorld = glm::mat4 (1.0f);
     };
 
     struct PuppetAnimation {
@@ -88,6 +88,11 @@ private:
     bool loadPuppetAnimationData (const std::vector<char>& data, size_t mdlsOffset);
     void updatePuppetAnimation ();
     void evaluatePuppetSkin (const PuppetAnimation& animation, float framePosition, std::vector<glm::mat4>& skin) const;
+    [[nodiscard]] float puppetFramePosition (const PuppetAnimation& animation, float rate) const;
+    [[nodiscard]] PuppetAnimationFrame samplePuppetPose (
+	const PuppetAnimation& animation, float framePosition, size_t bone
+    ) const;
+    void puppetSkinFromPose (const std::vector<PuppetAnimationFrame>& pose, std::vector<glm::mat4>& skin) const;
     [[nodiscard]] glm::vec2 computePuppetCanvasSize (const glm::vec2& size) const;
     void updatePuppetPositionBuffer (const glm::vec2& size, const std::vector<GLfloat>& rawPositions);
     void updatePuppetScenePositionBuffer ();
