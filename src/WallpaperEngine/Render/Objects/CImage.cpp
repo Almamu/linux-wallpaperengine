@@ -417,7 +417,8 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	    return value;
 	};
 	const auto plausible = [&readFloatAt] (const PuppetMeshBlock& block, const VertexLayout& layout) {
-	    for (size_t offset = block.headerOffset + meshHeaderSize; offset + layout.stride <= block.headerOffset + meshHeaderSize + block.vertexBytes;
+	    for (size_t offset = block.headerOffset + meshHeaderSize;
+		 offset + layout.stride <= block.headerOffset + meshHeaderSize + block.vertexBytes;
 		 offset += layout.stride) {
 		float weights = 0.0f;
 		for (int component = 0; component < 4; component++) {
@@ -444,7 +445,9 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	    meshBlock.reset ();
 	}
 	if (!meshBlock.has_value ()) {
-	    sLog.error ("Could not find a usable mesh block in ", *this->getImage ().model->puppet, " (", puppetVersion, ")");
+	    sLog.error (
+		"Could not find a usable mesh block in ", *this->getImage ().model->puppet, " (", puppetVersion, ")"
+	    );
 	    return false;
 	}
 	const size_t vertexStride = layout.stride;
@@ -592,9 +595,9 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 	    if (zero != 0 || data[offset + 8] == 0) {
 		continue;
 	    }
-	    const auto* nameEnd = static_cast<const char*> (std::memchr (
-		data.data () + offset + 8, 0, std::min<size_t> (256, data.size () - offset - 8)
-	    ));
+	    const auto* nameEnd = static_cast<const char*> (
+		std::memchr (data.data () + offset + 8, 0, std::min<size_t> (256, data.size () - offset - 8))
+	    );
 	    if (nameEnd == nullptr) {
 		continue;
 	    }
@@ -854,9 +857,8 @@ float CImage::puppetFramePosition (const PuppetAnimation& animation, const float
     return std::clamp (framePosition, 0.0f, span);
 }
 
-CImage::PuppetAnimationFrame CImage::samplePuppetPose (
-    const PuppetAnimation& animation, const float framePosition, const size_t bone
-) const {
+CImage::PuppetAnimationFrame
+CImage::samplePuppetPose (const PuppetAnimation& animation, const float framePosition, const size_t bone) const {
     const size_t sampleCount = animation.tracks[bone].size ();
     const auto frame = std::min (static_cast<size_t> (framePosition), sampleCount - 1);
     const size_t nextFrame = std::min (frame + 1, sampleCount - 1);
@@ -1008,7 +1010,8 @@ void CImage::setupPuppetGeometryCallback (Effects::CPass* pass) const {
 		// a layer without effects draws its first pass straight into the scene with the scene
 		// projection, so it needs scene-space positions instead of canvas ones
 		glBindBuffer (
-		    GL_ARRAY_BUFFER, this->m_puppetDrawsToScene ? this->m_puppetScenePosition : this->m_puppetSpacePosition
+		    GL_ARRAY_BUFFER,
+		    this->m_puppetDrawsToScene ? this->m_puppetScenePosition : this->m_puppetSpacePosition
 		);
 		glVertexAttribPointer (position, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
 	    }

@@ -350,7 +350,7 @@ void CText::uploadQuadVertices () {
     const float verts[] = {
 	// pos        // uv
 	-hx, 0.0f, 0.0f, 0.0f, hx, 0.0f, 1.0f, 0.0f, hx,  sy, 1.0f, 1.0f,
-	-hx, 0.0f, 0.0f, 0.0f, hx, sy,  1.0f, 1.0f, -hx, sy, 0.0f, 1.0f,
+	-hx, 0.0f, 0.0f, 0.0f, hx, sy,   1.0f, 1.0f, -hx, sy, 0.0f, 1.0f,
     };
 
     const bool firstUpload = (m_vao == 0);

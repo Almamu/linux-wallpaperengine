@@ -89,9 +89,8 @@ private:
     void updatePuppetAnimation ();
     void evaluatePuppetSkin (const PuppetAnimation& animation, float framePosition, std::vector<glm::mat4>& skin) const;
     [[nodiscard]] float puppetFramePosition (const PuppetAnimation& animation, float rate) const;
-    [[nodiscard]] PuppetAnimationFrame samplePuppetPose (
-	const PuppetAnimation& animation, float framePosition, size_t bone
-    ) const;
+    [[nodiscard]] PuppetAnimationFrame
+    samplePuppetPose (const PuppetAnimation& animation, float framePosition, size_t bone) const;
     void puppetSkinFromPose (const std::vector<PuppetAnimationFrame>& pose, std::vector<glm::mat4>& skin) const;
     [[nodiscard]] glm::vec2 computePuppetCanvasSize (const glm::vec2& size) const;
     void updatePuppetPositionBuffer (const glm::vec2& size, const std::vector<GLfloat>& rawPositions);
