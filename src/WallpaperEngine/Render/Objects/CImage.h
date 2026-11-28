@@ -90,6 +90,7 @@ private:
     void evaluatePuppetSkin (const PuppetAnimation& animation, float framePosition, std::vector<glm::mat4>& skin) const;
     [[nodiscard]] glm::vec2 computePuppetCanvasSize (const glm::vec2& size) const;
     void updatePuppetPositionBuffer (const glm::vec2& size, const std::vector<GLfloat>& rawPositions);
+    void updatePuppetScenePositionBuffer ();
     void setupPuppetGeometryCallback (Effects::CPass* pass) const;
     ResolvedTransform updateGeometryBuffers ();
     [[nodiscard]] glm::vec2 resolveGeometrySize (float sceneWidth, float sceneHeight, glm::vec3& origin) const;
@@ -110,6 +111,10 @@ private:
     GLuint m_texcoordCopy;
     GLuint m_texcoordPass;
     GLuint m_puppetSpacePosition = GL_NONE;
+    /** the same mesh in scene space, for layers without effects that draw straight into the scene */
+    GLuint m_puppetScenePosition = GL_NONE;
+    bool m_puppetDrawsToScene = false;
+    std::vector<GLfloat> m_puppetCanvasPositions = {};
     GLuint m_puppetTexCoord = GL_NONE;
     GLuint m_puppetIndices = GL_NONE;
     GLsizei m_puppetIndexCount = 0;

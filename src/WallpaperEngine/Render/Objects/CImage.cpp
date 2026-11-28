@@ -203,6 +203,9 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->m_pos.y = scene_height / 2 - this->m_pos.y;
     this->m_pos.z -= scene_width / 2;
     this->m_pos.w = scene_height / 2 - this->m_pos.w;
+    if (this->m_hasPuppetMesh) {
+	this->updatePuppetScenePositionBuffer ();
+    }
 
     // register both FBOs into the scene
     std::ostringstream nameA, nameB;
@@ -352,6 +355,9 @@ CImage::~CImage () {
     glDeleteBuffers (1, &this->m_passSpacePosition);
     glDeleteBuffers (1, &this->m_texcoordCopy);
     glDeleteBuffers (1, &this->m_texcoordPass);
+    if (this->m_puppetScenePosition != GL_NONE) {
+	glDeleteBuffers (1, &this->m_puppetScenePosition);
+    }
     if (this->m_puppetSpacePosition != GL_NONE) {
 	glDeleteBuffers (1, &this->m_puppetSpacePosition);
     }
@@ -398,12 +404,13 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	const BinaryReader reader (std::make_shared<MemoryStream> (std::move (meshBuffer), data.size ()));
 
 	// The vertex layout isn't tied to one version number: MDLV0013/0016 use 52-byte vertices,
-	// MDLV0017/0019/0021/0023 80-byte ones. Take the first layout whose vertices look sane
-	// (bone weights adding up to 1, texture coordinates inside the atlas).
+	// MDLV0017/0019/0021/0023 80-byte ones, and models with format bit 0x10000 carry an extra
+	// float after the position (84 bytes). Take the first layout whose vertices look sane
+	// (bone weights adding up to 1, texture coordinates near the atlas).
 	struct VertexLayout {
 	    size_t stride, boneIndex, boneWeight, uv;
 	};
-	constexpr VertexLayout layouts[] = { { 80, 40, 56, 72 }, { 52, 12, 28, 44 } };
+	constexpr VertexLayout layouts[] = { { 80, 40, 56, 72 }, { 84, 44, 60, 76 }, { 52, 12, 28, 44 } };
 	const auto readFloatAt = [&data] (const size_t offset) {
 	    float value;
 	    std::memcpy (&value, data.data () + offset, sizeof (value));
@@ -418,7 +425,8 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 		}
 		const float u = readFloatAt (offset + layout.uv);
 		const float v = readFloatAt (offset + layout.uv + sizeof (float));
-		if (!(std::abs (weights - 1.0f) < 0.01f) || !(u >= -0.01f && u <= 1.01f) || !(v >= -0.01f && v <= 1.01f)) {
+		// texture coordinates may reach a bit past the atlas edge, so only reject wild values
+		if (!(std::abs (weights - 1.0f) < 0.01f) || !(u >= -1.0f && u <= 2.0f) || !(v >= -1.0f && v <= 2.0f)) {
 		    return false;
 		}
 	    }
@@ -826,12 +834,13 @@ void CImage::evaluatePuppetSkin (
 	const glm::vec3 rotation = glm::mix (from.rotation, to.rotation, blend);
 	const glm::vec3 scale = glm::mix (from.scale, to.scale, blend);
 
-	// rotations are authored in WE's y-down space while the mesh lives in y-up
-	// coordinates: conjugating by the y-flip negates the x and z rotations
+	// keyframes live in the same space as the bind matrices (frame 0 usually reproduces the
+	// bind pose exactly), so the rotations must not be mirrored here; the y flip for drawing
+	// happens later for the whole mesh
 	glm::mat4 local = glm::translate (glm::mat4 (1.0f), position);
-	local = glm::rotate (local, -rotation.z, glm::vec3 (0.0f, 0.0f, 1.0f));
+	local = glm::rotate (local, rotation.z, glm::vec3 (0.0f, 0.0f, 1.0f));
 	local = glm::rotate (local, rotation.y, glm::vec3 (0.0f, 1.0f, 0.0f));
-	local = glm::rotate (local, -rotation.x, glm::vec3 (1.0f, 0.0f, 0.0f));
+	local = glm::rotate (local, rotation.x, glm::vec3 (1.0f, 0.0f, 0.0f));
 	local = glm::scale (local, scale);
 
 	const int parent = this->m_puppetBones[index].parent;
@@ -910,6 +919,33 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const std::vecto
     }
     glBindBuffer (GL_ARRAY_BUFFER, this->m_puppetSpacePosition);
     glBufferData (GL_ARRAY_BUFFER, positions.size () * sizeof (GLfloat), positions.data (), GL_DYNAMIC_DRAW);
+
+    this->m_puppetCanvasPositions = std::move (positions);
+    this->updatePuppetScenePositionBuffer ();
+}
+
+void CImage::updatePuppetScenePositionBuffer () {
+    if (this->m_puppetCanvasPositions.empty () || this->m_size.x <= 0.0f || this->m_size.y <= 0.0f) {
+	return;
+    }
+
+    // map the canvas (0..size, top at y = 0) onto the layer's quad: x runs from m_pos.x to m_pos.z,
+    // y from the top edge m_pos.w to the bottom edge m_pos.y, whatever direction the scene's y axis has
+    const float scaleX = (this->m_pos.z - this->m_pos.x) / this->m_size.x;
+    const float scaleY = (this->m_pos.y - this->m_pos.w) / this->m_size.y;
+    std::vector<GLfloat> scene;
+    scene.reserve (this->m_puppetCanvasPositions.size ());
+    for (size_t index = 0; index + 2 < this->m_puppetCanvasPositions.size (); index += 3) {
+	scene.push_back (this->m_pos.x + this->m_puppetCanvasPositions[index] * scaleX);
+	scene.push_back (this->m_pos.w + this->m_puppetCanvasPositions[index + 1] * scaleY);
+	scene.push_back (0.0f);
+    }
+
+    if (this->m_puppetScenePosition == GL_NONE) {
+	glGenBuffers (1, &this->m_puppetScenePosition);
+    }
+    glBindBuffer (GL_ARRAY_BUFFER, this->m_puppetScenePosition);
+    glBufferData (GL_ARRAY_BUFFER, scene.size () * sizeof (GLfloat), scene.data (), GL_DYNAMIC_DRAW);
 }
 
 void CImage::setupPuppetGeometryCallback (Effects::CPass* pass) const {
@@ -920,7 +956,11 @@ void CImage::setupPuppetGeometryCallback (Effects::CPass* pass) const {
 
 	    if (position >= 0) {
 		glEnableVertexAttribArray (position);
-		glBindBuffer (GL_ARRAY_BUFFER, this->m_puppetSpacePosition);
+		// a layer without effects draws its first pass straight into the scene with the scene
+		// projection, so it needs scene-space positions instead of canvas ones
+		glBindBuffer (
+		    GL_ARRAY_BUFFER, this->m_puppetDrawsToScene ? this->m_puppetScenePosition : this->m_puppetSpacePosition
+		);
 		glVertexAttribPointer (position, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
 	    }
 
@@ -1204,6 +1244,9 @@ void CImage::setupPasses () {
 	    drawTo = this->getScene ().getFBO ();
 	    projection = &this->m_modelViewProjectionScreen;
 	    inverseProjection = &this->m_modelViewProjectionScreenInverse;
+	    if (isFirstPass && this->m_hasPuppetMesh) {
+		this->m_puppetDrawsToScene = true;
+	    }
 	}
 
 	pass->setDestination (drawTo);
@@ -1480,6 +1523,9 @@ CImage::ResolvedTransform CImage::updateGeometryBuffers () {
 
     this->updateScenePosition (origin, size, scale, sceneWidth, sceneHeight);
     this->uploadGeometryBuffers (size);
+    if (this->m_hasPuppetMesh) {
+	this->updatePuppetScenePositionBuffer ();
+    }
     return transform;
 }
 
