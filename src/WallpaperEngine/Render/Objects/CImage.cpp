@@ -379,22 +379,7 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	const std::string puppetVersion
 	    = data.size () >= markerSize ? std::string (data.data (), strlen ("MDLV0021")) : "";
 
-	size_t vertexStride;
-	size_t uvOffset;
-	size_t boneIndexOffset;
-	size_t boneWeightOffset;
-
-	if (puppetVersion == "MDLV0013") {
-	    vertexStride = 52;
-	    uvOffset = 44;
-	    boneIndexOffset = 12;
-	    boneWeightOffset = 28;
-	} else if (puppetVersion == "MDLV0021" || puppetVersion == "MDLV0023") {
-	    vertexStride = 80;
-	    uvOffset = 72;
-	    boneIndexOffset = 40;
-	    boneWeightOffset = 56;
-	} else {
+	if (puppetVersion.rfind ("MDLV", 0) != 0) {
 	    sLog.error ("Unsupported puppet model header ", puppetVersion, " in ", *this->getImage ().model->puppet);
 	    return false;
 	}
@@ -411,11 +396,53 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	auto meshBuffer = std::make_unique<char[]> (data.size ());
 	std::copy (data.begin (), data.end (), meshBuffer.get ());
 	const BinaryReader reader (std::make_shared<MemoryStream> (std::move (meshBuffer), data.size ()));
-	const auto meshBlock = findPuppetMeshBlock (reader, markerSize, mdlsOffset, meshHeaderSize, vertexStride);
+
+	// The vertex layout isn't tied to one version number: MDLV0013/0016 use 52-byte vertices,
+	// MDLV0017/0019/0021/0023 80-byte ones. Take the first layout whose vertices look sane
+	// (bone weights adding up to 1, texture coordinates inside the atlas).
+	struct VertexLayout {
+	    size_t stride, boneIndex, boneWeight, uv;
+	};
+	constexpr VertexLayout layouts[] = { { 80, 40, 56, 72 }, { 52, 12, 28, 44 } };
+	const auto readFloatAt = [&data] (const size_t offset) {
+	    float value;
+	    std::memcpy (&value, data.data () + offset, sizeof (value));
+	    return value;
+	};
+	const auto plausible = [&readFloatAt] (const PuppetMeshBlock& block, const VertexLayout& layout) {
+	    for (size_t offset = block.headerOffset + meshHeaderSize; offset + layout.stride <= block.headerOffset + meshHeaderSize + block.vertexBytes;
+		 offset += layout.stride) {
+		float weights = 0.0f;
+		for (int component = 0; component < 4; component++) {
+		    weights += readFloatAt (offset + layout.boneWeight + component * sizeof (float));
+		}
+		const float u = readFloatAt (offset + layout.uv);
+		const float v = readFloatAt (offset + layout.uv + sizeof (float));
+		if (!(std::abs (weights - 1.0f) < 0.01f) || !(u >= -0.01f && u <= 1.01f) || !(v >= -0.01f && v <= 1.01f)) {
+		    return false;
+		}
+	    }
+	    return true;
+	};
+
+	std::optional<PuppetMeshBlock> meshBlock;
+	VertexLayout layout {};
+	for (const auto& candidate : layouts) {
+	    meshBlock = findPuppetMeshBlock (reader, markerSize, mdlsOffset, meshHeaderSize, candidate.stride);
+	    if (meshBlock.has_value () && plausible (*meshBlock, candidate)) {
+		layout = candidate;
+		break;
+	    }
+	    meshBlock.reset ();
+	}
 	if (!meshBlock.has_value ()) {
-	    sLog.error ("Could not find a usable MDLV mesh block in ", *this->getImage ().model->puppet);
+	    sLog.error ("Could not find a usable mesh block in ", *this->getImage ().model->puppet, " (", puppetVersion, ")");
 	    return false;
 	}
+	const size_t vertexStride = layout.stride;
+	const size_t boneIndexOffset = layout.boneIndex;
+	const size_t boneWeightOffset = layout.boneWeight;
+	const size_t uvOffset = layout.uv;
 
 	const size_t vertexCount = meshBlock->vertexBytes / vertexStride;
 	const size_t verticesOffset = meshBlock->headerOffset + meshHeaderSize;
@@ -514,11 +541,7 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 	return false;
     }
 
-    const std::string skeletonVersion (data.data () + mdlsOffset, strlen ("MDLS0001"));
-    if (skeletonVersion != "MDLS0001" && skeletonVersion != "MDLS0003") {
-	sLog.error ("Unsupported puppet skeleton header ", skeletonVersion, " in ", *this->getImage ().model->puppet);
-	return false;
-    }
+    // MDLS0001–0004 share the bone record layout; newer versions only fill in the settings string
 
     size_t cursor = mdlsOffset + markerSize;
     const auto ensure = [&data, &cursor] (const size_t bytes) {
@@ -552,6 +575,32 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 	}
     };
 
+    // An animation header: id, a zero word, name, then the play mode. Between two animations newer
+    // files store extra curves (e.g. shape weights) of varying size, so search for the next header.
+    const auto findAnimationHeader = [&data] (const size_t from) -> size_t {
+	for (size_t offset = from; offset + 12 < data.size (); offset++) {
+	    uint32_t zero;
+	    std::memcpy (&zero, data.data () + offset + 4, sizeof (zero));
+	    if (zero != 0 || data[offset + 8] == 0) {
+		continue;
+	    }
+	    const auto* nameEnd = static_cast<const char*> (std::memchr (
+		data.data () + offset + 8, 0, std::min<size_t> (256, data.size () - offset - 8)
+	    ));
+	    if (nameEnd == nullptr) {
+		continue;
+	    }
+	    const size_t modeOffset = nameEnd - data.data () + 1;
+	    for (const char* mode : { "loop", "mirror", "single" }) {
+		const size_t length = strlen (mode) + 1;
+		if (modeOffset + length <= data.size () && std::memcmp (data.data () + modeOffset, mode, length) == 0) {
+		    return offset;
+		}
+	    }
+	}
+	return data.size ();
+    };
+
     try {
 	readUInt32 (); // offset of the next section
 	const uint32_t boneCount = readUInt32 ();
@@ -573,7 +622,7 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 	    ensure (matrixSize);
 	    std::memcpy (glm::value_ptr (local), data.data () + cursor, matrixSize);
 	    cursor += matrixSize;
-	    cursor += 1; // null separator
+	    readString (); // per-bone settings: JSON (IK, physics) since MDLS0003, empty before
 
 	    bindWorld[index] = parent >= 0 ? bindWorld[parent] * local : local;
 	    this->m_puppetBones.push_back ({ .parent = parent, .inverseBindWorld = glm::inverse (bindWorld[index]) });
@@ -604,7 +653,9 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 	    animation.id = readUInt32 ();
 	    readUInt32 (); // unknown
 	    animation.name = readString ();
-	    animation.loop = readString () == "loop";
+	    const std::string mode = readString ();
+	    animation.loop = mode == "loop";
+	    animation.mirror = mode == "mirror";
 	    animation.fps = readFloat ();
 	    if (animation.fps <= 0.0f) {
 		animation.fps = 30.0f;
@@ -653,10 +704,11 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 		this->m_puppetAnimations.push_back (std::move (animation));
 	    }
 
-	    // each animation is followed by a zero footer (4 bytes in MDLA0001, 35 in
-	    // MDLA0006) — skip it so the next animation's id is read from the right spot
-	    while (cursor < data.size () && data[cursor] == 0) {
-		cursor++;
+	    if (index + 1 < animationCount) {
+		cursor = findAnimationHeader (cursor);
+		if (cursor >= data.size ()) {
+		    break;
+		}
 	    }
 	}
     } catch (const std::exception& ex) {
@@ -708,6 +760,11 @@ void CImage::updatePuppetAnimation () {
 	framePosition = std::fmod (framePosition, span);
 	if (framePosition < 0.0f) {
 	    framePosition += span;
+	}
+    } else if (animation->mirror) {
+	framePosition = std::fmod (std::abs (framePosition), span * 2.0f);
+	if (framePosition > span) {
+	    framePosition = span * 2.0f - framePosition;
 	}
     } else {
 	framePosition = std::clamp (framePosition, 0.0f, span);

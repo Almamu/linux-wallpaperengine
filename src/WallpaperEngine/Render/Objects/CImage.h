@@ -77,6 +77,8 @@ private:
 	uint32_t id = 0;
 	std::string name = {};
 	bool loop = true;
+	/** "mirror" animations play forwards and backwards */
+	bool mirror = false;
 	float fps = 30.0f;
 	/** keyframes indexed [bone][frame] */
 	std::vector<std::vector<PuppetAnimationFrame>> tracks = {};
