@@ -957,7 +957,12 @@ const float& CImage::getAlpha () const { return this->m_image.alpha->value->getF
 
 const glm::vec3& CImage::getColor () const { return this->m_image.color->value->getVec3 (); }
 
-const glm::vec4& CImage::getColor4 () const { return this->m_image.color->value->getVec4 (); }
+const glm::vec4& CImage::getColor4 () const {
+    // Shaders like genericimage4 take the layer opacity from g_Color4.a (not g_Alpha), so the alpha
+    // has to be part of it; otherwise e.g. an alpha=0 dimming layer covers the whole scene in black.
+    this->m_color4 = glm::vec4 (this->m_image.color->value->getVec3 (), this->getAlpha ());
+    return this->m_color4;
+}
 
 const glm::vec3& CImage::getCompositeColor () const { return this->m_image.color->value->getVec3 (); }
 
