@@ -2,7 +2,15 @@
 #include "WallpaperEngine/Logging/Log.h"
 
 #include <cassert>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <map>
 #include <memory>
+#include <regex>
+#include <set>
+#include <sstream>
+#include <vector>
 
 #include "SPIRV/GlslangToSpv.h"
 #include "glslang/Include/ResourceLimits.h"
@@ -10,6 +18,180 @@
 #include "spirv_glsl.hpp"
 
 using namespace WallpaperEngine::Render::Shaders;
+
+namespace {
+// Wallpaper Engine compiles its shaders as HLSL, which accepts a few things GLSL rejects. When glslang
+// reports one of them, the offending line is rewritten the way HLSL would have read it and the shader is
+// parsed again. Each fixer returns the new source, or an empty string when the error isn't its kind or
+// the spot can't be identified unambiguously (then nothing is guessed and the error is reported).
+
+/** applies `fix` to line `lineNumber` (1-based); empty result when the line doesn't exist or didn't change */
+std::string
+rewriteLine (const std::string& source, int lineNumber, const std::function<std::string (const std::string&)>& fix) {
+    std::vector<std::string> lines;
+    std::istringstream stream (source);
+    for (std::string line; std::getline (stream, line);) {
+	lines.push_back (line);
+    }
+    if (lineNumber < 1 || lineNumber > static_cast<int> (lines.size ())) {
+	return "";
+    }
+    const std::string rewritten = fix (lines[lineNumber - 1]);
+    if (rewritten.empty () || rewritten == lines[lineNumber - 1]) {
+	return "";
+    }
+    lines[lineNumber - 1] = rewritten;
+    std::string result;
+    for (const auto& line : lines) {
+	result += line + "\n";
+    }
+    return result;
+}
+
+/** `vec4 * vec2`: HLSL truncates the bigger vector, so shorten the one variable declared with that size */
+std::string truncateMismatchedVectors (const std::string& source, const std::string& log) {
+    static const std::regex error (
+	R"(ERROR: 0:(\d+): '[^']*' :\s+wrong operand types: no operation '[^']*' exists that takes a left-hand operand of type '[^']*?(\d)-component vector[^']*' and a right operand of type '[^']*?(\d)-component vector)"
+    );
+    std::smatch match;
+    if (!std::regex_search (log, match, error) || match[2] == match[3]) {
+	return "";
+    }
+    const int bigger = std::max (std::stoi (match[2]), std::stoi (match[3]));
+    const int smaller = std::min (std::stoi (match[2]), std::stoi (match[3]));
+
+    // sizes of the vectors declared anywhere in the shader (uniforms, varyings, locals, parameters)
+    static const std::regex declaration (R"(\bvec([234])\s+([A-Za-z_]\w*))");
+    std::map<std::string, int> sizes;
+    for (auto it = std::sregex_iterator (source.begin (), source.end (), declaration); it != std::sregex_iterator ();
+	 ++it) {
+	sizes[(*it)[2]] = std::stoi ((*it)[1]);
+    }
+
+    return rewriteLine (source, std::stoi (match[1]), [&] (const std::string& line) -> std::string {
+	// operands only: no swizzled/indexed names, no calls, not the variable being assigned
+	static const std::regex identifier (R"((^|[^.\w])([A-Za-z_]\w*)(?!\s*([.\[(\w]|=[^=])))");
+	std::set<std::string> candidates;
+	for (auto it = std::sregex_iterator (line.begin (), line.end (), identifier); it != std::sregex_iterator ();
+	     ++it) {
+	    const auto size = sizes.find ((*it)[2]);
+	    if (size != sizes.end () && size->second == bigger) {
+		candidates.insert ((*it)[2]);
+	    }
+	}
+	if (candidates.size () != 1) {
+	    return "";
+	}
+	const std::string& name = *candidates.begin ();
+	const std::string swizzle = std::string (".xyzw").substr (0, smaller + 1);
+	sLog.out ("Applied HLSL-style vector truncation (", name, swizzle, ") on shader line ", match[1].str ());
+	return std::regex_replace (
+	    line, std::regex ("(^|[^.\\w])" + name + "(?!\\s*([.\\[(\\w]|=[^=]))"), "$1" + name + swizzle
+	);
+    });
+}
+
+/** `x ? a : b` with a numeric condition: HLSL treats non-zero as true */
+std::string booleanizeCondition (const std::string& source, const std::string& log) {
+    static const std::regex error (R"(ERROR: 0:(\d+): '' : boolean expression expected)");
+    std::smatch match;
+    if (!std::regex_search (log, match, error)) {
+	return "";
+    }
+    return rewriteLine (source, std::stoi (match[1]), [&] (const std::string& line) -> std::string {
+	static const std::regex ternary (R"((=|return|\(|,)\s*([A-Za-z_][\w.]*)\s*\?)");
+	if (std::distance (std::sregex_iterator (line.begin (), line.end (), ternary), std::sregex_iterator ()) != 1) {
+	    return "";
+	}
+	sLog.out ("Applied HLSL-style boolean condition on shader line ", match[1].str ());
+	return std::regex_replace (line, ternary, "$1 bool($2) ?");
+    });
+}
+
+/** `const float X = u_Value * 0.5;` at global scope: HLSL allows non-constant initializers, use a macro */
+std::string macroizeGlobalConstant (const std::string& source, const std::string& log) {
+    static const std::regex error (R"(ERROR: 0:(\d+): '=' : global const initializers must be constant)");
+    std::smatch match;
+    if (!std::regex_search (log, match, error)) {
+	return "";
+    }
+    return rewriteLine (source, std::stoi (match[1]), [&] (const std::string& line) -> std::string {
+	static const std::regex constant (R"(^(\s*)const\s+[A-Za-z_]\w*\s+([A-Za-z_]\w*)\s*=\s*([^;]+);\s*$)");
+	if (!std::regex_match (line, constant)) {
+	    return "";
+	}
+	sLog.out ("Applied HLSL-style global constant on shader line ", match[1].str ());
+	return std::regex_replace (line, constant, "$1#define $2 ($3)");
+    });
+}
+
+/** a shader defines a function that the renderer's compatibility header already provides as a macro
+ *  (e.g. log10): drop the macro before the shader's own definition */
+std::string undefineShadowedMacro (const std::string& source, const std::string& log) {
+    static const std::regex error (R"(ERROR: 0:(\d+): '' :\s+syntax error, unexpected LEFT_PAREN)");
+    std::smatch match;
+    if (!std::regex_search (log, match, error)) {
+	return "";
+    }
+    return rewriteLine (source, std::stoi (match[1]), [&] (const std::string& line) -> std::string {
+	static const std::regex function (R"(^\s*[A-Za-z_]\w*\s+([A-Za-z_]\w*)\s*\()");
+	std::smatch name;
+	if (!std::regex_search (line, name, function)
+	    || source.find ("#define " + name[1].str () + "(") == std::string::npos) {
+	    return "";
+	}
+	sLog.out ("Dropped the compatibility macro ", name[1].str (), " shadowed by a shader function");
+	return "#undef " + name[1].str () + "\n" + line;
+    });
+}
+
+std::string fixHlslLeniency (const std::string& source, const std::string& log) {
+    for (const auto fixer :
+	 { truncateMismatchedVectors, booleanizeCondition, macroizeGlobalConstant, undefineShadowedMacro }) {
+	if (auto fixed = fixer (source, log); !fixed.empty ()) {
+	    return fixed;
+	}
+    }
+    return "";
+}
+
+std::unique_ptr<glslang::TShader>
+parseStage (EShLanguage stage, std::string source, const TBuiltInResource& resources) {
+    // a shader can contain several of these spots; each retry fixes one
+    for (int attempt = 0; attempt < 16; attempt++) {
+	auto shader = std::make_unique<glslang::TShader> (stage);
+	const char* text = source.c_str ();
+	shader->setStrings (&text, 1);
+	shader->setEntryPoint ("main");
+	shader->setEnvInput (glslang::EShSourceGlsl, stage, glslang::EShClientOpenGL, 330);
+	shader->setEnvClient (glslang::EShClientOpenGL, glslang::EShTargetOpenGL_450);
+	shader->setEnvTarget (glslang::EShTargetSpv, glslang::EShTargetSpv_1_5);
+	shader->setAutoMapLocations (true);
+	shader->setAutoMapBindings (true);
+	if (shader->parse (&resources, 100, false, EShMsgDefault)) {
+	    return shader;
+	}
+
+	auto fixed = fixHlslLeniency (source, shader->getInfoLog ());
+	if (fixed.empty ()) {
+	    sLog.error (
+		"GLSL ", stage == EShLangVertex ? "vertex" : "fragment", " unit parsing Failed: ", shader->getInfoLog ()
+	    );
+	    // for compatibility work: WALLORA_DUMP_FAILED_SHADERS=<folder> keeps the source that failed
+	    if (const char* folder = std::getenv ("WALLORA_DUMP_FAILED_SHADERS"); folder != nullptr && *folder != 0) {
+		const auto name = std::string (folder) + "/" + std::to_string (std::hash<std::string> {}(source))
+		    + (stage == EShLangVertex ? ".vert" : ".frag");
+		std::ofstream (name) << source;
+		sLog.error ("Failed shader saved to ", name);
+	    }
+	    return nullptr;
+	}
+	source = std::move (fixed);
+    }
+    sLog.error ("GLSL ", stage == EShLangVertex ? "vertex" : "fragment", " unit parsing Failed: too many fixes needed");
+    return nullptr;
+}
+} // namespace
 
 TBuiltInResource BuiltInResource = { .maxLights = 32,
 				     .maxClipPlanes = 6,
@@ -132,39 +314,18 @@ GLSLContext& GLSLContext::get () {
 }
 
 std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vertex, const std::string& fragment) {
-    glslang::TShader vertexShader (EShLangVertex);
-
-    const char* vertexSource = vertex.c_str ();
-    vertexShader.setStrings (&vertexSource, 1);
-    vertexShader.setEntryPoint ("main");
-    vertexShader.setEnvInput (glslang::EShSourceGlsl, EShLangVertex, glslang::EShClientOpenGL, 330);
-    vertexShader.setEnvClient (glslang::EShClientOpenGL, glslang::EShTargetOpenGL_450);
-    vertexShader.setEnvTarget (glslang::EShTargetSpv, glslang::EShTargetSpv_1_5);
-    vertexShader.setAutoMapLocations (true);
-    vertexShader.setAutoMapBindings (true);
-
-    if (!vertexShader.parse (&BuiltInResource, 100, false, EShMsgDefault)) {
-	sLog.error ("GLSL vertex unit parsing Failed: ", vertexShader.getInfoLog ());
+    // the shaders must outlive the program that links them
+    const auto vertexShader = parseStage (EShLangVertex, vertex, BuiltInResource);
+    if (vertexShader == nullptr) {
 	return { "", "" };
     }
-    glslang::TShader fragmentShader (EShLangFragment);
-
-    const char* fragmentSource = fragment.c_str ();
-    fragmentShader.setStrings (&fragmentSource, 1);
-    fragmentShader.setEntryPoint ("main");
-    fragmentShader.setEnvInput (glslang::EShSourceGlsl, EShLangFragment, glslang::EShClientOpenGL, 330);
-    fragmentShader.setEnvClient (glslang::EShClientOpenGL, glslang::EShTargetOpenGL_450);
-    fragmentShader.setEnvTarget (glslang::EShTargetSpv, glslang::EShTargetSpv_1_5);
-    fragmentShader.setAutoMapLocations (true);
-    fragmentShader.setAutoMapBindings (true);
-
-    if (!fragmentShader.parse (&BuiltInResource, 100, false, EShMsgDefault)) {
-	sLog.error ("GLSL fragment unit parsing Failed: ", fragmentShader.getInfoLog ());
+    const auto fragmentShader = parseStage (EShLangFragment, fragment, BuiltInResource);
+    if (fragmentShader == nullptr) {
 	return { "", "" };
     }
     glslang::TProgram program;
-    program.addShader (&vertexShader);
-    program.addShader (&fragmentShader);
+    program.addShader (vertexShader.get ());
+    program.addShader (fragmentShader.get ());
 
     if (!program.link (EShMsgDefault)) {
 	sLog.error ("Program Linking Failed: ", program.getInfoLog ());
