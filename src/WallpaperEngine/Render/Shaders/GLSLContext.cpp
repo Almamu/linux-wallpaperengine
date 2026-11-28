@@ -26,7 +26,8 @@ namespace {
 // the spot can't be identified unambiguously (then nothing is guessed and the error is reported).
 
 /** applies `fix` to line `lineNumber` (1-based); empty result when the line doesn't exist or didn't change */
-std::string rewriteLine (const std::string& source, int lineNumber, const std::function<std::string (const std::string&)>& fix) {
+std::string
+rewriteLine (const std::string& source, int lineNumber, const std::function<std::string (const std::string&)>& fix) {
     std::vector<std::string> lines;
     std::istringstream stream (source);
     for (std::string line; std::getline (stream, line);) {
@@ -154,7 +155,8 @@ std::string fixHlslLeniency (const std::string& source, const std::string& log) 
     return "";
 }
 
-std::unique_ptr<glslang::TShader> parseStage (EShLanguage stage, std::string source, const TBuiltInResource& resources) {
+std::unique_ptr<glslang::TShader>
+parseStage (EShLanguage stage, std::string source, const TBuiltInResource& resources) {
     // a shader can contain several of these spots; each retry fixes one
     for (int attempt = 0; attempt < 16; attempt++) {
 	auto shader = std::make_unique<glslang::TShader> (stage);
@@ -177,7 +179,7 @@ std::unique_ptr<glslang::TShader> parseStage (EShLanguage stage, std::string sou
 	    );
 	    // for compatibility work: WALLORA_DUMP_FAILED_SHADERS=<folder> keeps the source that failed
 	    if (const char* folder = std::getenv ("WALLORA_DUMP_FAILED_SHADERS"); folder != nullptr && *folder != 0) {
-		const auto name = std::string (folder) + "/" + std::to_string (std::hash<std::string> {} (source))
+		const auto name = std::string (folder) + "/" + std::to_string (std::hash<std::string> {}(source))
 		    + (stage == EShLangVertex ? ".vert" : ".frag");
 		std::ofstream (name) << source;
 		sLog.error ("Failed shader saved to ", name);
