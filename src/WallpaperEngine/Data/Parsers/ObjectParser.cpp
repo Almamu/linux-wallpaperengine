@@ -7,7 +7,7 @@
 #include "TextureParser.h"
 #include "UserSettingParser.h"
 #include "WallpaperEngine/Data/Builders/ColorBuilder.h"
-#include "WallpaperEngine/Data/Model/Object.h"
+#include "WallpaperEngine/Data/Model/PointLight.h"
 #include "WallpaperEngine/Data/Model/Project.h"
 #include "WallpaperEngine/Logging/Log.h"
 
@@ -80,7 +80,13 @@ ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
     } else if (textIt != it.end ()) {
 	return parseText (it, project, std::move (basedata));
     } else if (lightIt != it.end ()) {
-	sLog.error ("Light objects are not supported yet");
+        if (*lightIt == "point") {
+            return std::make_unique<PointLight> (
+                std::move (basedata), it.user ("color", project.properties, glm::vec3 (1.0f)),
+                it.user ("intensity", project.properties, 1.0f), it.user ("radius", project.properties, 0.0f)
+            );
+        }
+        sLog.error ("Unsupported light type: ", lightIt->dump ());
     } else if (shapeIt != it.end ()) {
 	sLog.error ("VolumeLight objects are not supported yet");
     } else {

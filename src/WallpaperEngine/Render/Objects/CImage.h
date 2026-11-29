@@ -3,6 +3,7 @@
 #include "CRenderable.h"
 #include "WallpaperEngine/Render/CObject.h"
 #include "WallpaperEngine/Render/Objects/Effects/CPass.h"
+#include "WallpaperEngine/Render/SceneTransform.h"
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
 
 #include "WallpaperEngine/Render/Shaders/Shader.h"
@@ -61,20 +62,6 @@ protected:
 
     void updateScreenSpacePosition ();
 
-    struct ResolvedTransform {
-	glm::vec3 origin;
-	glm::vec3 scale;
-	float angle;
-    };
-
-    [[nodiscard]] ResolvedTransform resolveTransform (const WallpaperEngine::Data::Model::Object& object) const;
-
-    /**
-     * Computes the object's own transform (origin/scale/angle) without walking the
-     * parent chain. Used as the per-node step of resolveTransform.
-     */
-    [[nodiscard]] static ResolvedTransform localTransform (const WallpaperEngine::Data::Model::Object& object);
-
 private:
     bool loadPuppetMesh (const glm::vec2& size);
     void updatePuppetPositionBuffer (const glm::vec2& size);
@@ -112,6 +99,7 @@ private:
     glm::mat4 m_modelViewProjectionCopyInverse = {};
 
     glm::mat4 m_modelMatrix = {};
+    glm::mat4 m_lightSceneModel { 1.0f };
     glm::mat4 m_viewProjectionMatrix = {};
 
     std::shared_ptr<const CFBO> m_mainFBO = nullptr;
