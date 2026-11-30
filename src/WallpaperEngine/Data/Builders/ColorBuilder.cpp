@@ -2,8 +2,17 @@
 #include "VectorBuilder.h"
 
 #include <algorithm>
-#include <format>
+#include <cstdio>
 #include <glm/vec3.hpp>
+#include <string>
+
+// libstdc++ only ships <format> from GCC 13 onwards, so provide the tiny bit of
+// hex formatting this file needs instead of relying on std::format.
+static std::string hexByte (int value) {
+    char buffer[3];
+    std::snprintf (buffer, sizeof (buffer), "%02x", value & 0xFF);
+    return std::string (buffer);
+}
 
 const WallpaperEngine::Data::Model::Color WallpaperEngine::Data::Builders::ColorBuilder::White
     = WallpaperEngine::Data::Model::Color (1.0f, 1.0f, 1.0f, 1.0f);
@@ -27,15 +36,11 @@ WallpaperEngine::Data::Builders::ColorBuilder::parse (const std::string& value, 
 	// expand short css notation into the right one
 	// support for css notation
 	if (number.size () == 3) {
-	    number = std::format (
-		"{}{}{}{}{}{}{:02x}", number.at (0), number.at (0), number.at (1), number.at (1), number.at (2),
-		number.at (2), static_cast<int> (alpha * 255)
-	    );
+	    number = std::string () + number.at (0) + number.at (0) + number.at (1) + number.at (1)
+		+ number.at (2) + number.at (2) + hexByte (static_cast<int> (alpha * 255));
 	} else if (number.size () == 4) {
-	    number = std::format (
-		"{}{}{}{}{}{}{}{}", number.at (0), number.at (0), number.at (1), number.at (1), number.at (2),
-		number.at (2), number.at (3), number.at (3)
-	    );
+	    number = std::string () + number.at (0) + number.at (0) + number.at (1) + number.at (1)
+		+ number.at (2) + number.at (2) + number.at (3) + number.at (3);
 	} else if (number.size () != 6 && number.size () != 8) {
 	    sLog.exception ("Invalid CSS color notation for ", value);
 	}
