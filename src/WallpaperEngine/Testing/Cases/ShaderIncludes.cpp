@@ -1495,3 +1495,37 @@ void main() {
         REQUIRE_FALSE (translated.second.empty ());
     }
 }
+
+TEST_CASE ("stock model ambient blend follows the orthographic model basis", "[shader][model-ambient]") {
+    const std::string blend = "mix(g_LightSkylightColor, g_LightAmbientColor, dot(normal, vec3(0, 1, 0)) * 0.5 + 0.5)";
+    const std::string inlineBlend = "void main() { gl_Position = vec4(" + blend + ", 1.0); }\n";
+    const auto assets = shaderAssets ("vec3 ambient(vec3 normal) { return " + blend + "; }\n");
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap noOverrides;
+    const std::string reflectedUp = "dot(normal, vec3(0, -1, 0))";
+
+    const auto compile = [&] (GLSLContext::UnitType type, const std::string& name, const std::string& source, int reflected) {
+        const ComboMap combos { { "LWE_REFLECTED_AMBIENT_Y", reflected } };
+        ShaderUnit shader (type, name, source, *assets, constants, textures, textures, combos, noOverrides);
+        return shader.compile ();
+    };
+
+    CHECK_THAT (compile (GLSLContext::UnitType_Vertex, "generic4", inlineBlend, 1),
+        Catch::Matchers::ContainsSubstring (reflectedUp));
+    CHECK_THAT (compile (GLSLContext::UnitType_Vertex, "chroma4",
+        "#include \"test_ordering.h\"\nvoid main() { gl_Position = vec4(ambient(vec3(1.0)), 1.0); }\n", 1),
+        Catch::Matchers::ContainsSubstring (reflectedUp));
+
+    for (const int disabled : { 0, 2, -1 }) {
+        CHECK_THAT (compile (GLSLContext::UnitType_Vertex, "generic4", inlineBlend, disabled),
+            Catch::Matchers::ContainsSubstring (blend));
+    }
+    CHECK_THAT (compile (GLSLContext::UnitType_Fragment, "generic4", inlineBlend, 1),
+        Catch::Matchers::ContainsSubstring (blend));
+    CHECK_THAT (compile (GLSLContext::UnitType_Vertex, "custom-model", inlineBlend, 1),
+        Catch::Matchers::ContainsSubstring (blend));
+    CHECK_THAT (compile (GLSLContext::UnitType_Vertex, "generic4",
+        "void main() { gl_Position = vec4(dot(normal, vec3(0, 1, 0))); }\n", 1),
+        !Catch::Matchers::ContainsSubstring (reflectedUp));
+}

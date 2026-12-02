@@ -177,6 +177,20 @@ void ShaderUnit::preprocess () {
     }
 
     this->preprocessIncludes ();
+    if (const auto reflectedAmbientY = this->m_combos.find ("LWE_REFLECTED_AMBIENT_Y");
+        this->m_type == GLSLContext::UnitType_Vertex && (this->m_file == "generic4" || this->m_file == "chroma4")
+        && reflectedAmbientY != this->m_combos.end () && reflectedAmbientY->second == 1) {
+	// The orthographic model basis reflects authored Y. Evaluate the stock
+	// hemisphere blend against authored up while leaving point/vector lighting
+	// in its shared model/light basis.
+	constexpr std::string_view authoredBlend = "mix(g_LightSkylightColor, g_LightAmbientColor, "
+	    "dot(normal, vec3(0, 1, 0)) * 0.5 + 0.5)";
+	constexpr std::string_view reflectedBlend = "mix(g_LightSkylightColor, g_LightAmbientColor, "
+	    "dot(normal, vec3(0, -1, 0)) * 0.5 + 0.5)";
+	if (const auto position = this->m_preprocessed.find (authoredBlend); position != std::string::npos) {
+	    this->m_preprocessed.replace (position, authoredBlend.size (), reflectedBlend);
+	}
+    }
     this->preprocessRequires ();
     this->preprocessVaryingDeclarations ();
     this->preprocessReservedIdentifiers ();

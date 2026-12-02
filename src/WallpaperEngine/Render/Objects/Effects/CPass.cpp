@@ -904,6 +904,7 @@ void CPass::setupShaders () {
 
     // copy the combos from the pass
     this->m_combos.insert (this->m_pass.combos.begin (), this->m_pass.combos.end ());
+    this->m_combos.erase ("LWE_REFLECTED_AMBIENT_Y");
     for (const auto& [name, value] : this->m_runtimeCombos) {
 	this->m_combos.insert_or_assign (name, value);
     }

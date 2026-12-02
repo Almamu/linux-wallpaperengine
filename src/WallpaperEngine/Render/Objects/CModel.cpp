@@ -607,6 +607,10 @@ void CModel::setupMaterialPasses (const std::vector<const Material*>& materials)
 
 	for (const auto& cur : materials[submeshIndex]->passes) {
 	    ComboMap runtimeCombos;
+	    if (getScene ().getCamera ().isOrthogonal ()
+		&& (cur->shader == "generic4" || cur->shader == "chroma4")) {
+		runtimeCombos.emplace ("LWE_REFLECTED_AMBIENT_Y", 1);
+	    }
             if (m_morphingEnabled && supportsModelMorphShader (cur->shader)) {
                 // Position/normal morphs are already applied to the shared color/shadow VBO.
                 runtimeCombos.insert_or_assign ("MORPHING", 0);
