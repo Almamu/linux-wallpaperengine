@@ -107,6 +107,25 @@ TEST_CASE ("both package index layouts deliver complete entries", "[assets][pack
     }
 }
 
+TEST_CASE ("rooted package lookups read the same entries as relative lookups", "[assets][package-bounds]") {
+    char pattern[] = "/tmp/lwe-package-test-XXXXXX";
+    const auto* temporary = mkdtemp (pattern);
+    REQUIRE (temporary != nullptr);
+    const std::filesystem::path root = temporary;
+    struct Cleanup {
+	std::filesystem::path path;
+	~Cleanup () { std::filesystem::remove_all (path); }
+    } cleanup { root };
+    const auto package = root / "scene.pkg";
+    std::ofstream (package, std::ios::binary) << packageBytes (false);
+    WallpaperEngine::FileSystem::Container files;
+    files.mount (package, "/");
+
+    CHECK (files.readString ("second.txt") == "beta");
+    CHECK (files.readString ("/SECOND.TXT") == "beta");
+    CHECK_THROWS (files.readString ("/missing.txt"));
+}
+
 TEST_CASE ("both package index layouts reject incomplete files", "[assets][package-bounds]") {
     for (const bool padded : { false, true }) {
 	CAPTURE (padded);
@@ -203,6 +222,11 @@ TEST_CASE ("loose assets resolve Windows casing while preserving exact matches",
     CHECK_FALSE (adapter.exists ("LINK/OUTSIDE.JS"));
     CHECK_THROWS (adapter.open ("../wallpaper-neighbor/outside.js"));
     CHECK_THROWS (adapter.physicalPath ("LINK/OUTSIDE.JS"));
+
+    WallpaperEngine::FileSystem::Container files;
+    files.mount (root / "wallpaper", "/");
+    CHECK (files.readString ("/JS/ThreePatcher.js") == "corrected reference");
+    CHECK (files.physicalPath ("/JS/ThreePatcher.js") == root / "wallpaper/js/threePatcher.js");
 }
 
 TEST_CASE ("web media byte ranges bound seek responses", "[web][range]") {
@@ -248,6 +272,7 @@ TEST_CASE ("virtual files can be reopened and read independently", "[assets]") {
     WallpaperEngine::FileSystem::Container files;
     const std::string contents ("a\0bc", 4);
     files.getVFS ().add ("generated.bin", contents);
+    CHECK (files.readString ("/generated.bin") == contents);
 
     CHECK (files.readString ("generated.bin") == contents);
     CHECK (files.readString ("generated.bin") == contents);

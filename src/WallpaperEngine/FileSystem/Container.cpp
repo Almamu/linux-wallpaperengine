@@ -34,7 +34,8 @@ Container::Container () {
 }
 
 ReadStreamSharedPtr Container::read (const std::filesystem::path& path) const {
-    const auto normalized = normalize_path (path);
+    // Adapters mounted at the VFS root use keys without the leading slash.
+    const auto normalized = normalize_path (path).relative_path ();
 
     ReadStreamSharedPtr result = this->resolveAdapterForFile (path).open (normalized);
 
@@ -57,7 +58,7 @@ std::string Container::readString (const std::filesystem::path& path) const {
 }
 
 std::filesystem::path Container::physicalPath (const std::filesystem::path& path) const {
-    const auto normalized = normalize_path (path);
+    const auto normalized = normalize_path (path).relative_path ();
 
     return this->resolveAdapterForFile (path).physicalPath (normalized);
 }
