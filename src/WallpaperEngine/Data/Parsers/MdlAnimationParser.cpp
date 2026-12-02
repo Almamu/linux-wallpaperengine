@@ -124,7 +124,8 @@ size_t findSection (const std::vector<char>& data, const char* marker, const siz
 }
 
 bool animationRecordFits (
-    const std::vector<char>& data, const size_t recordOffset, const size_t sectionEnd, const size_t expectedBoneCount
+    const std::vector<char>& data, const size_t recordOffset, const size_t sectionEnd, const size_t expectedBoneCount,
+    const bool atMetadataBoundary = false
 ) {
     try {
 	size_t offset = recordOffset;
@@ -141,9 +142,12 @@ bool animationRecordFits (
 	    return false;
 	}
 	const uint32_t frameCount = readValue<uint32_t> (data, offset, sectionEnd);
-	readValue<uint32_t> (data, offset, sectionEnd);
+	const uint32_t flags = readValue<uint32_t> (data, offset, sectionEnd);
 	const uint32_t boneCount = readValue<uint32_t> (data, offset, sectionEnd);
-	if (frameCount == 0 || (boneCount != 0 && boneCount != expectedBoneCount)) {
+	// An inclusive source range can contain one pose and no intervals. Accept it at the
+	// parsed metadata boundary while keeping the heuristic scan conservative.
+	const bool singlePoseRange = atMetadataBoundary && (flags & 0x401) == 1 && boneCount == 0;
+	if ((frameCount == 0 && !singlePoseRange) || (boneCount != 0 && boneCount != expectedBoneCount)) {
 	    return false;
 	}
 
@@ -830,7 +834,7 @@ void parseAnimations (
 	    metadata.flags = animation.flags;
 	    metadata.boneFrames.resize (animation.boneFrames.size ());
 	    auto next = readAnimationEvents (data, offset, sectionEnd, version.back () - '0', {}, metadata);
-	    if (!next || !animationRecordFits (data, *next, sectionEnd, result.bones.size ()))
+	    if (!next || !animationRecordFits (data, *next, sectionEnd, result.bones.size (), true))
 		next = findNextAnimationRecord (data, offset, sectionEnd, result.bones.size ());
 	    if (!next.has_value ()) {
 		throw std::runtime_error ("could not locate the next animation record in " + filename);
