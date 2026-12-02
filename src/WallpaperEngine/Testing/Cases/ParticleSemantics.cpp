@@ -1275,7 +1275,9 @@ TEST_CASE ("two-control-point remaps retain only the measured linear subset", "[
                 {"name":"remapinitialvalue","input":"positionbetweentwocontrolpoints","output":"velocity","operation":"remap"},
                 {"name":"remapinitialvalue","output":"positionbetweentwocontrolpoints","operation":"remap"},
                 {"name":"remapinitialvalue","input":"positionbetweentwocontrolpoints","output":"velocity"},
-                {"name":"remapinitialvalue","input":"positionbetweentwocontrolpoints","output":"velocity","operation":"remap","transformfunction":"fbmnoise","transformoctaves":0}
+                {"name":"remapinitialvalue","input":"positionbetweentwocontrolpoints","output":"velocity","operation":"remap","transformfunction":"fbmnoise","transformoctaves":0},
+                {"name":"remapinitialvalue","input":"distancetocontrolpoint","operation":"add"},
+                {"name":"remapinitialvalue","input":"distancetocontrolpoint","operation":"multiply","transformfunction":"sine"}
             ],"operator":[
                 {"name":"remapvalue","input":"positionbetweentwocontrolpoints","output":"velocity","operation":"remap"},
                 {"name":"remapvalue","input":"maxlifetime","output":"positionbetweentwocontrolpoints","operation":"remap"},
@@ -1284,7 +1286,10 @@ TEST_CASE ("two-control-point remaps retain only the measured linear subset", "[
                 {"name":"remapvalue","input":"lifetimefraction","output":"velocity","operation":"remap","transformfunction":"simplexnoise","inputcomponent":"x"},
                 {"name":"remapvalue","input":"positionbetweentwocontrolpoints","output":"velocity","operation":"remap","outputcomponent":"w"},
                 {"name":"remapvalue","input":"positionbetweentwocontrolpoints","operation":"remap"},
-                {"name":"remapvalue","input":"positionbetweentwocontrolpoints","output":"velocity","operation":"remap","transformfunction":"unknown"}
+                {"name":"remapvalue","input":"positionbetweentwocontrolpoints","output":"velocity","operation":"remap","transformfunction":"unknown"},
+                {"name":"remapvalue","input":"runtime","output":"opacity","transformfunction":"square"},
+                {"name":"remapvalue","input":"particlesystemtime","output":"opacity","transformfunction":"sine","outputcomponent":"x"},
+                {"name":"remapvalue","input":"particlesystemtime","output":"opacity","transformfunction":"sine","flags":4}
             ]}})"), project
     );
     const auto* particle = object->as<Particle> ();
@@ -1303,6 +1308,77 @@ TEST_CASE ("two-control-point remaps retain only the measured linear subset", "[
     CHECK (defaultSize->remap.input == ControlPointRemap::Input::BetweenPoints);
     CHECK (defaultSize->remap.output == ControlPointRemap::Output::Size);
     CHECK (defaultSize->remap.operation == ControlPointRemap::Operation::Remap);
+}
+
+TEST_CASE ("birth size can multiply by distance to a control point", "[particle][remap]") {
+    using WallpaperEngine::Render::Objects::ControlPointData;
+    using WallpaperEngine::Render::Objects::applyParticleControlPointRemap;
+    WallpaperEngine::Data::Model::Project project {};
+    const auto object = WallpaperEngine::Data::Parsers::ObjectParser::parse (
+        WallpaperEngine::Data::JSON::JSON::parse (R"({"id":379,"particle":{"initializer":[{
+            "name":"remapinitialvalue","input":"distancetocontrolpoint","inputcontrolpoint0":1,
+            "inputrangemax":50,"operation":"multiply"
+        }]}})"), project);
+    const auto* definition = object->as<Particle> ();
+    REQUIRE (definition != nullptr);
+    REQUIRE (definition->initializers.size () == 1);
+    const auto* initializer = definition->initializers.front ()->as<ControlPointRemapInitializer> ();
+    REQUIRE (initializer != nullptr);
+
+    const struct { glm::vec3 delta; float expectedSize; } samples[] = {
+        { { 0, 0, 0 }, 0 }, { { 9, 12, 20 }, 10 }, { { 30, 40, 0 }, 20 }, { { 0, 75, 0 }, 20 }
+    };
+    std::vector<ControlPointData> points (2);
+    points[1].position = { 8, -15, 2 };
+    for (const auto& sample : samples) {
+        ParticleInstance particle;
+        particle.position = points[1].position + sample.delta;
+        particle.size = particle.initial.size = 20.0f;
+        applyParticleControlPointRemap (particle, initializer->remap, points, true);
+        CHECK (particle.size == Catch::Approx (sample.expectedSize));
+        CHECK (particle.initial.size == Catch::Approx (sample.expectedSize));
+    }
+}
+
+TEST_CASE ("system time and runtime sine multiply current opacity through the lifetime envelope", "[particle][remap]") {
+    using WallpaperEngine::Render::Objects::ControlPointData;
+    using WallpaperEngine::Render::Objects::applyParticleControlPointRemap;
+    WallpaperEngine::Data::Model::Project project {};
+    auto data = WallpaperEngine::Data::JSON::JSON::parse (R"({"id":379,"particle":{"operator":[{
+            "name":"remapvalue","input":"particlesystemtime","output":"opacity","flags":0,
+            "transformfunction":"sine","transforminputscale":6,"blendinstart":0.5,"blendinend":0.6
+        }]}})");
+    auto& operators = data["particle"]["operator"];
+    auto runtime = operators.front ();
+    runtime["input"] = "runtime";
+    operators.push_back (std::move (runtime));
+    const auto object = WallpaperEngine::Data::Parsers::ObjectParser::parse (data, project);
+    const auto* definition = object->as<Particle> ();
+    REQUIRE (definition != nullptr);
+    REQUIRE (definition->operators.size () == 2);
+
+    const struct { float age, runtime, expectedAlpha; } samples[] = {
+        { .4f, 0, .8f }, { .55f, 0, .4f }, { .7f, 0, 0 },
+        { .55f, 1.0f / 12, .6f }, { .7f, 1.0f / 12, .4f }, { .7f, 1.0f / 6, .8f },
+        { .7f, 1.0f / 3, 0 }
+    };
+    const std::vector<ControlPointData> points (2);
+    for (const auto& entry : definition->operators) {
+        const auto* op = entry->as<ControlPointRemapOperator> ();
+        REQUIRE (op != nullptr);
+        for (const auto& sample : samples) {
+            CAPTURE (sample.age, sample.runtime);
+            ParticleInstance particle;
+            particle.lifetime = 1.0f;
+            particle.age = sample.age;
+            particle.initial.alpha = .9f;
+            particle.alpha = .8f;
+            applyParticleControlPointRemap (particle, op->remap, points, false, false, sample.runtime, 0.0f,
+                                            glm::vec3 (0), 0.0f, .125f);
+            CHECK (particle.alpha == Catch::Approx (sample.expectedAlpha).margin (1e-6));
+            CHECK (particle.initial.alpha == .9f);
+        }
+    }
 }
 
 TEST_CASE ("two-control-point scalar input follows the native output pair", "[particle][remap]") {

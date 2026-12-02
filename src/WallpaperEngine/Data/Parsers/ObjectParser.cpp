@@ -1113,6 +1113,11 @@ static std::optional<ControlPointRemap> parseControlPointRemap (
     const bool speedOutput = parsedOutput == Output::Speed;
     const bool arithmetic = linearPair
         && (operation == "multiply" || operation == "add" || operation == "subtract");
+    const bool scalarMultiply = operation == "multiply"
+        && ((initializer && parsedInput == Input::DistanceToPoint
+             && parsedOutput == Output::Size && parsedTransform == Transform::Identity)
+            || (!initializer && (parsedInput == Input::ParticleSystemTime || parsedInput == Input::Runtime)
+                && parsedOutput == Output::Opacity && parsedTransform == Transform::Sine));
     const bool noiseVelocity = !initializer && parsedInput == Input::LifetimeFraction
         && parsedOutput == Output::Velocity && parsedTransform == Transform::SimplexNoise;
     const bool noiseSpeed = !initializer && parsedInput == Input::LifetimeFraction
@@ -1139,8 +1144,8 @@ static std::optional<ControlPointRemap> parseControlPointRemap (
     const glm::vec4 blendTimes = initializer ? glm::vec4 (0.0f, 0.0f, 1.0f, 1.0f) : glm::vec4 (
         it.optional ("blendinstart", 0.0f), it.optional ("blendinend", 0.0f),
         it.optional ("blendoutstart", 1.0f), it.optional ("blendoutend", 1.0f));
-    if ((!noiseVelocity && !noiseSpeed && (!linearPair || !linearTransform))
-        || (operation != (noiseSpeed ? "multiply" : "remap") && !arithmetic)
+    if ((!noiseVelocity && !noiseSpeed && !scalarMultiply && (!linearPair || !linearTransform))
+        || (operation != (noiseSpeed ? "multiply" : "remap") && !arithmetic && !scalarMultiply)
         || !supportedInputComponent || !supportedOutputComponent
         || !supportedFlags) {
         // Keep unmeasured pairs, transforms, flags and octave counts explicit.
