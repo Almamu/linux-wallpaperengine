@@ -252,6 +252,7 @@ void CWeb::pushBridgeData () {
 	);
 	using Data::JSON::JSON;
 	const auto& web = this->getWeb ();
+	const auto& overrides = this->getContext ().getApp ().getContext ().settings.general.properties;
 	auto props = JSON::object ();
 	for (const auto& [name, prop] : web.project.properties) {
 	    const auto definition = web.propertyDefinitions.find (name);
@@ -259,6 +260,9 @@ void CWeb::pushBridgeData () {
 		continue;
 	    }
 	    auto descriptor = *definition;
+	    const auto value = descriptor.find ("value");
+	    // Legacy web projects can pass authored text defaults to JavaScript.
+	    const bool keepTextDefault = value != descriptor.end () && value->is_string () && !overrides.contains (name);
 	    try {
 		if (dynamic_cast<const Data::Model::PropertyColor*> (prop.get ()) != nullptr) {
 		    const glm::vec3 v = prop->getVec3 ();
@@ -271,9 +275,12 @@ void CWeb::pushBridgeData () {
 			descriptor["value"] = b;
 		    }
 		} else if (dynamic_cast<const Data::Model::PropertyBoolean*> (prop.get ()) != nullptr) {
-		    descriptor["value"] = prop->getBool ();
+		    if (!keepTextDefault) {
+			descriptor["value"] = prop->getBool ();
+		    }
 		} else if (dynamic_cast<const Data::Model::PropertySlider*> (prop.get ()) != nullptr) {
-		    if (descriptor.at ("value").get<float> () != prop->getFloat ()) {
+		    const auto& authored = descriptor.at ("value");
+		    if (!keepTextDefault && (authored.is_string () || authored.get<float> () != prop->getFloat ())) {
 			descriptor["value"] = prop->getFloat ();
 		    }
 		} else if (!prop->is<Data::Model::PropertyText> ()) {

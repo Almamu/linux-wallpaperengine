@@ -2,6 +2,8 @@
 #include "../Model/Property.h"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <optional>
 
 using namespace WallpaperEngine::Data::Parsers;
@@ -124,16 +126,34 @@ PropertySharedPtr PropertyParser::parseColor (const JSON& it, const std::string&
 }
 
 PropertySharedPtr PropertyParser::parseBoolean (const JSON& it, const std::string& name) {
+    bool enabled;
+    if (const auto value = it.find ("value"); value != it.end () && (*value == "true" || *value == "false")) {
+	enabled = *value == "true";
+    } else {
+	enabled = it.optional ("value", false);
+    }
     return std::make_shared<PropertyBoolean> (
 	PropertyData {
 	    .name = name,
 	    .text = it.optional<std::string> ("text", ""),
 	},
-	it.optional ("value", false)
+	enabled
     );
 }
 
 PropertySharedPtr PropertyParser::parseSlider (const JSON& it, const std::string& name) {
+    const auto value = it.require ("value", "Property must have a value");
+    const float number = [&value] {
+	if (const auto* text = value.get_ptr<const std::string*> (); text != nullptr) {
+	    float parsed = 0.0f;
+	    const auto end = text->data () + text->size ();
+	    const auto result = std::from_chars (text->data (), end, parsed);
+	    if (result.ec == std::errc {} && result.ptr == end && std::isfinite (parsed)) {
+		return parsed;
+	    }
+	}
+	return value.get<float> ();
+    } ();
     return std::make_shared<PropertySlider> (
 	PropertyData {
 	    .name = name,
@@ -144,7 +164,7 @@ PropertySharedPtr PropertyParser::parseSlider (const JSON& it, const std::string
 	    .max = it.optional ("max", 0.0f),
 	    .step = it.optional ("step", 0.0f),
 	},
-	it.require ("value", "Property must have a value")
+	number
     );
 }
 

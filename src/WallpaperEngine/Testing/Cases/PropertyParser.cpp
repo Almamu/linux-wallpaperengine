@@ -24,6 +24,23 @@ using WallpaperEngine::Data::Model::PropertyKeyframe;
 using WallpaperEngine::Data::Parsers::PropertyParser;
 using WallpaperEngine::Data::Parsers::UserSettingParser;
 
+TEST_CASE ("Legacy authored boolean and slider defaults keep their property types", "[property-defaults]") {
+    for (const auto& value : { JSON (true), JSON ("true"), JSON (false), JSON ("false") }) {
+	const auto property = PropertyParser::parse ({ { "type", "bool" }, { "value", value } }, "logorings", true);
+	CHECK (property->getType () == DynamicValue::Boolean);
+	CHECK (property->getBool () == (value == true || value == "true"));
+    }
+
+    for (const auto& value : { JSON (150), JSON ("150") }) {
+	const auto property = PropertyParser::parse ({ { "type", "slider" }, { "value", value } }, "showbottom", true);
+	CHECK (property->getType () == DynamicValue::Float);
+	CHECK (property->getFloat () == 150.0f);
+    }
+    const auto signedValue = PropertyParser::parse ({ { "type", "slider" }, { "value", "-0.25" } }, "signed");
+    CHECK (signedValue->getFloat () == -0.25f);
+    CHECK_THROWS (PropertyParser::parse ({ { "type", "slider" }, { "value", "150px" } }, "invalid"));
+}
+
 TEST_CASE ("Particle instance user links retain live project properties", "[user-property-binding][particle-instance-binding]") {
     using namespace WallpaperEngine::Data::Model;
     Project project {};
