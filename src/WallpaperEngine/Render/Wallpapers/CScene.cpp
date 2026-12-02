@@ -2003,8 +2003,8 @@ void CScene::updateLightState () {
 	const int slot = authored->second;
 
 	if (data.type == LightData::Type_Directional) {
-	    // The shader expects the direction towards the light.
-	    lights.directionalDirections[slot] = glm::vec4 (-light->getWorldDirection (), 0.0f);
+	    // The shader uses the scaled world axis pointing towards the light.
+	    lights.directionalDirections[slot] = glm::vec4 (-light->getWorldForwardAxis (), 0.0f);
 	    // The legacy versioned shaders multiply radiance by this neutral radius squared.
 	    lights.directionalColors[slot] = glm::vec4 (light->getPremultipliedColor (), 1.0f);
 	    const glm::ivec3 features = lights.directionalShadowFeatures[slot];
