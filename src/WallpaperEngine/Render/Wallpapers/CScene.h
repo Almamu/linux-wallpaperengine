@@ -68,7 +68,7 @@ public:
     [[nodiscard]] double getFrameRenderTime () const {
         return this->m_previousSceneTime.value_or (this->m_loadingRenderTime);
     }
-    [[nodiscard]] double getTextureAnimationSceneTime () const;
+    void setPause (bool newState) override;
     [[nodiscard]] std::chrono::steady_clock::time_point getTimerTime () const;
     void prepareFirstFrame ();
     void holdLoading ();
@@ -323,7 +323,6 @@ public:
 
 protected:
     void renderFrame (const glm::ivec4& viewport) override;
-    void onFirstFrameSubmitted () override;
     glm::vec2 updateMouse (const glm::ivec4& viewport);
     [[nodiscard]] float getSceneFadeAlpha () const override;
 
@@ -414,7 +413,7 @@ private:
     float m_loadingRenderTime = 0.0f;
     std::chrono::steady_clock::time_point m_loadingTimerTime;
     std::optional<double> m_previousSceneTime = std::nullopt;
-    std::optional<double> m_textureAnimationStart;
+    std::optional<double> m_textureAnimationResumeTime;
     float m_sceneDeltaTime = 0.0f;
     float m_previousSceneDeltaTime = 0.0f;
     double m_sceneElapsedTime = 0.0;

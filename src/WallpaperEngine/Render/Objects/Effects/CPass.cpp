@@ -349,26 +349,20 @@ CPass::resolveTextureAnimationState (const std::shared_ptr<const TextureProvider
 	return state;
     }
 
-    double currentRenderTime = this->m_renderable.getTextureAnimationTime (texture);
+    const auto& frames = texture->getFrames ();
+    const size_t slot = this->m_renderable.getTextureAnimationFrame (texture);
+    if (slot >= frames.size ()) return state;
 
-    for (const auto& frameCur : texture->getFrames ()) {
-	currentRenderTime -= frameCur->frametime;
+    const auto& frame = *frames[slot];
+    state.currentTexture = frame.frameNumber;
+    const glm::vec2 frameSize = texture->getAnimationUVSize (state.currentTexture);
+    state.translation.x = frame.x / frameSize.x;
+    state.translation.y = frame.y / frameSize.y;
 
-	if (currentRenderTime > 0.0f) {
-	    continue;
-	}
-
-	state.currentTexture = frameCur->frameNumber;
-	const glm::vec2 frameSize = texture->getAnimationUVSize (state.currentTexture);
-	state.translation.x = frameCur->x / frameSize.x;
-	state.translation.y = frameCur->y / frameSize.y;
-
-	state.rotation.x = frameCur->width1 / frameSize.x;
-	state.rotation.y = frameCur->width2 / frameSize.y;
-	state.rotation.z = frameCur->height2 / frameSize.x;
-	state.rotation.w = frameCur->height1 / frameSize.y;
-	break;
-    }
+    state.rotation.x = frame.width1 / frameSize.x;
+    state.rotation.y = frame.width2 / frameSize.y;
+    state.rotation.z = frame.height2 / frameSize.x;
+    state.rotation.w = frame.height1 / frameSize.y;
 
     return state;
 }

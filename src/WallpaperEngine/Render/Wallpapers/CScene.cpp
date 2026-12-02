@@ -495,14 +495,9 @@ double CScene::getRenderTime () const {
     return this->isLoading () ? this->m_loadingRenderTime : this->getContext ().getDriver ().getRenderTime ();
 }
 
-double CScene::getTextureAnimationSceneTime () const {
-    return this->m_textureAnimationStart
-	? std::max (0.0, this->getFrameRenderTime () - *this->m_textureAnimationStart) : 0.0;
-}
-
-void CScene::onFirstFrameSubmitted () {
-    if (!this->m_textureAnimationStart) {
-	this->m_textureAnimationStart = this->getContext ().getDriver ().getRenderTime ();
+void CScene::setPause (bool newState) {
+    if (!newState) {
+	this->m_textureAnimationResumeTime = this->getContext ().getDriver ().getRenderTime ();
     }
 }
 
@@ -1025,8 +1020,16 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	this->m_parallaxPosition = calculateShaderParallaxPosition (this->m_parallaxDisplacement);
     }
 
-    // run a tick in the javascript logic
+    // Scripts observe the previous automatic slot; draws use this update's slot.
     this->getScriptEngine ().tick ();
+    const float textureDelta = this->m_textureAnimationResumeTime
+	? calculateSceneDeltaTime (currentTime, this->m_textureAnimationResumeTime) : this->getDeltaTime ();
+    this->m_textureAnimationResumeTime.reset ();
+    for (auto* object : this->m_objects | std::views::values) {
+	if (auto* renderable = dynamic_cast<Objects::CRenderable*> (object)) {
+	    renderable->advanceTextureAnimation (textureDelta);
+	}
+    }
     this->updateBloomState ();
 
     // Apply camera-rig movement from this tick to the frame being rendered. A

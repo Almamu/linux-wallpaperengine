@@ -1,5 +1,6 @@
 #include "CRenderable.h"
 
+#include "WallpaperEngine/Data/Model/DynamicValue.h"
 #include "WallpaperEngine/Data/Model/Material.h"
 #include "WallpaperEngine/Data/Model/Object.h"
 #include "WallpaperEngine/Data/Parsers/MaterialParser.h"
@@ -90,6 +91,22 @@ double wrapAnimationTime (const double time, const double duration) {
     const double wrapped = std::fmod (time, duration);
     return wrapped < 0.0 ? wrapped + duration : wrapped;
 }
+
+double frameStartTime (const std::vector<FrameSharedPtr>& frames, const size_t frame) {
+    double time = 0.0;
+    for (size_t index = 0; index < frame; index++) {
+	time += frames[index]->frametime;
+    }
+    return time;
+}
+
+size_t frameAtTime (const std::vector<FrameSharedPtr>& frames, double time) {
+    for (size_t index = 0; index < frames.size (); index++) {
+	time -= frames[index]->frametime;
+	if (time <= 0.0) return index;
+    }
+    return frames.size ();
+}
 }
 
 double CRenderable::getControlledTextureAnimationTime () const {
@@ -99,7 +116,7 @@ double CRenderable::getControlledTextureAnimationTime () const {
 
     const auto& playback = this->m_textureAnimationPlayback;
     if (playback.clock == TextureAnimationPlayback::Clock::Scene) {
-	return wrapAnimationTime (this->getScene ().getTextureAnimationSceneTime (), this->m_animationTime);
+	return frameStartTime (this->m_texture->getFrames (), playback.frame) + playback.anchorTime;
     }
 
     const double now = this->getTextureAnimationRenderTime ();
@@ -112,8 +129,10 @@ double CRenderable::getControlledTextureAnimationTime () const {
 }
 
 void CRenderable::detachTextureAnimationClock () {
+    const size_t frame = this->getTextureAnimationFrame ();
     this->m_textureAnimationPlayback.anchorTime = this->getControlledTextureAnimationTime ();
     this->m_textureAnimationPlayback.anchorRenderTime = this->getTextureAnimationRenderTime ();
+    this->m_textureAnimationPlayback.frame = frame;
     this->m_textureAnimationPlayback.clock = TextureAnimationPlayback::Clock::Detached;
 }
 
@@ -152,6 +171,7 @@ void CRenderable::stopTextureAnimation () {
 
     this->m_textureAnimationPlayback.anchorTime = 0.0;
     this->m_textureAnimationPlayback.anchorRenderTime = this->getTextureAnimationRenderTime ();
+    this->m_textureAnimationPlayback.frame = 0;
     this->m_textureAnimationPlayback.clock = TextureAnimationPlayback::Clock::Detached;
     this->m_textureAnimationPlayback.playing = false;
 }
@@ -165,15 +185,15 @@ size_t CRenderable::getTextureAnimationFrame () const {
 	return 0;
     }
 
-    double remaining = this->getControlledTextureAnimationTime ();
-    const auto& frames = this->m_texture->getFrames ();
-    for (size_t index = 0; index < frames.size (); index++) {
-	remaining -= frames[index]->frametime;
-	if (remaining <= 0.0) {
-	    return index;
-	}
+    const auto& playback = this->m_textureAnimationPlayback;
+    if (playback.clock == TextureAnimationPlayback::Clock::Scene
+	|| (playback.clock == TextureAnimationPlayback::Clock::Detached
+	    && (!playback.playing || playback.rate == 0.0f
+		|| this->getScene ().getFrameRenderTime () <= playback.anchorRenderTime))) {
+	return playback.frame;
     }
-    return frames.size () - 1;
+    const auto& frames = this->m_texture->getFrames ();
+    return std::min (frameAtTime (frames, this->getControlledTextureAnimationTime ()), frames.size () - 1);
 }
 
 void CRenderable::setTextureAnimationFrame (const size_t requestedFrame) {
@@ -183,12 +203,8 @@ void CRenderable::setTextureAnimationFrame (const size_t requestedFrame) {
 
     const auto& frames = this->m_texture->getFrames ();
     const size_t frame = std::min (requestedFrame, frames.size () - 1);
-    double frameTime = 0.0;
-    for (size_t index = 0; index < frame; index++) {
-	frameTime += frames[index]->frametime;
-    }
-
-    this->m_textureAnimationPlayback.anchorTime = frameTime;
+    this->m_textureAnimationPlayback.frame = frame;
+    this->m_textureAnimationPlayback.anchorTime = frameStartTime (frames, frame);
     this->m_textureAnimationPlayback.anchorRenderTime = this->getTextureAnimationRenderTime ();
     this->m_textureAnimationPlayback.clock = TextureAnimationPlayback::Clock::Detached;
 }
@@ -202,18 +218,33 @@ void CRenderable::joinTextureAnimation () {
     this->m_textureAnimationPlayback.playing = true;
 }
 
-double CRenderable::getTextureAnimationTime (const std::shared_ptr<const TextureProvider>& texture) const {
-    if (texture == nullptr || !texture->isAnimated ()) {
-	return 0.0;
-    }
-
+size_t CRenderable::getTextureAnimationFrame (const std::shared_ptr<const TextureProvider>& texture) const {
     if (texture.get () == this->m_texture.get ()) {
-	return this->getControlledTextureAnimationTime ();
+	return this->getTextureAnimationFrame ();
     }
 
+    const auto& frames = texture->getFrames ();
     double duration = 0.0;
-    for (const auto& frame : texture->getFrames ()) {
+    for (const auto& frame : frames) {
 	duration += frame->frametime;
     }
-    return wrapAnimationTime (this->getTextureAnimationRenderTime (), duration);
+    return frameAtTime (frames, wrapAnimationTime (this->getTextureAnimationRenderTime (), duration));
+}
+
+void CRenderable::advanceTextureAnimation (const float deltaTime) {
+    auto& playback = this->m_textureAnimationPlayback;
+    if (playback.clock != TextureAnimationPlayback::Clock::Scene || !this->hasTextureAnimation ()
+	|| !this->getObject ().as<Data::Model::Image> ()->visible->value->getBool () || !this->isVisibleThroughParents ()) {
+	return;
+    }
+
+    const auto& frames = this->m_texture->getFrames ();
+    const double duration = std::max (0.0f, frames[playback.frame]->frametime);
+    playback.anchorTime += deltaTime;
+    if (playback.anchorTime >= duration) {
+	playback.frame = (playback.frame + 1) % frames.size ();
+	// Carry can fill the next slot, but only one boundary is crossed per update.
+	const double nextDuration = std::max (0.0f, frames[playback.frame]->frametime);
+	playback.anchorTime = std::min (playback.anchorTime - duration, nextDuration);
+    }
 }
