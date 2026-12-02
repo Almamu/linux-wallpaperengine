@@ -56,7 +56,7 @@ def layer(identifier, origin, size, **extra):
                 origin=origin, size=size, **extra)
 
 
-def render(engine, root, mode, objects, textures, effect=False, check_source_size=True):
+def render(engine, root, mode, objects, textures, effect=False, check_source_size=True, direct_fullscreen=False):
     root.mkdir(parents=True)
     write_json(root / "project.json", {"title": "Scene resolution regression", "type": "scene",
                                        "file": "scene.json"})
@@ -67,11 +67,20 @@ def render(engine, root, mode, objects, textures, effect=False, check_source_siz
         "objects": objects,
     })
     (root / "shaders").mkdir()
-    (root / "shaders/probe.vert").write_text(VERTEX)
-    (root / "shaders/probe.frag").write_text(FRAGMENT)
+    vertex, fragment = VERTEX, FRAGMENT
+    if direct_fullscreen:
+        vertex = VERTEX.replace("mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix)", "vec4(a_Position, 1.0)")
+        fragment = """
+varying vec2 v_TexCoord;
+void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
+"""
+    (root / "shaders/probe.vert").write_text(vertex)
+    (root / "shaders/probe.frag").write_text(fragment)
     for identifier, texture in textures.items():
-        write_json(root / f"models/{identifier}.json", {
-            "material": f"materials/{identifier}.json", "width": texture.width, "height": texture.height})
+        model = {"material": f"materials/{identifier}.json", "width": texture.width, "height": texture.height}
+        if direct_fullscreen:
+            model["fullscreen"] = True
+        write_json(root / f"models/{identifier}.json", model)
         write_json(root / f"materials/{identifier}.json", {"passes": [{
             "shader": "probe", "textures": [str(identifier)], "blending": "normal",
             "cullmode": "nocull", "depthtest": "disabled", "depthwrite": "disabled"}]})
@@ -175,6 +184,15 @@ def run(engine, root):
               [GREEN, GREEN if mode == "fill" else RED])
         if mode == "fit":
             check("composition-fit: identity retains fit margin", image.getpixel((8, 90)), BLACK)
+
+    # A fullscreen base shader can write clip positions directly and still
+    # receive the full UV range without the passthrough flag.
+    image, _ = render(engine, root / "fullscreen-base-uv", "stretch",
+                      [layer(1, "32 20 0", "64 40")], {1: framed}, direct_fullscreen=True)
+    corners = ((20, 20), (299, 20), (20, 159), (299, 159))
+    check("fullscreen base material receives the full top-origin UV range",
+          [image.getpixel(point) for point in corners],
+          [(16, 29, 0), (239, 29, 0), (16, 226, 0), (239, 226, 0)])
 
     # Eight source columns span eight output pixels under stretch. An authored
     # 64-wide scene FBO cannot preserve them, even if screenshot scaling is nearest.

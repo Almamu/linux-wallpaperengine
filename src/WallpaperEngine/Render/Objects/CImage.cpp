@@ -2356,8 +2356,9 @@ void CImage::updateFinalPassVisibility (const bool force) {
     const auto destination = this->getScene ().getFBO ();
     const glm::mat4* projection;
     const glm::mat4* inverseProjection;
-    if (this->getImage ().model->passthrough && this->getImage ().model->fullscreen) {
-	// Full-frame post-processing uses the untransformed NDC quad.
+    const auto& model = *this->getImage ().model;
+    if (model.fullscreen && (model.passthrough || route.samplesSourceTexture)) {
+	// Direct fullscreen materials and passthrough passes receive clip-space vertices.
 	pass->setPosition (this->getPassSpacePosition ());
 	projection = &this->m_modelViewProjectionPass;
 	inverseProjection = &this->m_modelViewProjectionPassInverse;
