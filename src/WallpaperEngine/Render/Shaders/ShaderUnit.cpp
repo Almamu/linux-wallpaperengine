@@ -73,8 +73,7 @@
 	  "#define atan2 atan\n"                                                                                       \
 	  "#define fmod(x, y) ((x)-(y)*trunc((x)/(y)))\n"                                                              \
 	  "#define ddx dFdx\n"                                                                                         \
-	  "#define ddy(x) dFdy(-(x))\n"                                                                                \
-	  "#define GLSL 1\n\n";
+	  "#define ddy(x) dFdy(-(x))\n";
 #define FRAGMENT_SHADER_DEFINES                                                                                        \
     "out vec4 out_FragColor;\n"                                                                                        \
     "#define varying in\n"                                                                                           \
@@ -284,6 +283,23 @@ std::string maskShaderComments (const std::string& source) {
         else ++i;
     }
     return code;
+}
+
+// Native model shaders can declare an unsigned system input explicitly. GLSL
+// already declares the corresponding signed builtin. Preserve the authored type.
+void lowerModelSystemInputs (std::string& source) {
+    if (source.find ("gl_VertexID") == std::string::npos && source.find ("gl_InstanceID") == std::string::npos) return;
+    const auto code = maskShaderComments (source);
+    static const std::regex declaration (R"(\bin\s+uint\s+(gl_(?:Vertex|Instance)ID)\s*;)");
+    std::string result;
+    size_t copied = 0;
+    for (std::sregex_iterator it (code.begin (), code.end (), declaration), end; it != end; ++it) {
+	const auto name = (*it)[1].str ();
+	result.append (source, copied, it->position () - copied);
+	result.append ("\n#define ").append (name).append (" uint(").append (name).append (")\n");
+	copied = it->position () + it->length ();
+    }
+    if (copied) source = result.append (source, copied);
 }
 
 void convertVectorPowerAssignments (std::string& source) {
@@ -2553,6 +2569,8 @@ const std::string& ShaderUnit::compile () {
     }
 
     this->m_final = SHADER_HEADER (this->m_file);
+    const bool authoredModelClip = m_combos.contains (AuthoredModelClip);
+    this->m_final += authoredModelClip ? "#define HLSL 1\n#define HLSL_SM40 1\n\n" : "#define GLSL 1\n\n";
 
     if (this->m_type == GLSLContext::UnitType_Fragment) {
 	this->m_final += FRAGMENT_SHADER_DEFINES;
@@ -2641,6 +2659,7 @@ const std::string& ShaderUnit::compile () {
     compatKey.push_back ('\x1F');
     compatKey.append (std::to_string (linkedSource.size ())).push_back (':');
     compatKey.append (linkedSource);
+    if (authoredModelClip) compatKey.append ("\x1Dmodel-system-inputs");
     if (adaptReflectionProjection) compatKey.append ("\x1Dlegacy-reflection");
     if (expandMacros) {
 	compatKey.push_back ('\x1E');
@@ -2707,6 +2726,9 @@ const std::string& ShaderUnit::compile () {
 	    compatResult = GLSLContext::get ().preprocess (this->m_type, compatResult);
 	}
 	if (adaptReflectionProjection) adaptLegacyReflectionProjection (compatResult);
+	if (authoredModelClip && m_type == GLSLContext::UnitType_Vertex) {
+	    lowerModelSystemInputs (compatResult);
+	}
 	flattenPackedAudioSpectrumIndices (compatResult);
 	lowerNumericNegations (compatResult);
 	narrowTextureResolutionDivisions (compatResult);

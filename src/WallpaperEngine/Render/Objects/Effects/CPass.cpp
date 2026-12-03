@@ -539,6 +539,10 @@ void CPass::refreshUniformBindings () {
 
 void CPass::setupRenderReferenceUniforms () {
     this->refreshUniformBindings ();
+    // The X11 root background already supplies the native main-view matrix.
+    // Reflected draws still need R on that backend, as do window/Wayland draws.
+    const bool reflectProjection = m_authoredModelClip && (m_renderable.getScene ().getCamera ().isYFlipped ()
+	|| m_renderable.getScene ().isRenderingLegacyReflection ());
     // add reference uniforms
     for (const auto* value : this->m_drawReferenceUniforms) {
 	switch (value->type) {
@@ -560,11 +564,25 @@ void CPass::setupRenderReferenceUniforms () {
 	    case Vector2:
 		glUniform2fv (value->id, 1, glm::value_ptr (*static_cast<const glm::vec2*> (*value->value)));
 		break;
-	    case Matrix4:
-		glUniformMatrix4fv (
-		    value->id, 1, GL_FALSE, glm::value_ptr (*static_cast<const glm::mat4*> (*value->value))
-		);
+	    case Matrix4: {
+		const auto& matrix = *static_cast<const glm::mat4*> (*value->value);
+		const void* binding = value->value;
+		if (reflectProjection && (binding == &m_viewProjectionMatrix || binding == &m_modelViewProjectionMatrix
+		    || binding == &m_modelViewProjectionMatrixInverse)) {
+		    // Native clip space reflects the entire raster Y row. Its inverse
+		    // takes the same reflection on the right (the second column).
+		    glm::mat4 authored = matrix;
+		    if (binding == &m_modelViewProjectionMatrixInverse) {
+			authored[1] *= -1.0f;
+		    } else {
+			for (int column = 0; column < 4; ++column) authored[column][1] *= -1.0f;
+		    }
+		    glUniformMatrix4fv (value->id, 1, GL_FALSE, glm::value_ptr (authored));
+		} else {
+		    glUniformMatrix4fv (value->id, 1, GL_FALSE, glm::value_ptr (matrix));
+		}
 		break;
+	    }
 	    case Matrix4x3:
 		glUniformMatrix4x3fv (
 		    value->id, 1, GL_FALSE, glm::value_ptr (*static_cast<const glm::mat4x3*> (*value->value))
@@ -899,9 +917,13 @@ void CPass::setupShaders () {
     // copy the combos from the pass
     this->m_combos.insert (this->m_pass.combos.begin (), this->m_pass.combos.end ());
     this->m_combos.erase ("LWE_REFLECTED_AMBIENT_Y");
+    this->m_combos.erase (Shaders::AuthoredModelClip);
+    this->m_combos.erase ("LWE_LEGACY_REFLECTION_UV");
     for (const auto& [name, value] : this->m_runtimeCombos) {
 	this->m_combos.insert_or_assign (name, value);
     }
+
+    m_authoredModelClip = m_runtimeCombos.contains (Shaders::AuthoredModelClip);
 
     if (usesPuppetMorphAlpha (this->m_renderable, this->m_pass))
 	this->m_combos.insert_or_assign (this->m_pass.shader == "clippingmaskimage4" ? "PUPPET_MORPH_ALPHA" : "VERTEXCOLOR", 1);
@@ -1090,7 +1112,7 @@ void CPass::setupShaders () {
     const auto& scene = this->m_renderable.getScene ();
     const auto linkInterface = [&] {
 	const auto [vertex, fragment]
-	    = Shaders::GLSLContext::get ().toGlsl (this->m_shader->vertex (), this->m_shader->fragment ());
+	    = Shaders::GLSLContext::get ().toGlsl (m_shader->vertex (), m_shader->fragment (), m_authoredModelClip);
 	if (vertex.empty () && fragment.empty ()) {
 	    throw Shaders::ShaderTranslationError ("Cannot translate shader: " + shaderName);
 	}
@@ -1099,8 +1121,41 @@ void CPass::setupShaders () {
 	);
 	this->m_programID = this->m_interfaceProgram->id;
     };
-    linkInterface ();
-    if (scene.getCamera ().isYFlipped () && this->m_renderable.getObject ().is<Model3D> ()
+    const auto linkOriginalProgram = [&] {
+	m_authoredModelClip = false;
+	m_combos.erase (Shaders::AuthoredModelClip);
+	m_shader = makeShader ();
+	linkInterface ();
+    };
+    if (m_authoredModelClip) {
+	try {
+	    linkInterface ();
+	} catch (const std::runtime_error& error) {
+	    // An author can supply a native intrinsic without a GLSL equivalent.
+	    // Report the rejected variant; an error in the original path still propagates.
+	    sLog.error ("Model shader ", shaderName, " rejected the SM40 variant: ", error.what (),
+		". Retrying the original GLSL program.");
+	    linkOriginalProgram ();
+	}
+    } else {
+	linkInterface ();
+    }
+    if (m_authoredModelClip && scene.getCamera ().isOrthogonal ()) {
+	// The public orthographic model and camera currently use a different
+	// origin and canvas fit. Direct clip-space materials need only the raster
+	// epilogue. Leave materials that consume scene transforms on their old route.
+	constexpr const char* transforms[] = {
+	    "g_ModelMatrix", "g_EffectModelMatrix", "g_LayerModelMatrix", "g_NormalModelMatrix",
+	    "g_ModelViewProjectionMatrix", "g_ModelViewProjectionMatrixInverse",
+	    "g_EffectModelViewProjectionMatrix", "g_ViewProjectionMatrix", "g_EyePosition"
+	};
+	if (std::ranges::any_of (transforms, [this] (auto name) {
+	    return glGetUniformLocation (m_programID, name) >= 0;
+	})) {
+	    linkOriginalProgram ();
+	}
+    }
+    if (!m_authoredModelClip && scene.getCamera ().isYFlipped () && this->m_renderable.getObject ().is<Model3D> ()
 	&& scene.supportsLegacyReflection ()) {
 	const auto activeLegacySampler = [this] (const TextureMap& textures) {
 	    return std::ranges::any_of (textures, [this] (const auto& binding) {
@@ -1248,7 +1303,7 @@ GLuint CPass::privateProgram () {
 	this->m_privateProgram = Shaders::ShaderProgramCache::cloneProgram (this->m_programID);
 	if (this->m_privateProgram == GL_NONE) {
 	    const auto [vertex, fragment]
-		= Shaders::GLSLContext::get ().toGlsl (this->m_shader->vertex (), this->m_shader->fragment ());
+		= Shaders::GLSLContext::get ().toGlsl (m_shader->vertex (), m_shader->fragment (), m_authoredModelClip);
 	    this->m_privateProgram = Shaders::ShaderProgramCache::compileCompatibleProgram (
 		this->m_programID, vertex, fragment
 	    );
@@ -1442,7 +1497,7 @@ void CPass::setupTextureUniforms () {
     }
     if (this->m_hasLegacyReflectionBinding) {
 	this->m_renderable.getScene ().registerLegacyReflectionPass (this, !legacyReflectionSlots.empty ());
-	this->m_usesLegacyReflectionProjection = !legacyReflectionSlots.empty ()
+	this->m_usesLegacyReflectionProjection = !m_authoredModelClip && !legacyReflectionSlots.empty ()
 	    && this->m_renderable.getScene ().getCamera ().isYFlipped ();
     }
 

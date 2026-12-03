@@ -1576,3 +1576,46 @@ void main() {
     REQUIRE (call != std::string::npos);
     CHECK (fragment.find ("nextValue(", call + 1) == std::string::npos);
 }
+
+TEST_CASE ("model color shaders retain native clip values until raster export", "[shader][model-clip]") {
+    const std::string vertex = R"(
+attribute vec2 a_Position;
+varying float v_AuthoredY;
+#if HLSL && HLSL_SM40 && !defined(GLSL)
+in uint gl_VertexID;
+in uint gl_InstanceID;
+#endif
+void main() {
+    gl_Position = vec4(a_Position, 0.0, 1.0);
+    v_AuthoredY = gl_Position.y;
+#if HLSL && HLSL_SM40 && !defined(GLSL)
+    uint index = gl_VertexID + gl_InstanceID;
+    if (index == 2u) return;
+    v_AuthoredY += 11.0;
+#endif
+}
+)";
+    const std::string fragment = "varying float v_AuthoredY;\nvoid main() { gl_FragColor = vec4(v_AuthoredY); }";
+    const auto ordinary = compileLinked (vertex, fragment, {});
+    const auto native = compileLinked (vertex, fragment, {{WallpaperEngine::Render::Shaders::AuthoredModelClip, 1}});
+    auto& context = GLSLContext::get ();
+    const auto active = [] (const std::string& generated) { return generated.substr (0, generated.find ("#if 0")); };
+    const auto geometry = active (context.toGlsl (ordinary.first, ordinary.second).first);
+    const auto authored = active (context.toGlsl (native.first, native.second, true).first);
+    REQUIRE_FALSE (geometry.empty ());
+    REQUIRE_FALSE (authored.empty ());
+    CHECK (geometry.find ("gl_InstanceID") == std::string::npos);
+    CHECK (authored.find ("uint(gl_InstanceID)") != std::string::npos);
+    CHECK (authored.find ("uint(gl_VertexID)") != std::string::npos);
+    constexpr auto epilogue = "gl_Position.y = -gl_Position.y;";
+    CHECK (geometry.find (epilogue) == std::string::npos);
+    const auto earlyExport = authored.find (epilogue);
+    REQUIRE (earlyExport != std::string::npos);
+    CHECK (authored.find ("v_AuthoredY = gl_Position.y;") < earlyExport);
+    const auto earlyReturn = authored.find ("return;", earlyExport);
+    REQUIRE (earlyReturn != std::string::npos);
+    CHECK (authored.find (epilogue, earlyReturn) != std::string::npos);
+    // Both cache orders must distinguish the export mode for identical shader inputs.
+    CHECK (active (context.toGlsl (native.first, native.second).first).find (epilogue) == std::string::npos);
+    CHECK (active (context.toGlsl (native.first, native.second, true).first) == authored);
+}

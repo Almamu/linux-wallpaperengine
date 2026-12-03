@@ -10,6 +10,8 @@
 #include <vector>
 
 namespace WallpaperEngine::Render::Shaders {
+inline constexpr char AuthoredModelClip[] = "LWE_AUTHORED_MODEL_CLIP";
+
 class GLSLContext {
 public:
     /**
@@ -22,6 +24,10 @@ public:
 
     [[nodiscard]] std::pair<std::string, std::string> toGlsl (const std::string& vertex, const std::string& fragment);
 
+    [[nodiscard]] std::pair<std::string, std::string> toGlsl (
+	const std::string& vertex, const std::string& fragment, bool flipVertexY
+    );
+
     [[nodiscard]] std::string preprocess (UnitType type, const std::string& source);
 
     [[nodiscard]] static GLSLContext& get ();
@@ -29,7 +35,7 @@ public:
 private:
     static std::unique_ptr<GLSLContext> sInstance;
     /**
-     * toGlsl is a pure function of both source strings; wallpapers share the stock
+     * toGlsl is a pure function of the source strings and raster convention; wallpapers share the stock
      * assets/shaders sources and switch-backs reuse identical units, so the
      * glslang -> SPIR-V -> SPIRV-Cross round trip is memoized here. Guarded by a
      * mutex so a future worker-thread caller stays safe.

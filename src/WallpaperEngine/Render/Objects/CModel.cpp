@@ -607,6 +607,12 @@ void CModel::setupMaterialPasses (const std::vector<const Material*>& materials)
 
 	for (const auto& cur : materials[submeshIndex]->passes) {
 	    ComboMap runtimeCombos;
+	    // Keep the driver-specific alpha-to-coverage path and its measured mask together.
+	    const auto& camera = getScene ().getCamera ();
+	    if (cur->blending != BlendingMode_AlphaToCoverage
+		&& (!camera.isOrthogonal () || cur->cullmode == CullingMode_Disable)) {
+		runtimeCombos.emplace (Render::Shaders::AuthoredModelClip, 1);
+	    }
 	    if (getScene ().getCamera ().isOrthogonal ()
 		&& (cur->shader == "generic4" || cur->shader == "chroma4")) {
 		runtimeCombos.emplace ("LWE_REFLECTED_AMBIENT_Y", 1);
@@ -992,7 +998,7 @@ void CModel::setupGeometryCallback (Effects::CPass* pass, size_t submeshIndex) {
 		);
 	    }
 	},
-	[this, submeshIndex] () {
+	[this, submeshIndex, pass] () {
 	    if (m_modelData && m_structureRevision != m_modelData->structureRevision) return;
 	    // Compensate only the renderer's output/orthographic Y conversions.
 	    // Authored negative scales can intentionally turn a skybox inside out.
@@ -1000,7 +1006,9 @@ void CModel::setupGeometryCallback (Effects::CPass* pass, size_t submeshIndex) {
 	    // The planar target uses native texture storage orientation. Its
 	    // only winding change is the world-space mirror, on either output.
 	    const bool windingReversed = this->getScene ().isRenderingLegacyReflection ()
-		|| camera.isYFlipped () != camera.isOrthogonal ();
+		|| camera.isYFlipped () != camera.isOrthogonal ()
+		// Root-background perspective positions now receive the raster Y flip too.
+		|| (pass->usesAuthoredModelClip () && !camera.isOrthogonal ());
 	    glFrontFace (windingReversed ? GL_CW : GL_CCW);
 	    const auto& buffers = m_submeshes[submeshIndex];
 	    const auto* shape = m_modelData ? &m_modelData->shapes[submeshIndex] : nullptr;

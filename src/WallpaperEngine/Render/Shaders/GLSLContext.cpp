@@ -291,11 +291,18 @@ std::string GLSLContext::preprocess (const UnitType type, const std::string& sou
 }
 
 std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vertex, const std::string& fragment) {
-    // the translation below is a pure function of (vertex, fragment), so the whole
+    return toGlsl (vertex, fragment, false);
+}
+
+std::pair<std::string, std::string> GLSLContext::toGlsl (
+    const std::string& vertex, const std::string& fragment, const bool flipVertexY
+) {
+    // The generated raster epilogue is part of the program identity. The whole
     // glslang -> SPIR-V -> SPIRV-Cross round trip is memoized; failed translations are
     // not cached so repeated attempts keep logging their cause
     std::string cacheKey;
     cacheKey.reserve (vertex.size () + fragment.size () + 32);
+    if (flipVertexY) cacheKey.append ("model-y:");
     cacheKey.append (std::to_string (vertex.size ())).push_back (':');
     cacheKey.append (vertex);
     cacheKey.push_back ('\x1F');
@@ -345,6 +352,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
 	// Sampler units are set by the renderer. Lowered scalar swizzles need
 	// no 420pack feature in the GLSL 330 sent to the driver.
 	options.enable_420pack_extension = !loweredScalarSwizzle;
+	options.vertex.flip_vert_y = flipVertexY;
 	vertexCompiler.set_common_options (options);
 
 	spirv.clear ();
@@ -353,6 +361,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
 	ShaderCompiler fragmentCompiler (spirv);
 	options.version = 330;
 	options.es = false;
+	options.vertex.flip_vert_y = false;
 	fragmentCompiler.set_common_options (options);
 
         result = { vertexCompiler.compile () + "#if 0\n" + vertex + "\n#endif",

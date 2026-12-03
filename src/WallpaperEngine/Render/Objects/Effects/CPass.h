@@ -61,6 +61,7 @@ public:
     void setEffectTextureProjectionMatrix (const glm::mat4* matrix, const glm::mat4* inverse);
     void setBlendingMode (BlendingMode blendingmode);
     [[nodiscard]] BlendingMode getBlendingMode () const;
+    [[nodiscard]] bool usesAuthoredModelClip () const { return m_authoredModelClip; }
     void setDepthtestMode (DepthtestMode depthtestmode);
     [[nodiscard]] DepthtestMode getDepthtestMode () const;
     void setDepthwriteMode (DepthwriteMode depthwritemode);
@@ -107,6 +108,7 @@ private:
     [[nodiscard]] std::shared_ptr<const TextureProvider> resolveChainEntry (const TextureChainEntry& entry) const;
     bool m_hasLegacyReflectionBinding = false;
     bool m_usesLegacyReflectionProjection = false;
+    bool m_authoredModelClip = false;
     int m_legacyReflectionSamplers = 0;
 
     /**
