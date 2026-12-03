@@ -2723,16 +2723,17 @@ InitializerFunc CParticle::createColorRandomInitializer (const ColorRandomInitia
 }
 
 InitializerFunc CParticle::createSizeRandomInitializer (const SizeRandomInitializer& init) {
-    DynamicValue* minValue = init.min->value.get ();
-    DynamicValue* maxValue = init.max->value.get ();
+    const bool perspective = getScene ().getScene ().camera.projection.isPerspective;
+    DynamicValue* minValue = init.min ? init.min->value.get () : nullptr;
+    DynamicValue* maxValue = init.max ? init.max->value.get () : nullptr;
     DynamicValue* exponentValue = init.exponent->value.get ();
     DynamicValue* sizeOverride = getInstanceOverride ().size->value.get ();
 
-    return [this, minValue, maxValue, exponentValue, sizeOverride] (ParticleInstance& p) {
+    return [this, minValue, maxValue, exponentValue, sizeOverride, perspective] (ParticleInstance& p) {
 	float t = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f);
 	float exponent = exponentValue->getFloat ();
-	float min = minValue->getFloat ();
-	float max = maxValue->getFloat ();
+	const float min = minValue ? minValue->getFloat () : (perspective ? 0.001f : 5.0f);
+	const float max = maxValue ? maxValue->getFloat () : (perspective ? 1.0f : 50.0f);
 
 	// Apply exponent for non-linear distribution
 	float adjustedT = std::pow (t, exponent);

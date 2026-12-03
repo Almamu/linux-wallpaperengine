@@ -79,6 +79,38 @@ TEST_CASE ("spark lifetimes retain the authored native exponent", "[particle][li
     }
 }
 
+TEST_CASE ("particle size bounds distinguish omissions from authored values", "[particle][size-defaults]") {
+    using namespace WallpaperEngine::Data::Model;
+    Project project {};
+    const auto object = WallpaperEngine::Data::Parsers::ObjectParser::parse (
+        WallpaperEngine::Data::JSON::JSON::parse (R"({"id":26,"particle":{"initializer":[
+            {"name":"sizerandom"},
+            {"name":"sizerandom","min":45},
+            {"name":"sizerandom","max":50},
+            {"name":"sizerandom","min":0,"max":0},
+            {"name":"sizerandom","min":null,"max":null},
+            {"name":"sizerandom","min":"0.125","max":{"value":0.75}}
+        ]}})"), project
+    );
+    const auto* particle = object->as<Particle> ();
+    REQUIRE (particle != nullptr);
+    const std::pair<std::optional<float>, std::optional<float>> bounds[] = {
+        {}, {45, {}}, {{}, 50}, {0, 0}, {0, 0}, {.125f, .75f}
+    };
+    REQUIRE (particle->initializers.size () == std::size (bounds));
+    const auto checkBound = [] (const UserSettingUniquePtr& setting, std::optional<float> expected) {
+        CHECK ((setting != nullptr) == expected.has_value ());
+        if (setting && expected) CHECK (setting->value->getFloat () == *expected);
+    };
+    for (size_t i = 0; i < std::size (bounds); ++i) {
+        CAPTURE (i);
+        const auto* initializer = particle->initializers[i]->as<SizeRandomInitializer> ();
+        REQUIRE (initializer != nullptr);
+        checkBound (initializer->min, bounds[i].first);
+        checkBound (initializer->max, bounds[i].second);
+    }
+}
+
 TEST_CASE ("particle start time retains signed fractional seconds", "[particle][starttime]") {
     WallpaperEngine::Data::Model::Project project {};
     for (const auto& [authored, expected] : std::initializer_list<std::pair<const char*, float>> {
