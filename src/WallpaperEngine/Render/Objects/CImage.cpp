@@ -1734,9 +1734,43 @@ void CImage::setup () {
 	return;
     }
 
-    // TODO: SUPPORT PASSTHROUGH (IT'S A SHADER)
-    if (this->m_image.model->passthrough && !this->isCompositionLayer ()) {
-	// passthrough images without effects are bad, do not draw them
+    const auto& debug = this->getScene ().getContext ().getApp ().getContext ().settings.render.debug;
+    const auto& model = *this->m_image.model;
+    const auto& basePasses = model.material->passes;
+    const bool rootFullscreenScreen = !debug.baseOnly && model.fullscreen && model.passthrough
+        && model.filename == "models/util/fullscreenlayer.json"
+        && model.material->filename == "materials/util/fullscreenlayer.json"
+        && !this->m_image.parent.has_value () && this->m_image.effects.empty ()
+        && this->m_image.colorBlendMode->value->getInt () == 7 && basePasses.size () == 1
+        && basePasses.front ()->shader == "passthrough" && basePasses.front ()->combos.empty ()
+        && basePasses.front ()->constants.empty () && basePasses.front ()->usertextures.empty ()
+        && basePasses.front ()->textures.size () == 1 && basePasses.front ()->textures.contains (0)
+        && basePasses.front ()->textures.at (0) == "_rt_FullFrameBuffer"
+        && basePasses.front ()->blending == BlendingMode_Translucent
+        && basePasses.front ()->cullmode == CullingMode_Disable
+        && basePasses.front ()->depthtest == DepthtestMode_Disabled
+        && basePasses.front ()->depthwrite == DepthwriteMode_Disabled;
+    const auto usesStockSceneCopy = [this] {
+        const auto& assets = this->getScene ().getContext ().getApp ().getContext ().settings.general.assets;
+        try {
+            for (const std::filesystem::path file : {
+                "models/util/fullscreenlayer.json", "materials/util/fullscreenlayer.json",
+                "shaders/passthrough.vert", "shaders/passthrough.frag",
+                "materials/util/effectpassthrough.json", "shaders/genericimage3.vert", "shaders/genericimage3.frag"
+            }) {
+                std::error_code error;
+                if (!std::filesystem::equivalent (this->getAssetLocator ().physicalPath (file), assets / file, error)) {
+                    return false;
+                }
+            }
+        } catch (const std::exception&) {
+            return false;
+        }
+        return true;
+    };
+    const bool screenFromSceneCopy = rootFullscreenScreen && usesStockSceneCopy ();
+    if (model.passthrough && !this->isCompositionLayer () && !screenFromSceneCopy) {
+	// An effect-free passthrough is only useful if it changes the scene.
 	if (this->m_image.effects.empty ()) {
 	    return;
 	}
@@ -1755,8 +1789,6 @@ void CImage::setup () {
 	    return;
 	}
     }
-
-    const auto& debug = this->getScene ().getContext ().getApp ().getContext ().settings.render.debug;
 
     const auto& scene = this->getScene ().getScene ();
     const auto fogCanEnable = [] (const SceneData::Fog::Layer& layer) {
@@ -2050,8 +2082,14 @@ void CImage::setup () {
         });
 	this->m_materials.colorBlending.override->combos.emplace ("BLENDMODE", this->m_image.colorBlendMode->value->getInt ());
 
+        auto provider = std::make_shared<FBOProvider> (this);
+        if (screenFromSceneCopy) {
+            // The stock passthrough has already copied the incoming scene into the
+            // first local target. Sample both Screen operands from that immutable copy.
+            provider->alias ("_rt_FullFrameBuffer", this->m_mainFBO);
+        }
 	this->m_passes.push_back (new CPass (
-	    *this, std::make_shared<FBOProvider> (this), **this->m_materials.colorBlending.material->passes.begin (),
+	    *this, std::move (provider), **this->m_materials.colorBlending.material->passes.begin (),
 	    *this->m_materials.colorBlending.override, std::nullopt, std::nullopt
 	));
 	// The base material already applied the layer tint and opacity. Applying
@@ -2067,7 +2105,6 @@ void CImage::setup () {
     // The color-blending pass already provides stable final geometry. It must
     // sample the background in scene coordinates, not fill a local image target
     // with a miniature copy of the entire scene.
-    const auto& model = *this->m_image.model;
     const auto& dependencies = this->m_image.dependencies;
     const bool selfDependency = !scene.camera.projection.isPerspective && !this->m_hasPuppetMesh
         && !model.fullscreen && !model.passthrough && !model.solidlayer && !this->isCompositionLayer ()
@@ -2594,6 +2631,12 @@ void CImage::render () {
     // do not try to render something that did not initialize successfully
     if (!this->m_initialized) {
 	return;
+    }
+    // SceneScript can reparent a root layer after setup. The Screen copy route
+    // is only defined for the root target, whose alpha is preserved at writeback.
+    if (this->getScene ().isRenderingToComposition () && this->m_finalPassRouting.has_value ()
+        && this->m_finalPassRouting->pass->getFBOProvider ()->find ("_rt_FullFrameBuffer") == this->m_mainFBO) {
+        return;
     }
 
     updateEffectVisibility ();
