@@ -509,11 +509,21 @@ std::vector<ImageEffectUniquePtr> ObjectParser::parseEffects (const JSON& it, co
 }
 
 ImageEffectUniquePtr ObjectParser::parseEffect (const JSON& it, const Project& project) {
+    auto visibility = it.user ("visible", project.properties, true);
+    if (visibility->property != nullptr && !visibility->condition && visibility->property->is<PropertySlider> ()) {
+	auto authored = it.at ("visible");
+	const auto fallback = authored.optional ("value");
+	if (fallback.has_value () && fallback->is_boolean ()) {
+	    // Stock keeps the authored checkbox value when an effect is linked to a slider.
+	    authored.erase ("user");
+	    visibility = UserSettingParser::parse (authored, project.properties);
+	}
+    }
     const auto& passsOverrides = it.optional ("passes");
     return std::make_unique<ImageEffect> (ImageEffect {
 	.id = it.optional<int> ("id", -1),
 	.name = it.optional<std::string> ("name", "Effect without name"),
-	.visible = it.user ("visible", project.properties, true),
+	.visible = std::move (visibility),
 	.passOverrides = passsOverrides.has_value () ? parseEffectPassOverrides (passsOverrides.value (), project)
 						     : std::vector<ImageEffectPassOverrideUniquePtr> {},
 	.effect = EffectParser::load (project, it.require ("file", "Image effect must have an effect"),

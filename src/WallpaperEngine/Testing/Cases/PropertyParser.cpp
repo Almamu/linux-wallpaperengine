@@ -759,3 +759,43 @@ TEST_CASE ("Animation layers are enabled unless explicitly hidden", "[animation-
         CHECK (image->animationLayers[0]->visible->value->getBool () == (visible != 0));
     }
 }
+
+TEST_CASE ("Direct slider links preserve authored effect visibility", "[user-property-binding]") {
+    using namespace WallpaperEngine::Data::Model;
+    Project project {};
+    auto filesystem = std::make_unique<WallpaperEngine::FileSystem::Container> ();
+    filesystem->getVFS ().add ("models/probe.json", R"({"material":"materials/probe.json"})");
+    filesystem->getVFS ().add ("materials/probe.json", R"({"passes":[]})");
+    filesystem->getVFS ().add ("effects/probe.json", R"({"passes":[]})");
+    project.assetLocator = std::make_unique<WallpaperEngine::Assets::AssetLocator> (std::move (filesystem));
+    const auto slider = PropertyParser::parse (JSON { { "type", "slider" }, { "value", 0.1f } }, "slider");
+    const auto checkbox = PropertyParser::parse (JSON { { "type", "bool" }, { "value", true } }, "checkbox");
+    project.properties.emplace ("slider", slider);
+    project.properties.emplace ("checkbox", checkbox);
+
+    const auto effect = [] (bool fallback, const char* user) {
+        return JSON { { "file", "effects/probe.json" }, { "visible", { { "value", fallback }, { "user", user } } } };
+    };
+    auto scriptedEffect = effect (true, "slider");
+    scriptedEffect["visible"]["script"] = "export function update(value) { return value; }";
+    scriptedEffect["visible"]["scriptproperties"] = { { "strength", { { "value", 0.7f }, { "user", "slider" } } } };
+
+    const auto object = WallpaperEngine::Data::Parsers::ObjectParser::parse (JSON {
+        { "id", 1 }, { "name", "probe" }, { "image", "models/probe.json" },
+        { "effects", JSON::array ({ scriptedEffect, effect (false, "slider"), effect (false, "checkbox") }) },
+    }, project);
+    const auto* image = object->as<Image> ();
+    REQUIRE (image != nullptr);
+    REQUIRE (image->effects.size () == 3);
+    for (const float value : { 0.1f, 1.0f, -0.1f, 0.0f }) {
+        CAPTURE (value);
+        slider->update (value, DynamicValue::UpdateSource::User);
+        CHECK (image->effects[0]->visible->value->getBool ());
+        const auto& nested = image->effects[0]->visible->value->getProperties ().at ("strength");
+        CHECK (nested->value->getFloat () == value);
+        CHECK_FALSE (image->effects[1]->visible->value->getBool ());
+    }
+    CHECK (image->effects[2]->visible->value->getBool ());
+    checkbox->update (false, DynamicValue::UpdateSource::User);
+    CHECK_FALSE (image->effects[2]->visible->value->getBool ());
+}
