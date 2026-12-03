@@ -63,6 +63,7 @@ __pycache__/
 !/tools/tests/scene_render.py
 !/tools/tests/test_scene_alignment.py
 !/tools/tests/test_camera_fade.py
+!/tools/tests/test_texture_mip_selection.py
 !/tools/tests/test_model_volumetric_order.py
 !/tools/tests/test_image_composite_fog.py
 !/tools/tests/test_image_quad_uv.py

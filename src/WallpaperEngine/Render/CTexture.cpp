@@ -343,8 +343,15 @@ void CTexture::setupOpenGLParameters (const uint32_t textureID) const {
 	glTexParameteri (target, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     }
 
-    glTexParameterf (target, GL_TEXTURE_MAX_ANISOTROPY,
-	this->m_header->flags & TextureFlags_NoInterpolation ? 1.0f : this->m_header->anisotropy);
+    const float anisotropy = this->m_header->flags & TextureFlags_NoInterpolation ? 1.0f : this->m_header->anisotropy;
+    glTexParameterf (target, GL_TEXTURE_MAX_ANISOTROPY, anisotropy);
+
+    // NVIDIA's GL driver picks mips exactly 0.25 levels sharper than its Vulkan driver (stock's path)
+    // under 8x anisotropic filtering. Without anisotropy, and on other drivers, both already agree.
+    const auto* vendor = reinterpret_cast<const char*> (glGetString (GL_VENDOR));
+    if (anisotropy == 8.0f && vendor && std::strcmp (vendor, "NVIDIA Corporation") == 0) {
+	glTexParameterf (target, GL_TEXTURE_LOD_BIAS, 0.25f);
+    }
 }
 
 GLenum CTexture::getTextureTarget () const {
