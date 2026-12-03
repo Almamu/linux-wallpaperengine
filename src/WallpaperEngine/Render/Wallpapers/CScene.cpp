@@ -20,6 +20,7 @@
 #include "WallpaperEngine/Render/Depth.h"
 #include "WallpaperEngine/Logging/Log.h"
 
+#include "WallpaperEngine/Data/Model/Property.h"
 #include "WallpaperEngine/Data/Model/Wallpaper.h"
 #include "WallpaperEngine/Data/Parsers/MaterialParser.h"
 #include "WallpaperEngine/Data/Parsers/ObjectParser.h"
@@ -1150,8 +1151,19 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     glPopDebugGroup ();
 #endif
 
-    const glm::vec3 clearColor = this->getScene ().colors.clear->evaluateVec3 (this->getElapsedTime ());
+    glm::vec3 clearColor = this->getScene ().colors.clear->evaluateVec3 (this->getElapsedTime ());
     this->renderLegacyReflection (clearColor);
+
+    using Scaling = WallpaperState::TextureUVsScaling;
+    const auto scaling = this->getState ().getTextureUVsScaling ();
+    if (this->m_camera->isOrthogonal () && (scaling == Scaling::ZoomFitUVs || scaling == Scaling::CenterUVs)) {
+        const auto& properties = this->getScene ().project.properties;
+        const auto scheme = properties.find ("schemecolor");
+        const auto* color = scheme != properties.end () ? dynamic_cast<const PropertyColor*> (scheme->second.get ()) : nullptr;
+        const glm::vec3 schemeColor = color ? color->getVec3 () : glm::vec3 (0.5f);
+        // The scheme clear uses the nearest RGB8 value, with half-byte ties rounded down.
+        clearColor = glm::ceil (glm::clamp (schemeColor, 0.0f, 1.0f) * 255.0f - 0.5f) / 255.0f;
+    }
 
     // bind the vertex array
     glBindVertexArray (this->m_vaoBuffer);

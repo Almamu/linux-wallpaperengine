@@ -103,6 +103,15 @@ template <> void WallpaperState::updateTextureUVs<WallpaperState::TextureUVsScal
     }
 }
 
+template <> void WallpaperState::updateTextureUVs<WallpaperState::TextureUVsScaling::CenterUVs> () {
+    const float halfWidth = 0.5f * this->getViewportWidth () / this->getProjectionWidth ();
+    const float halfHeight = 0.5f * this->getViewportHeight () / this->getProjectionHeight ();
+    this->m_UVs.ustart = 0.5f - halfWidth;
+    this->m_UVs.uend = 0.5f + halfWidth;
+    this->m_UVs.vstart = 0.5f + (this->m_vflip ? -halfHeight : halfHeight);
+    this->m_UVs.vend = 0.5f + (this->m_vflip ? halfHeight : -halfHeight);
+}
+
 template <> void WallpaperState::updateTextureUVs<WallpaperState::TextureUVsScaling::DefaultUVs> () {
     this->resetUVs ();
 
@@ -164,6 +173,9 @@ void WallpaperState::updateState (
 	    break;
 	case WallpaperState::TextureUVsScaling::ZoomFitUVs:
 	    this->updateTextureUVs<WallpaperState::TextureUVsScaling::ZoomFitUVs> ();
+	    break;
+	case WallpaperState::TextureUVsScaling::CenterUVs:
+	    this->updateTextureUVs<WallpaperState::TextureUVsScaling::CenterUVs> ();
 	    break;
 	case WallpaperState::TextureUVsScaling::DefaultUVs:
 	    this->updateTextureUVs<WallpaperState::TextureUVsScaling::DefaultUVs> ();

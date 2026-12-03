@@ -19,6 +19,7 @@ public:
 	ZoomFitUVs,
 	ZoomFillUVs,
 	StretchUVs,
+	CenterUVs,
     };
 
     struct TextureUVs {

@@ -466,7 +466,7 @@ void ApplicationContext::loadSettingsFromArgv () {
 	    "Scaling mode to use when rendering the background, this applies to the previous --window, --screen-root, "
 	    "or --screen-span output, or the default background if no other background is specified"
 	)
-	.choices ("stretch", "fit", "fill", "default")
+	.choices ("stretch", "fit", "fill", "center", "default")
 	.action ([this, &lastScreen] (const std::string& value) -> void {
 	    WallpaperEngine::Render::WallpaperState::TextureUVsScaling mode;
 
@@ -476,6 +476,8 @@ void ApplicationContext::loadSettingsFromArgv () {
 		mode = WallpaperEngine::Render::WallpaperState::TextureUVsScaling::ZoomFitUVs;
 	    } else if (value == "fill") {
 		mode = WallpaperEngine::Render::WallpaperState::TextureUVsScaling::ZoomFillUVs;
+	    } else if (value == "center") {
+		mode = WallpaperEngine::Render::WallpaperState::TextureUVsScaling::CenterUVs;
 	    } else if (value == "default") {
 		mode = WallpaperEngine::Render::WallpaperState::TextureUVsScaling::DefaultUVs;
 	    } else {
