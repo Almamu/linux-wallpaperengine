@@ -918,7 +918,10 @@ void CModel::setupGeometryCallback (Effects::CPass* pass, size_t submeshIndex) {
 	    const GLint tangent = glGetAttribLocation (pass->getProgramID (), "a_Tangent4");
 	    const GLint texCoord = glGetAttribLocation (pass->getProgramID (), "a_TexCoord");
         const GLint texCoordVec3 = m_modelData ? glGetAttribLocation (pass->getProgramID (), "a_TexCoordVec3") : -1;
-        const GLint texCoordVec4 = m_modelData ? glGetAttribLocation (pass->getProgramID (), "a_TexCoordVec4") : -1;
+	    const auto authoredTexCoordVec4Offset = m_modelData ? MdlMesh::AttributeAbsent
+		: m_model.mesh.submeshes[submeshIndex].texCoordVec4Offset;
+	    const GLint texCoordVec4 = m_modelData || authoredTexCoordVec4Offset != MdlMesh::AttributeAbsent
+		? glGetAttribLocation (pass->getProgramID (), "a_TexCoordVec4") : -1;
 	    const GLint blendIndices = glGetAttribLocation (pass->getProgramID (), "a_BlendIndices");
 	    const GLint blendWeights = glGetAttribLocation (pass->getProgramID (), "a_BlendWeights");
 
@@ -955,10 +958,13 @@ void CModel::setupGeometryCallback (Effects::CPass* pass, size_t submeshIndex) {
 	    }
 
 	    for (const auto location : { texCoord, texCoordVec3, texCoordVec4 }) {
-		if (location >= 0 && mesh.uvOffset != MdlMesh::AttributeAbsent) {
+		if (location < 0) continue;
+		const bool authoredWide = location == texCoordVec4 && authoredTexCoordVec4Offset != MdlMesh::AttributeAbsent;
+		const auto offset = authoredWide ? authoredTexCoordVec4Offset : mesh.uvOffset;
+		if (offset != MdlMesh::AttributeAbsent) {
 		    glEnableVertexAttribArray (location);
 		    glVertexAttribPointer (
-			location, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*> (mesh.uvOffset)
+			location, authoredWide ? 4 : 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*> (offset)
 		    );
 		}
 	    }
