@@ -150,14 +150,8 @@ void WallpaperApplication::initializeSubsystems () {
     m_mediaSource = WallpaperEngine::Media::DBusMediaSource::createOrFallback (std::chrono::milliseconds (2000));
 }
 
-AssetLocatorUniquePtr WallpaperApplication::setupAssetLocator (const std::string& bg) const {
-    auto container = std::make_unique<Container> ();
-
-    const std::filesystem::path path = bg;
-
-    container->registerAdapterFactory (std::make_unique<MediaCoverFactory> (*this->m_mediaSource));
-    container->mount ("$mediaThumbnail", "$mediaThumbnail");
-    container->mount (path, "/");
+static void mountProjectFiles (Container& container, const std::filesystem::path& path) {
+    container.mount (path, "/");
 
     // nearly every wallpaper packs its assets into "scene.pkg" or "gifscene.pkg", but older ones
     // name the package after the scene file instead, e.g. 869945315 ships "audiophile.pkg" and
@@ -169,9 +163,19 @@ AssetLocatorUniquePtr WallpaperApplication::setupAssetLocator (const std::string
 	}
 
 	try {
-	    container->mount (entry.path (), "/");
+	    container.mount (entry.path (), "/");
 	} catch (std::runtime_error&) { }
     }
+}
+
+AssetLocatorUniquePtr WallpaperApplication::setupAssetLocator (const std::string& bg) const {
+    auto container = std::make_unique<Container> ();
+
+    const std::filesystem::path path = bg;
+
+    container->registerAdapterFactory (std::make_unique<MediaCoverFactory> (*this->m_mediaSource));
+    container->mount ("$mediaThumbnail", "$mediaThumbnail");
+    mountProjectFiles (*container, path);
 
     try {
 	container->mount (this->m_context.settings.general.assets, "/");
@@ -335,9 +339,39 @@ void WallpaperApplication::loadBackgrounds () {
     }
 }
 
+static auto readProjectMetadata (const AssetLocator& assets, const std::filesystem::path& root) {
+    using WallpaperEngine::Data::JSON::parseCompatible;
+    auto metadata = parseCompatible (assets.readString ("project.json"), "project.json");
+    const auto entry = metadata.find ("file");
+    if (metadata.contains ("type") || (metadata.contains ("category") && metadata["category"] == "Asset")
+        || entry == metadata.end () || !entry->is_string ()) {
+        return metadata;
+    }
+
+    // Old standalone scenes omit the type. Only infer it from scene data in this
+    // project, before stock effect assets or the working directory are mounted.
+    const std::filesystem::path path = entry->get<std::string> ();
+    if (path.extension () != ".json" || std::ranges::find (path, "..") != path.end ()) {
+        return metadata;
+    }
+    try {
+        Container projectFiles;
+        mountProjectFiles (projectFiles, root);
+        const auto scene = parseCompatible (projectFiles.readString (path), path.string ());
+        if (scene.contains ("camera") && scene["camera"].is_object ()
+            && scene.contains ("general") && scene["general"].is_object ()
+            && scene.contains ("objects") && scene["objects"].is_array ()) {
+            metadata["type"] = "scene";
+        }
+    } catch (const std::exception&) {
+        // An unreadable entry does not establish a scene type.
+    }
+    return metadata;
+}
+
 ProjectUniquePtr WallpaperApplication::loadProject (const std::string& bg) const {
     auto container = this->setupAssetLocator (bg);
-    auto json = WallpaperEngine::Data::JSON::parseCompatible (container->readString ("project.json"), "project.json");
+    auto json = readProjectMetadata (*container, bg);
 
     return WallpaperEngine::Data::Parsers::ProjectParser::parse (json, std::move (container));
 }
@@ -524,8 +558,7 @@ bool WallpaperApplication::preflightWallpaper (const std::string& path) {
     try {
 	// avoid mutating state, just ensure project.json parses
 	auto container = this->setupAssetLocator (path);
-	const auto json
-	    = WallpaperEngine::Data::JSON::parseCompatible (container->readString ("project.json"), "project.json");
+	const auto json = readProjectMetadata (*container, path);
 	if (!json.contains ("type") || !json.contains ("file")) {
 	    sLog.error ("Preflight failed for ", path, ": missing required fields");
 	    return false;
