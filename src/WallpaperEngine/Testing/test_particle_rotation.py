@@ -9,11 +9,11 @@ import math
 from pathlib import Path
 import tempfile
 
-from test_scene_reflections import capture, material, texture, write_json
+from test_scene_reflections import VERTEX, capture, material, planar_mesh, texture, write_json
 
 
 def prepare(root, rotation=0, velocity=0, force=0, layer_roll=0, perspective=True, fixed=False, cull=False,
-            marker_uv=(0.75, 0.5)):
+            marker_uv=(0.75, 0.5), camera_eye="0 0 10", parent_roll=None):
     root.mkdir(parents=True)
     (root / "shaders").mkdir()
     # Keep the installed genericparticle vertex shader and common_particles.h.
@@ -51,14 +51,24 @@ void main() {
         "operator": [{"name": "angularmovement", "force": f"0 0 {force}"}],
         "renderer": [{"name": "sprite", **({"orientation": "fixed", "axis": "0 0 1"} if fixed else {})}],
     })
+    objects = [{"id": 1, "name": "marker", "particle": "particles/marker.json",
+                "origin": "0 0 0" if perspective else "32 20 0",
+                "angles": f"0 0 {layer_roll}"}]
+    if parent_roll is not None:
+        (root / "models").mkdir()
+        planar_mesh(root, "parent", [(-1, -1), (1, -1), (0, 1)])
+        write_json(root / "materials/parent.json", material("parent"))
+        (root / "shaders/parent.vert").write_text(VERTEX)
+        (root / "shaders/parent.frag").write_text("void main() { discard; }")
+        objects[0]["parent"] = 2
+        objects.insert(0, {"id": 2, "name": "parent", "model": "models/parent.mdl",
+                           "angles": f"0 0 {parent_roll}", "scale": "0.64 0.64 0.64"})
     return {
-        "camera": {"eye": "0 0 10", "center": "0 0 0", "up": "0 1 0"},
+        "camera": {"eye": camera_eye, "center": "0 0 0", "up": "0 1 0"},
         "general": {"orthogonalprojection": None if perspective else {"width": 64, "height": 40},
                     "nearz": 0.1, "farz": 100, "fov": 60,
                     "clearcolor": "0 0 0", "clearenabled": True, "bloom": False},
-        "objects": [{"id": 1, "name": "marker", "particle": "particles/marker.json",
-                     "origin": "0 0 0" if perspective else "32 20 0",
-                     "angles": f"0 0 {layer_roll}"}],
+        "objects": objects,
     }
 
 
@@ -78,6 +88,10 @@ def direction(image):
 
 def run(engine, root):
     results = []
+    # For the centered marker at 60 degrees of camera yaw, a world Z roll
+    # projects at x = .75 + .25*cos(roll), y = -.5*sin(roll).
+    yawed_camera = {"camera_eye": "4.330127 0 2.5"}
+    parent_roll = math.radians(11)
     cases = [
         ("positive-angle", {"rotation": 0.6}, (math.cos(0.6), math.sin(0.6))),
         ("negative-angle", {"rotation": -0.6}, (math.cos(0.6), -math.sin(0.6))),
@@ -95,6 +109,10 @@ def run(engine, root):
         ("orthographic-fixed-texture-up", {"perspective": False, "fixed": True,
                                            "cull": True, "marker_uv": (0.5, 0.25)}, (0, -1)),
         ("perspective-texture-up", {"marker_uv": (0.5, 0.25)}, (0, -1)),
+        ("positive-parent-roll", {**yawed_camera, "parent_roll": parent_roll}, (0.9954, -0.0954)),
+        ("negative-parent-roll", {**yawed_camera, "parent_roll": -parent_roll}, (0.9954, 0.0954)),
+        ("neutral-parent-roll", {**yawed_camera, "parent_roll": 0}, (1, 0)),
+        ("unparented-yawed-camera", yawed_camera, (1, 0)),
     ]
     for name, arguments, expected in cases:
         case = root / name

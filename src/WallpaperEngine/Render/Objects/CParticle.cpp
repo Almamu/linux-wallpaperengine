@@ -4553,8 +4553,27 @@ void CParticle::updateMatrices (const ReflectionView* reflection) {
 	const glm::mat3 viewToLocal = calculateBillboardParticleOrientation (m_modelMatrixInverse, cameraWorld, 0.0f);
 	const float roll = (m_particle.flags & 1) != 0 ? 0.0f
 	    : m_particle.angles->evaluateVec3 (getScene ().getElapsedTime ()).z;
+	glm::mat4 billboardCamera = cameraWorld;
+	if (!reflection && !m_particleParent && (m_particle.flags & 1) == 0 && m_particle.parent
+	    && !m_particle.attachment && !m_particle.renderers.empty ()) {
+	    const auto& renderer = m_particle.renderers[0];
+	    const auto* parent = getScene ().getObject (*m_particle.parent);
+	    if (renderer.name == "sprite" && renderer.orientation == "screen" && (renderer.flags & 1) == 0
+		&& parent && parent->getObject ().is<Model3D> () && !parent->getObject ().parent) {
+		const auto& object = parent->getObject ();
+		const double time = getScene ().getElapsedTime ();
+		const glm::vec3 angles = object.groupAngles->evaluateVec3 (time);
+		const glm::vec3 scale = object.groupScale->evaluateVec3 (time);
+		if (angles.x == 0.0f && angles.y == 0.0f && angles.z != 0.0f
+		    && scale.x > 0.0f && scale.x == scale.y && scale.x == scale.z) {
+		    // Carry a rigid parent roll through the camera basis. The view
+		    // tangents stay camera-facing independently of the sprite.
+		    billboardCamera = glm::rotate (glm::mat4 (1.0f), angles.z, { 0.0f, 0.0f, 1.0f }) * cameraWorld;
+		}
+	    }
+	}
 	const glm::mat3 cameraToLocal = calculateBillboardParticleOrientation (
-	    m_modelMatrixInverse, cameraWorld, roll
+	    m_modelMatrixInverse, billboardCamera, roll
 	);
 	m_orientationRight = cameraToLocal[0];
 	m_orientationUp = cameraToLocal[1];
