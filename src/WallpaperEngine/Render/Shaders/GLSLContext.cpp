@@ -125,7 +125,7 @@ TBuiltInResource BuiltInResource = { .maxLights = 32,
 				     } };
 
 namespace {
-class VertexCompiler final : public spirv_cross::CompilerGLSL {
+class ShaderCompiler final : public spirv_cross::CompilerGLSL {
 public:
     using CompilerGLSL::CompilerGLSL;
 
@@ -183,6 +183,38 @@ public:
 	    ir.make_constant_null (zero, type, false);
 	    get<spirv_cross::SPIRVariable> (id).initializer = zero;
 	}
+    }
+
+private:
+    void emit_glsl_op (
+        uint32_t resultType, uint32_t resultId, uint32_t opcode, const uint32_t* args, uint32_t count
+    ) override {
+        if (opcode != GLSLstd450FClamp || get_type (resultType).basetype != spirv_cross::SPIRType::Float
+            || orderedConstantBounds (args[1], args[2])) {
+            CompilerGLSL::emit_glsl_op (resultType, resultId, opcode, args, count);
+            return;
+        }
+
+        // GLSL leaves reversed bounds undefined. Stock applies the lower bound first,
+        // then the upper bound, independently in each lane.
+        const bool forward = should_forward (args[0]) && should_forward (args[1]) && should_forward (args[2]);
+        emit_op (resultType, resultId,
+                 spirv_cross::join ("min(max(", to_unpacked_expression (args[0]), ", ",
+                                   to_unpacked_expression (args[1]), "), ", to_unpacked_expression (args[2]), ")"),
+                 forward);
+        for (uint32_t operand = 0; operand < count; ++operand) {
+            inherit_expression_dependencies (resultId, args[operand]);
+        }
+    }
+
+    bool orderedConstantBounds (uint32_t lowerId, uint32_t upperId) const {
+        const auto* lower = maybe_get<spirv_cross::SPIRConstant> (lowerId);
+        const auto* upper = maybe_get<spirv_cross::SPIRConstant> (upperId);
+        if (!lower || !upper || lower->specialization || upper->specialization) return false;
+        for (uint32_t lane = 0; lane < lower->vector_size (); ++lane) {
+            if (!(lower->scalar_f32 (0, lane) <= upper->scalar_f32 (0, lane))) return false;
+        }
+        return true;
     }
 };
 
@@ -305,7 +337,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
 	std::vector<uint32_t> spirv;
 	glslang::GlslangToSpv (*program.getIntermediate (EShLangVertex), spirv);
 
-	VertexCompiler vertexCompiler (spirv);
+	ShaderCompiler vertexCompiler (spirv);
 	vertexCompiler.initializePartialVaryings ();
 	spirv_cross::CompilerGLSL::Options options;
 	options.version = 330;
@@ -318,7 +350,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
 	spirv.clear ();
 	glslang::GlslangToSpv (*program.getIntermediate (EShLangFragment), spirv);
 
-	spirv_cross::CompilerGLSL fragmentCompiler (spirv);
+	ShaderCompiler fragmentCompiler (spirv);
 	options.version = 330;
 	options.es = false;
 	fragmentCompiler.set_common_options (options);

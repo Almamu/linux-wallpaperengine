@@ -1529,3 +1529,50 @@ TEST_CASE ("stock model ambient blend follows the orthographic model basis", "[s
         "void main() { gl_Position = vec4(dot(normal, vec3(0, 1, 0))); }\n", 1),
         !Catch::Matchers::ContainsSubstring (reflectedUp));
 }
+
+TEST_CASE ("shader clamps preserve stock order for potentially reversed float bounds", "[shader][clamp-bounds]") {
+    const auto translated = GLSLContext::get ().toGlsl (R"(
+#version 330
+uniform float x;
+uniform float hi;
+void main() {
+    gl_Position = vec4(clamp(x, 0.15, hi));
+}
+)", R"(
+#version 330
+uniform vec2 coord;
+uniform vec2 lowBound;
+uniform vec2 highBound;
+uniform float lo;
+uniform float hi;
+uniform int iv;
+out vec4 color;
+const float folded = clamp(0.0, 0.15, 0.0);
+float checkFolded[folded == 0.0 ? 1 : -1];
+float nextValue(inout float value) {
+    value += 1.0;
+    return value;
+}
+void main() {
+    float counter = 0.0;
+    float sampled = clamp(nextValue(counter), lo, hi);
+    vec2 dynamicBounds = clamp(coord, lowBound, highBound);
+    vec2 scalarBounds = clamp(coord, lo, hi);
+    vec2 ordered = clamp(coord, vec2(0.0, 0.25), vec2(1.0, 0.75));
+    int signedValue = clamp(iv, 0, 2);
+    color = vec4(dynamicBounds + scalarBounds + ordered, sampled, counter + float(signedValue));
+}
+)");
+    REQUIRE_FALSE (translated.first.empty ());
+    REQUIRE_FALSE (translated.second.empty ());
+    const auto vertex = translated.first.substr (0, translated.first.find ("#if 0"));
+    const auto fragment = translated.second.substr (0, translated.second.find ("#if 0"));
+    CHECK_THAT (vertex, Catch::Matchers::ContainsSubstring ("min(max(x,"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("min(max(coord, lowBound), highBound)"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("min(max(coord, vec2(lo)), vec2(hi))"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("clamp(coord, vec2(0.0, 0.25), vec2(1.0, 0.75))"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("clamp(iv, 0, 2)"));
+    const auto call = fragment.find ("nextValue(", fragment.find ("void main()"));
+    REQUIRE (call != std::string::npos);
+    CHECK (fragment.find ("nextValue(", call + 1) == std::string::npos);
+}
