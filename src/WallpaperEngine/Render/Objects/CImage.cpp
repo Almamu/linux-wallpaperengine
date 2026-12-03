@@ -2111,16 +2111,36 @@ void CImage::setup () {
         && dynamic_cast<const CTexture*> (this->m_texture.get ()) != nullptr && !this->m_texture->isAnimated ()
         && std::ranges::find (dependencies, this->m_image.id) != dependencies.end ();
     const bool dynamicEffects = !m_passVisibility.empty () && m_passes.size () > 1;
+    // A childless composition copies its background at layer resolution, then
+    // evaluates the terminal ripple on the scene quad. An extra local color
+    // pass changes the normal-map derivatives and filters the displaced image.
+    const auto localTextures = [] (const TextureMap& textures) {
+        return std::ranges::none_of (textures, [] (const auto& entry) {
+            return entry.second.starts_with ("_rt_") || entry.second.starts_with ("_alias_");
+        });
+    };
+    const auto* terminal = m_passes.empty () ? nullptr : m_passes.back ();
+    const bool directWater = isCompositionLayer () && !m_compositionFBO && m_image.copyBackground
+        && !m_image.parent && !scene.camera.projection.isPerspective && !getScene ().isHdr ()
+        && !m_image.perspective->value->getBool () && !m_hasPuppetMesh && !dynamicEffects
+        && !m_image.ledSource->value->getBool () && dependencies.empty () && m_swapCommands.empty ()
+        && m_passes.size () == 2 && m_passes.front ()->getPass ().shader == "composelayer"
+        && terminal->getPass ().shader == "effects/waterripple" && !terminal->getOverride ().shaderOverride
+        && !terminal->getTarget () && terminal->getBinds ().empty ()
+        && terminal->getPass ().usertextures.empty () && terminal->getOverride ().usertextures.empty ()
+        && localTextures (terminal->getPass ().textures) && localTextures (terminal->getOverride ().textures)
+        && localTextures (terminal->getShader ()->getVertex ().getTextures ())
+        && localTextures (terminal->getShader ()->getFragment ().getTextures ());
     // Extract an animated frame at image resolution before the static mesh minifies it.
     // The local frame has one mip and uses the mesh's authored UVs on presentation.
-    const bool separatePresentation = finalFog || selfDependency || isCompositionLayer ()
+    const bool separatePresentation = finalFog || selfDependency || (isCompositionLayer () && !directWater)
 	|| (m_hasPuppetMesh && m_passes.size () > 1) || this->usesAnimatedMeshComposite ()
 	|| (dynamicEffects && (model.fullscreen || model.passthrough || model.solidlayer
 	    || m_prelightingPass != nullptr || !m_swapCommands.empty ()
 	    || std::ranges::any_of (m_passes, [] (const auto* pass) { return pass->getTarget ().has_value (); })));
     // On an ordinary image the last active effect uses the scene quad directly.
     // Keep a separate draw available if a consumer needs its uncomposited texture.
-    const bool retainedPresentation = dynamicEffects && !separatePresentation;
+    const bool retainedPresentation = (dynamicEffects || directWater) && !separatePresentation;
     // A self-dependent image finishes its authored chain in its local target before compositing.
     if ((debug.baseOnly || this->m_image.colorBlendMode->value->getInt () <= 0)
 	&& (separatePresentation || retainedPresentation)) {

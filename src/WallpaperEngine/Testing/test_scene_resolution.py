@@ -94,14 +94,27 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
             "shader": "probe", "textures": [source_name], "blending": "normal",
             "cullmode": "nocull", "depthtest": depth, "depthwrite": depth}]})
     if effect:
-        (root / "shaders/identity.vert").write_text(VERTEX)
-        (root / "shaders/identity.frag").write_text(IDENTITY)
+        shader = "identity" if check_source_size else "passthrough"
+        if effect == "water_edges":
+            shader = "effects/waterripple"
+            (root / "shaders/effects").mkdir()
+            (root / "shaders/effects/waterripple.vert").write_text(VERTEX)
+            (root / "shaders/effects/waterripple.frag").write_text("""
+varying vec2 v_TexCoord;
+void main() {
+    float band = step(0.5, frac(v_TexCoord.x * 12.0));
+    gl_FragColor = vec4(band, band, band, 1.0);
+}
+""")
+        else:
+            (root / "shaders/identity.vert").write_text(VERTEX)
+            (root / "shaders/identity.frag").write_text(IDENTITY)
         identity_pass = {"material": "materials/identity.json"}
         if effect_target is not None:
             identity_pass["target"] = effect_target
         write_json(root / "effects/identity/effect.json", {"passes": [identity_pass]})
         write_json(root / "materials/identity.json", {"passes": [{
-            "shader": "identity" if check_source_size else "passthrough", "combos": {"TRANSFORM": 1},
+            "shader": shader, "combos": {"TRANSFORM": 1},
             "blending": "normal", "cullmode": "nocull",
             "depthtest": "disabled", "depthwrite": "disabled"}]})
 
@@ -194,6 +207,17 @@ def run(engine, root):
               [GREEN, GREEN if mode == "fill" else RED])
         if mode == "fit":
             check("composition-fit: identity retains fit margin", image.getpixel((8, 90)), BLACK)
+
+    # A childless water pass evaluates discontinuities at final scene pixels.
+    # Rendering 12 periods into a 16-pixel local target loses the bands.
+    water = {"id": 10, "name": "water", "image": "models/util/composelayer.json", "origin": "32 20 0",
+             "size": "16 16", "scale": "3 1 1", "copybackground": True,
+             "effects": [{"id": 11, "file": "effects/identity/effect.json"}]}
+    image, _ = render(engine, root / "childless-water", "stretch",
+                      [water], {}, effect="water_edges")
+    scan = [image.getpixel((x, 90))[0] for x in range(40, 280)]
+    check("childless ripple retains foreground bands at scene pixels",
+          (set(scan), sum(a != b for a, b in zip(scan, scan[1:]))), ({0, 255}, 23))
 
     # Explicit full-canvas groups can preserve source detail before minification.
     parent = {"id": 10, "name": "authored composition", "origin": "320 180 0", "size": "640 360",
