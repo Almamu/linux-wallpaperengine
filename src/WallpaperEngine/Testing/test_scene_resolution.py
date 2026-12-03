@@ -56,13 +56,14 @@ def layer(identifier, origin, size, **extra):
                 origin=origin, size=size, **extra)
 
 
-def render(engine, root, mode, objects, textures, effect=False, check_source_size=True, direct_fullscreen=False):
+def render(engine, root, mode, objects, textures, effect=False, check_source_size=True, direct_fullscreen=False,
+           canvas=(64, 40), extra_args=(), depth_layers=(), effect_target=None):
     root.mkdir(parents=True)
     write_json(root / "project.json", {"title": "Scene resolution regression", "type": "scene",
                                        "file": "scene.json"})
     write_json(root / "scene.json", {
         "camera": {"eye": "0 0 1", "center": "0 0 0", "up": "0 1 0"},
-        "general": {"orthogonalprojection": {"width": 64, "height": 40},
+        "general": {"orthogonalprojection": {"width": canvas[0], "height": canvas[1]},
                     "clearcolor": "0 0 0", "clearenabled": True, "bloom": False},
         "objects": objects,
     })
@@ -76,22 +77,29 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
 """
     (root / "shaders/probe.vert").write_text(vertex)
     (root / "shaders/probe.frag").write_text(fragment)
+    (root / "materials").mkdir()
     for identifier, texture in textures.items():
-        model = {"material": f"materials/{identifier}.json", "width": texture.width, "height": texture.height}
+        source_name = texture if isinstance(texture, str) else str(identifier)
+        model = {"material": f"materials/{identifier}.json"}
+        if not isinstance(texture, str):
+            model.update(width=texture.width, height=texture.height)
+            texture.save(root / f"materials/{identifier}.png")
+            write_json(root / f"materials/{identifier}.tex-json", {
+                "format": "rgba8888", "nointerpolation": True, "nomip": True, "clampuvs": True})
         if direct_fullscreen:
             model["fullscreen"] = True
         write_json(root / f"models/{identifier}.json", model)
+        depth = "enabled" if identifier in depth_layers else "disabled"
         write_json(root / f"materials/{identifier}.json", {"passes": [{
-            "shader": "probe", "textures": [str(identifier)], "blending": "normal",
-            "cullmode": "nocull", "depthtest": "disabled", "depthwrite": "disabled"}]})
-        texture.save(root / f"materials/{identifier}.png")
-        write_json(root / f"materials/{identifier}.tex-json", {
-            "format": "rgba8888", "nointerpolation": True, "nomip": True, "clampuvs": True})
+            "shader": "probe", "textures": [source_name], "blending": "normal",
+            "cullmode": "nocull", "depthtest": depth, "depthwrite": depth}]})
     if effect:
         (root / "shaders/identity.vert").write_text(VERTEX)
         (root / "shaders/identity.frag").write_text(IDENTITY)
-        write_json(root / "effects/identity/effect.json", {
-            "passes": [{"material": "materials/identity.json"}]})
+        identity_pass = {"material": "materials/identity.json"}
+        if effect_target is not None:
+            identity_pass["target"] = effect_target
+        write_json(root / "effects/identity/effect.json", {"passes": [identity_pass]})
         write_json(root / "materials/identity.json", {"passes": [{
             "shader": "identity" if check_source_size else "passthrough", "combos": {"TRANSFORM": 1},
             "blending": "normal", "cullmode": "nocull",
@@ -103,7 +111,7 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
         process = subprocess.Popen([
             str(engine), "--window", "100x100x320x180", "--scaling", mode, "--clamp", "border",
             "--fps", "15", "--volume", "0", "--screenshot", str(capture),
-            "--screenshot-delay", "30", str(root)], env=env, stdout=log,
+            "--screenshot-delay", "30", *extra_args, str(root)], env=env, stdout=log,
             stderr=subprocess.STDOUT, start_new_session=True)
         try:
             deadline = time.monotonic() + 30
@@ -169,6 +177,8 @@ def run(engine, root):
                   "effects": [{"id": 11, "file": "effects/identity/effect.json"}]}
         background = layer(1, "0 0 0" if composition else "32 20 0", "64 40")
         if composition:
+            # Implicit composition captures still follow output resolution.
+            parent.pop("size")
             background["parent"] = 10
         image, stats = render(engine, root / name, mode, [background, parent],
                               {1: framed}, effect=True, check_source_size=False)
@@ -184,6 +194,111 @@ def run(engine, root):
               [GREEN, GREEN if mode == "fill" else RED])
         if mode == "fit":
             check("composition-fit: identity retains fit margin", image.getpixel((8, 90)), BLACK)
+
+    # Explicit full-canvas groups can preserve source detail before minification.
+    parent = {"id": 10, "name": "authored composition", "origin": "320 180 0", "size": "640 360",
+              "image": "models/util/composelayer.json",
+              "effects": [{"id": 11, "file": "effects/identity/effect.json"}]}
+    child = layer(1, "0 0 0", "640 360", parent=10)
+    for scale, expected in (("1", (640, 360)), ("0.5", (320, 180))):
+        image, stats = render(engine, root / f"authored-composition-{scale}", "stretch",
+                              [child, parent], {1: framed}, effect=True, check_source_size=False,
+                              canvas=(640, 360), extra_args=("--render-scale", scale))
+        match = re.search(r"_rt_compositionScratch_[^@]+@(\d+)x(\d+)x", stats)
+        dimensions = tuple(map(int, match.groups())) if match else stats
+        check(f"authored composition capture at {scale} render scale", dimensions, expected)
+        check(f"authored composition retains center color at {scale} render scale",
+              image.getpixel((160, 90)), GREEN)
+
+    # A translated group clips its child at the authored edge without moving
+    # the portion of the child that remains inside the group.
+    parent = {"id": 20, "name": "translated authored composition", "origin": "400 210 0",
+              "size": "240 144", "copybackground": False, "image": "models/util/composelayer.json"}
+    child = layer(1, "100 20 0", "80 80", parent=20)
+    image, stats = render(engine, root / "translated-composition", "stretch",
+                          [child, parent], {1: Image.new("RGB", (8, 8), RED)}, canvas=(640, 360))
+    match = re.search(r"_rt_compositionScratch_[^@]+@(\d+)x(\d+)x", stats)
+    dimensions = tuple(map(int, match.groups())) if match else stats
+    check("translated composition uses its local authored extent", dimensions, (240, 144))
+    check("translated composition keeps the child anchored and clips at the group edge",
+          [image.getpixel((250, 65)), image.getpixel((270, 65))], [RED, BLACK])
+
+    # Equal-size siblings complete in order and share capture storage.
+    objects, textures = [], {}
+    for identifier, x, color in ((40, 160, RED), (50, 480, GREEN)):
+        objects += [
+            {"id": identifier, "name": f"composition {identifier}",
+             "image": "models/util/composelayer.json", "origin": f"{x} 180 0",
+             "size": "160 160", "copybackground": False},
+            layer(identifier + 1, "0 0 0", "160 160", parent=identifier),
+        ]
+        textures[identifier + 1] = Image.new("RGB", (8, 8), color)
+    image, stats = render(engine, root / "composition-siblings", "stretch", objects, textures,
+                          canvas=(640, 360), extra_args=("--msaa", "off"))
+    targets = re.findall(r"_rt_compositionScratch_[^@;]+@160x160x1=([0-9]+)", stats)
+    check("sibling compositions share one RGBA8 capture", targets, [str(160 * 160 * 4)])
+    check("sibling compositions retain distinct colors in the scene",
+          [image.getpixel(point) for point in ((80, 90), (240, 90))], [RED, GREEN])
+
+    objects[2]["size"] = objects[3]["size"] = "120 120"
+    image, stats = render(engine, root / "composition-mixed-siblings", "stretch", objects, textures,
+                          canvas=(640, 360), extra_args=("--msaa", "off"))
+    targets = re.findall(r"_rt_compositionScratch_[^@;]+@([0-9]+x[0-9]+)x1", stats)
+    check("mixed-size siblings keep the first scratch extent", targets, ["160x160"])
+    check("mixed-size siblings both render after the second size falls back",
+          [image.getpixel(point) for point in ((80, 90), (240, 90))], [RED, GREEN])
+
+    # The offset group center maps to u=.75 for an external reader of the
+    # published scene-space texture.
+    group = {"id": 60, "name": "published composition", "image": "models/util/composelayer.json",
+             "origin": "480 180 0", "size": "160 160", "copybackground": False}
+    child = layer(1, "0 0 0", "80 80", parent=60)
+    reader = layer(2, "140 300 0", "160 80", dependencies=[60])
+    image, stats = render(engine, root / "composition-named-reader", "stretch", [group, child, reader],
+                          {1: Image.new("RGB", (8, 8), BLUE), 2: "_rt_compositionLayer_60"}, canvas=(640, 360))
+    check("published composition with an external reader keeps its scene-space source",
+          "_rt_compositionScratch_" in stats, False)
+    check("external capture reader samples the mark at the same world UV",
+          [image.getpixel(point) for point in ((90, 30), (70, 30), (240, 90))], [BLUE, BLACK, BLUE])
+
+    group = {"id": 40, "name": "offset group", "image": "models/util/composelayer.json",
+             "origin": "400 180 0", "size": "160 120", "copybackground": False}
+    child = layer(1, "0 0 0", "60 60", parent=40,
+                  effects=[{"id": 42, "file": "effects/identity/effect.json"}])
+    image, stats = render(engine, root / "composition-child-write", "stretch", [group, child],
+                          {1: Image.new("RGB", (8, 8), GREEN)}, effect=True, check_source_size=False,
+                          canvas=(640, 360), effect_target="_rt_compositionLayer_40")
+    check("a child effect output retains the named composition source", "_rt_compositionScratch_" in stats, False)
+    check("the parent presents the child's targeted output within its bounds",
+          [image.getpixel(point) for point in ((200, 90), (10, 90))], [GREEN, BLACK])
+
+    group = {"id": 60, "name": "depth composition", "image": "models/util/composelayer.json",
+             "origin": "320 180 0", "size": "640 360", "copybackground": False}
+    child = layer(1, "0 0 0", "160 160")
+    coplanar = layer(2, "0 0 0", "160 160", color={"value": "1 1 1", "script": """
+        let parentSet = false;
+        export function update(value) {
+            if (!parentSet) {
+                const group = thisScene.getLayer("depth composition");
+                if (group) {
+                    thisScene.getLayer("probe 1").setParent(group);
+                    thisScene.getLayer("probe 2").setParent(group);
+                    parentSet = true;
+                }
+            }
+            return value;
+        }
+    """})
+    authored_child = layer(3, "-400 -200 0", "8 8", parent=60)
+    image, stats = render(engine, root / "composition-child-depth", "stretch",
+                          [group, child, coplanar, authored_child], {
+                              1: Image.new("RGB", (8, 8), RED), 2: Image.new("RGB", (8, 8), BLUE),
+                              3: Image.new("RGB", (8, 8), GREEN),
+                          }, canvas=(640, 360), depth_layers=(1, 2))
+    check("depth-tested children keep the depth-capable composition target",
+          "_rt_compositionScratch_" in stats, False)
+    check("depth-tested composition rejects a dynamically reparented coplanar child",
+          image.getpixel((160, 90)), RED)
 
     # A fullscreen base shader can write clip positions directly and still
     # receive the full UV range without the passthrough flag.

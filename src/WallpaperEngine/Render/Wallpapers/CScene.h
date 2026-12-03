@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WallpaperEngine/Render/Camera.h"
+#include "WallpaperEngine/Render/CompositionProjection.h"
 #include "WallpaperEngine/Data/JSON.h"
 
 #include "WallpaperEngine/Render/CWallpaper.h"
@@ -213,6 +214,7 @@ public:
     [[nodiscard]] std::shared_ptr<const CFBO>
     resolveRenderTarget (const std::shared_ptr<const CFBO>& requested) const;
     [[nodiscard]] bool isRenderingToComposition () const;
+    [[nodiscard]] const glm::mat4* getCompositionRenderProjection (const CFBO& target) const;
     /** Non-copying composition subtrees union blended child alpha, including nested groups. */
     [[nodiscard]] bool usesCompositionAlphaMax () const;
 
@@ -442,6 +444,9 @@ private:
     std::shared_ptr<const TextureProvider> m_lightCookie;
     GLuint m_lightCookieSampler = GL_NONE;
     std::shared_ptr<const CFBO> m_compositionRenderTarget = nullptr;
+    std::optional<CompositionProjection> m_compositionRenderProjection;
+    GLuint m_compositionCopyProgram = GL_NONE;
+    void copyCompositionBackground (const CFBO& source, const CFBO& target, const glm::mat4& sceneFromGroup);
     bool m_compositionAlphaMax = false;
 
     static constexpr int SHADOW_FEATURE_SIZE = 256;

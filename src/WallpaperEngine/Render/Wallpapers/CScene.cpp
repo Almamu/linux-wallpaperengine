@@ -11,6 +11,7 @@
 
 #include "CScene.h"
 #include "WallpaperEngine/Render/CTexture.h"
+#include "WallpaperEngine/Render/CompositionScratch.h"
 #include "WallpaperEngine/Render/Shaders/Shader.h"
 #include "WallpaperEngine/Render/Shaders/GLSLContext.h"
 #include "WallpaperEngine/Data/Parsers/TextureParser.h"
@@ -27,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <glm/gtc/type_ptr.hpp>
 #include <fstream>
 #include <limits>
 #include <numeric>
@@ -39,6 +41,36 @@ using namespace WallpaperEngine::Render;
 using namespace WallpaperEngine::Data::Model;
 using namespace WallpaperEngine::Data::Parsers;
 using namespace WallpaperEngine::Render::Wallpapers;
+
+namespace {
+
+bool materialUsesDepth (const Material* material) {
+    return material && std::ranges::any_of (material->passes, [] (const auto& pass) {
+        return pass->depthtest == DepthtestMode_Enabled || pass->depthwrite == DepthwriteMode_Enabled;
+    });
+}
+
+bool requiresSceneSpaceComposition (const Object& object) {
+    if (const auto* child = dynamic_cast<const Image*> (&object)) {
+        if (child->model->fullscreen || child->perspective->value->getBool ()
+            || child->model->filename == "models/util/composelayer_depthtest.json"
+            || materialUsesDepth (child->model->material.get ())) {
+            return true;
+        }
+        return std::ranges::any_of (child->effects, [] (const auto& effect) {
+            return std::ranges::any_of (effect->effect->passes, [] (const auto& pass) {
+                return pass->enabled && pass->material && materialUsesDepth (pass->material->get ());
+            });
+        });
+    }
+    if (const auto* child = dynamic_cast<const Particle*> (&object)) {
+        return !child->children.empty ()
+            || (child->material && materialUsesDepth (child->material->material.get ()));
+    }
+    return object.is<Text> () || object.is<Shape> () || object.is<Model3D> ();
+}
+
+} // namespace
 
 CScene::CScene (
     const Wallpaper& wallpaper, RenderContext& context, AudioContext& audioContext,
@@ -456,11 +488,14 @@ CScene::CScene (
 CScene::~CScene () {
     this->destroyObjects ();
     if (m_lightCookieSampler != GL_NONE) glDeleteSamplers (1, &m_lightCookieSampler);
+    if (m_compositionCopyProgram != GL_NONE) glDeleteProgram (m_compositionCopyProgram);
 }
 
+thread_local const CompositionScratchBinding* WallpaperEngine::Render::activeCompositionScratch = nullptr;
+
 void CScene::retainRenderTarget (const std::shared_ptr<const CFBO>& target) {
-    // Only published composites participate in hidden-layer render decisions.
-    if (target && target->getName ().starts_with ("_rt_imageLayerComposite_")) {
+    if (target && (target->getName ().starts_with ("_rt_imageLayerComposite_")
+        || target->getName ().starts_with ("_rt_compositionLayer_"))) {
 	this->m_sampledRenderTargets.insert (target);
     }
 }
@@ -1132,9 +1167,13 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     // Discover newly enabled shader inputs before an earlier hidden source is
     // considered for culling. Retention is conservative for the scene lifetime:
     // disabled consumers may become visible again without a stale first frame.
+    bool hasAuthoredCompositionCapture = false;
     for (const auto& [id, object] : this->m_objects) {
 	if (auto* image = dynamic_cast<Objects::CImage*> (object)) {
 	    image->prepareRenderEffects ();
+	    if (!hasAuthoredCompositionCapture) {
+		hasAuthoredCompositionCapture = image->getCompositionFBO () && image->getImage ().sizeSpecified;
+	    }
 	}
 	if (auto* text = dynamic_cast<Objects::CText*> (object)) {
 	    text->prepareRenderEffects ();
@@ -1184,7 +1223,25 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	return nullptr;
     };
 
+    // Propagate each depth or scene-space requirement to its current
+    // ancestors, visiting each affected parent once. Scripts can reparent
+    // render entries between frames.
+    std::set<int> sceneSpaceCompositions;
+    if (hasAuthoredCompositionCapture && m_camera->isOrthogonal () && !isHdr ()) {
+        for (const FrameRenderEntry& entry : renderOrder) {
+            const auto& child = entry.object->getObject ();
+            if (!child.parent || !requiresSceneSpaceComposition (child)) continue;
+            auto parent = child.parent;
+            while (parent && sceneSpaceCompositions.insert (*parent).second) {
+                const auto* next = getObject (*parent);
+                parent = next ? next->getObject ().parent : std::nullopt;
+            }
+        }
+    }
+
     std::set<int> submittedCompositions;
+    size_t compositionDepth = 0;
+    std::optional<float> captureMaxExtent;
     std::function<void (Objects::CImage*)> renderComposition;
     renderComposition = [&] (Objects::CImage* composition) {
 	if (composition == nullptr || submittedCompositions.contains (composition->getId ())) {
@@ -1192,7 +1249,8 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	}
 	submittedCompositions.insert (composition->getId ());
 
-	const auto target = composition->getCompositionFBO ();
+	const auto namedTarget = composition->getCompositionFBO ();
+	auto target = namedTarget;
 	if (target == nullptr) {
 	    if (enabledByDebug (composition)) {
 		composition->render ();
@@ -1201,7 +1259,45 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	}
 
 	const auto previousTarget = this->m_compositionRenderTarget;
+	const auto previousProjection = this->m_compositionRenderProjection;
+	auto captureProjection = composition->prepareCompositionCapture (
+	    sceneSpaceCompositions.contains (composition->getId ()) || isRenderTargetRetained (namedTarget)
+	);
+        if (captureProjection) {
+            if (!captureMaxExtent) {
+                GLint maxTexture = 0;
+                GLint viewport[2] = {};
+                glGetIntegerv (GL_MAX_TEXTURE_SIZE, &maxTexture);
+                glGetIntegerv (GL_MAX_VIEWPORT_DIMS, viewport);
+                captureMaxExtent = static_cast<float> (std::min ({ maxTexture, viewport[0], viewport[1] }));
+            }
+            const glm::vec2 authored = composition->getImage ().size;
+            const float longestEdge = std::max (authored.x, authored.y) * getRenderScale ();
+            const auto extent = authored * std::min (1.0f, *captureMaxExtent / longestEdge);
+            const auto pixels = calculateTargetSize (extent, getRenderScale ());
+            const std::string name = "_rt_compositionScratch_" + std::to_string (compositionDepth);
+            auto scratch = find (name);
+            // Keep the first admitted extent at this depth. Other sizes use
+            // their scene targets without replacing storage every frame.
+            if (!scratch) {
+                scratch = create (name, namedTarget->getFormat (), namedTarget->getFlags (), 1.0f, extent, extent);
+            }
+            if (scratch->getRealWidth () == pixels.x && scratch->getRealHeight () == pixels.y
+                && scratch->getFormat () == namedTarget->getFormat () && scratch->getFlags () == namedTarget->getFlags ()) {
+                target = std::move (scratch);
+            } else {
+                captureProjection = composition->prepareCompositionCapture (true);
+            }
+        }
+        ++compositionDepth;
 	const bool previousAlphaMode = this->m_compositionAlphaMax;
+        const auto restore = [&] {
+            --compositionDepth;
+            this->m_compositionRenderTarget = previousTarget;
+            this->m_compositionRenderProjection = previousProjection;
+            this->m_compositionAlphaMax = previousAlphaMode;
+        };
+        ScopeGuard restoreOnError ([&restore] { restore (); });
 	// Native copybackground samples the scene, including for nested groups.
 	const auto source = this->getFBO ();
 	GLfloat previousClearColor[4];
@@ -1218,15 +1314,20 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	);
 
 	if (composition->copiesCompositionBackground () && source != nullptr && source != target) {
-	    glBindFramebuffer (GL_READ_FRAMEBUFFER, source->getFramebuffer ());
-	    glBindFramebuffer (GL_DRAW_FRAMEBUFFER, target->getFramebuffer ());
-	    glBlitFramebuffer (
-		0, 0, source->getRealWidth (), source->getRealHeight (), 0, 0, target->getRealWidth (),
-		target->getRealHeight (), GL_COLOR_BUFFER_BIT, GL_LINEAR
-	    );
+	    if (captureProjection) {
+		this->copyCompositionBackground (*source, *target, captureProjection->sceneFromGroup);
+	    } else {
+		glBindFramebuffer (GL_READ_FRAMEBUFFER, source->getFramebuffer ());
+		glBindFramebuffer (GL_DRAW_FRAMEBUFFER, target->getFramebuffer ());
+		glBlitFramebuffer (
+		    0, 0, source->getRealWidth (), source->getRealHeight (), 0, 0, target->getRealWidth (),
+		    target->getRealHeight (), GL_COLOR_BUFFER_BIT, GL_LINEAR
+		);
+	    }
 	}
 
 	this->m_compositionRenderTarget = target;
+	this->m_compositionRenderProjection = captureProjection;
 	this->m_compositionAlphaMax = previousAlphaMode || !composition->copiesCompositionBackground ();
 	for (const FrameRenderEntry& entry : renderOrder) {
 	    CObject* child = entry.object;
@@ -1240,12 +1341,16 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 		renderEntry (entry);
 	    }
 	}
-	this->m_compositionRenderTarget = previousTarget;
-	this->m_compositionAlphaMax = previousAlphaMode;
+        restore ();
+        restoreOnError.cancel ();
 
 	// The stock composelayer material samples the locally shadowed
 	// _rt_FullFrameBuffer and composites the effected group into the prior target.
 	if (enabledByDebug (composition)) {
+            const CompositionScratchBinding source { this, namedTarget.get (), target };
+            const auto* previousScratch = activeCompositionScratch;
+            ScopeGuard restoreScratch ([previousScratch] { activeCompositionScratch = previousScratch; });
+            if (target != namedTarget) activeCompositionScratch = &source;
 	    composition->render ();
 	}
     };
@@ -2296,6 +2401,47 @@ CScene::resolveRenderTarget (const std::shared_ptr<const CFBO>& requested) const
 	return this->getActiveRenderTarget ();
     }
     return requested;
+}
+
+const glm::mat4* CScene::getCompositionRenderProjection (const CFBO& target) const {
+    return m_compositionRenderTarget.get () == &target && m_compositionRenderProjection
+        ? &m_compositionRenderProjection->groupFromScene : nullptr;
+}
+
+void CScene::copyCompositionBackground (const CFBO& source, const CFBO& target, const glm::mat4& sceneFromGroup) {
+    if (m_compositionCopyProgram == GL_NONE) {
+        constexpr auto vertex = R"(#version 330
+uniform mat4 sceneFromGroup;
+out vec2 uv;
+void main() {
+    const vec2 position[3] = vec2[](vec2(-1,-1), vec2(3,-1), vec2(-1,3));
+    gl_Position = vec4(position[gl_VertexID], 0.0, 1.0);
+    uv = (sceneFromGroup * gl_Position).xy * 0.5 + 0.5;
+}
+)";
+        constexpr auto fragment = R"(#version 330
+uniform sampler2D sourceColor;
+in vec2 uv;
+out vec4 color;
+void main() { color = texture(sourceColor, uv); }
+)";
+        m_compositionCopyProgram = getContext ().getShaderProgramCache ().createProgram (vertex, fragment);
+    }
+    // Resolving the source can change framebuffer bindings.
+    const auto texture = source.getTextureID (0);
+    glBindFramebuffer (GL_FRAMEBUFFER, target.getFramebuffer ());
+    glDisable (GL_BLEND);
+    glDisable (GL_DEPTH_TEST);
+    glDisable (GL_CULL_FACE);
+    glUseProgram (m_compositionCopyProgram);
+    glActiveTexture (GL_TEXTURE0);
+    glBindSampler (0, GL_NONE);
+    glBindTexture (GL_TEXTURE_2D, texture);
+    glUniform1i (glGetUniformLocation (m_compositionCopyProgram, "sourceColor"), 0);
+    glUniformMatrix4fv (glGetUniformLocation (m_compositionCopyProgram, "sceneFromGroup"), 1, GL_FALSE,
+        glm::value_ptr (sceneFromGroup));
+    glBindVertexArray (this->m_vaoBuffer);
+    glDrawArrays (GL_TRIANGLES, 0, 3);
 }
 
 bool CScene::isRenderingToComposition () const { return this->m_compositionRenderTarget != nullptr; }

@@ -31,7 +31,8 @@ void CRenderable::detectTexture (const Material& material) {
 	    if (this->m_texture == nullptr && textureName == "_rt_MipMappedFrameBuffer") {
 		this->m_texture = this->getScene ().getMipMappedFramebuffer ();
 	    }
-	    if (const auto target = std::dynamic_pointer_cast<const CFBO> (this->m_texture)) {
+	    if (const auto target = std::dynamic_pointer_cast<const CFBO> (this->m_texture);
+		target && (textureName == target->getName () || !target->getName ().starts_with ("_rt_compositionLayer_"))) {
 	    this->getScene ().retainRenderTarget (target);
 	    }
 	} else {

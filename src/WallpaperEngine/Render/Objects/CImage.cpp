@@ -2556,6 +2556,10 @@ bool CImage::configurePassTarget (
 	return false;
     }
 
+    if (target.starts_with ("_rt_compositionLayer_") && target == resolved->getName ()) {
+	this->getScene ().retainRenderTarget (resolved);
+    }
+
     if (!inTargetEffectSequence) {
 	effectInput = asInput;
 	inTargetEffectSequence = true;
@@ -3252,6 +3256,25 @@ void CImage::updateScreenSpacePosition () {
     // light direction instead of exchanging illumination from above and below.
     this->m_sceneNormalModelMatrix = glm::mat3 (rotModel)
 	* glm::mat3 (glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f)));
+    const auto& scene = this->getScene ();
+    const auto target = scene.getActiveRenderTarget ();
+    const bool insideCapture = target != nullptr && scene.getCompositionRenderProjection (*target) != nullptr;
+    const glm::vec2 bakedSpan (m_pos.z - m_pos.x, m_pos.y - m_pos.w);
+    if ((m_localCompositionCapture || insideCapture) && !m_hasPuppetMesh && !m_image.model->fullscreen
+        && !m_image.perspective->value->getBool () && bakedSpan.x != 0.0f && bakedSpan.y != 0.0f) {
+        // The ordinary quad already bakes the resolved XY scale and translation.
+        // Recover local vertices before applying the full authored hierarchy.
+        const glm::vec2 parallax = this->resolveParallaxOffset ();
+        const auto authoringToRender = glm::scale (glm::translate (glm::mat4 (1.0f),
+            { -scene.getWidth () * 0.5f + parallax.x, scene.getHeight () * 0.5f + parallax.y, 0.0f }),
+            { 1.0f, -1.0f, 1.0f });
+        const glm::vec2 compensation = m_size * glm::vec2 (1.0f, -1.0f) / bakedSpan;
+        const auto localFromBaked = glm::translate (glm::scale (glm::mat4 (1.0f),
+            glm::vec3 (compensation, 1.0f)), -m_sceneCenter);
+        const auto authoredModel = authoringToRender * this->resolveLayerModelMatrix ();
+        this->m_sceneModelMatrix = authoredModel * localFromBaked;
+        this->m_sceneNormalModelMatrix = Render::Utils::calculateNormalModelMatrix (authoredModel);
+    }
     if (this->m_prelightingPass != nullptr) {
 	this->m_prelightingModelMatrix = this->m_sceneModelMatrix;
 	const bool drawsToScene = this->m_finalPassDrawsToScene && this->m_finalPassRouting.has_value ()
@@ -3274,8 +3297,10 @@ void CImage::updateScreenSpacePosition () {
     this->m_modelViewProjectionScreen = mvp;
     this->m_modelViewProjectionScreenInverse = glm::inverse (mvp);
     if (this->getImage ().model->passthrough) {
-	this->m_modelViewProjectionCopy = this->m_modelViewProjectionScreen;
-	this->m_modelViewProjectionCopyInverse = this->m_modelViewProjectionScreenInverse;
+        this->m_modelViewProjectionCopy = m_localCompositionCapture
+            ? glm::ortho (m_pos.x, m_pos.z, m_pos.w, m_pos.y, -1.0f, 1.0f)
+            : this->m_modelViewProjectionScreen;
+        this->m_modelViewProjectionCopyInverse = glm::inverse (this->m_modelViewProjectionCopy);
     }
     // Rope vertices compensate against the completed draw model; setup still samples
     // without stepping, and each render update evaluates the puppet exactly once.
@@ -3306,6 +3331,44 @@ std::shared_ptr<const CFBO> CImage::getCompositionFBO () const {
     // Composition children draw before the parent image's render() call.
     this->updateSceneTargets ();
     return this->m_compositionFBO;
+}
+
+std::optional<CompositionProjection> CImage::prepareCompositionCapture (bool sceneSpace) {
+    m_localCompositionCapture = false;
+    auto& scene = getScene ();
+    if (sceneSpace || !scene.getCamera ().isOrthogonal () || scene.isHdr () || !m_image.sizeSpecified
+        || m_image.model->fullscreen || m_image.model->filename != "models/util/composelayer.json"
+        || m_image.perspective->value->getBool ()
+        || !std::isfinite (m_image.size.x) || !std::isfinite (m_image.size.y)
+        || m_image.size.x <= 0.0f || m_image.size.y <= 0.0f) {
+        return std::nullopt;
+    }
+
+    // A copy command or explicit pass output can mutate the logical target
+    // outside CPass's sampler routing. Keep those effects in scene space.
+    const auto namesCapture = [] (const std::optional<std::string>& name) {
+        return name && (*name == "_rt_FullFrameBuffer" || name->starts_with ("_rt_compositionLayer_"));
+    };
+    if (std::ranges::any_of (m_image.effects, [&namesCapture] (const auto& effect) {
+        return std::ranges::any_of (effect->effect->passes, [&namesCapture] (const auto& pass) {
+            return pass->enabled && (namesCapture (pass->target) || (pass->command && namesCapture (pass->source)));
+        });
+    })) {
+        return std::nullopt;
+    }
+
+    m_localCompositionCapture = true;
+    updateScreenSpacePosition ();
+    const auto& projection = m_modelViewProjectionScreen;
+    const auto corner = [&projection] (float x, float y) {
+        const glm::vec4 clip = projection * glm::vec4 (x, y, 0.0f, 1.0f);
+        return glm::vec2 (clip) / clip.w;
+    };
+    const auto capture = compositionProjection (
+        corner (m_pos.x, m_pos.w), corner (m_pos.z, m_pos.w), corner (m_pos.x, m_pos.y)
+    );
+    m_localCompositionCapture = capture.has_value ();
+    return capture;
 }
 
 glm::mat4 CImage::resolveLayerModelMatrix () const {

@@ -59,6 +59,7 @@ public:
     [[nodiscard]] bool isCompositionLayer () const;
     [[nodiscard]] bool copiesCompositionBackground () const;
     [[nodiscard]] std::shared_ptr<const CFBO> getCompositionFBO () const;
+    [[nodiscard]] std::optional<CompositionProjection> prepareCompositionCapture (bool sceneSpace);
     [[nodiscard]] glm::vec2 getSize () const;
     [[nodiscard]] glm::mat4 resolveLayerModelMatrix () const override;
     [[nodiscard]] std::optional<glm::mat4> getAttachmentTransform (const std::string& name) const override;
@@ -319,6 +320,7 @@ private:
     std::shared_ptr<const CFBO> m_currentSubFBO = nullptr;
     /** Isolated child surface used by models/util/composelayer.json. */
     std::shared_ptr<CFBO> m_compositionFBO = nullptr;
+    bool m_localCompositionCapture = false;
     struct SceneEffectTarget {
 	std::shared_ptr<CFBO> target;
 	const FBO* definition;

@@ -15,8 +15,10 @@
 #include "WallpaperEngine/Data/Model/Property.h"
 #include "WallpaperEngine/Data/Model/UserSetting.h"
 #include "WallpaperEngine/Data/Parsers/TextureParser.h"
+#include "WallpaperEngine/Data/Utils/ScopeGuard.h"
 
 #include "WallpaperEngine/Render/CFBO.h"
+#include "WallpaperEngine/Render/CompositionScratch.h"
 #include "WallpaperEngine/Render/Objects/CImage.h"
 
 #include "WallpaperEngine/Render/Shaders/Variables/ShaderVariable.h"
@@ -52,6 +54,16 @@ TextureMap mergedTextures (const TextureMap& material, const TextureMap& overrid
     TextureMap result = material;
     for (const auto& [index, texture] : overrides) result.insert_or_assign (index, texture);
     return result;
+}
+
+std::shared_ptr<const TextureProvider> compositionSource (
+    const CRenderable& renderable, const std::shared_ptr<const TextureProvider>& resolved
+) {
+    const auto* active = activeCompositionScratch;
+    if (active && active->scene == &renderable.getScene () && resolved.get () == active->logicalSource) {
+        return active->scratch;
+    }
+    return resolved;
 }
 
 std::string textureSizeLabel (const std::shared_ptr<const TextureProvider>& texture) {
@@ -161,7 +173,9 @@ std::shared_ptr<const CFBO> CPass::resolveFBO (const std::string& name) const {
 	sLog.exception ("Tried to resolve and FBO without any luck: ", name);
     }
 
-    this->m_renderable.getScene ().retainRenderTarget (fbo);
+    if (name == fbo->getName () || !fbo->getName ().starts_with ("_rt_compositionLayer_")) {
+        this->m_renderable.getScene ().retainRenderTarget (fbo);
+    }
     return fbo;
 }
 
@@ -273,7 +287,7 @@ void CPass::setupRenderTexture () {
     // use the shader we have registered
     glUseProgram (this->m_sharedProgram ? this->m_sharedProgram->id : this->privateProgram ());
 
-    auto texture0 = this->resolveTexture0 ();
+    auto texture0 = compositionSource (m_renderable, this->resolveTexture0 ());
     const auto animation = this->resolveTextureAnimationState (texture0);
 
     this->m_textureMipMapCounts.fill (1.0f);
@@ -464,6 +478,7 @@ void CPass::bindTextureOverrides (uint32_t currentTexture, std::shared_ptr<const
 	    expectedTexture = this->m_input;
 	}
 
+	expectedTexture = compositionSource (m_renderable, expectedTexture);
 	this->bindTextureUnit (index, expectedTexture, index == 0 ? currentTexture : 0);
 
 	if (index == 0) {
@@ -822,7 +837,25 @@ void CPass::render () {
 	this->m_singleSampleCoverageHeight = -this->m_singleSampleCoverageHeight;
     }
     this->setupRenderUniforms ();
-    this->setupRenderReferenceUniforms ();
+    if (const auto* projection = this->m_renderable.getScene ().getCompositionRenderProjection (*drawTo)) {
+        const auto* originalMvp = m_modelViewProjectionMatrix;
+        const auto* originalInverse = m_modelViewProjectionMatrixInverse;
+        const auto* originalViewProjection = m_viewProjectionMatrix;
+        const glm::mat4 mvp = *projection * *originalMvp;
+        const glm::mat4 inverse = glm::inverse (mvp);
+        const glm::mat4 viewProjection = *projection * *originalViewProjection;
+        WallpaperEngine::Data::Utils::ScopeGuard restore ([&] {
+            m_modelViewProjectionMatrix = originalMvp;
+            m_modelViewProjectionMatrixInverse = originalInverse;
+            m_viewProjectionMatrix = originalViewProjection;
+        });
+        m_modelViewProjectionMatrix = &mvp;
+        m_modelViewProjectionMatrixInverse = &inverse;
+        m_viewProjectionMatrix = &viewProjection;
+        this->setupRenderReferenceUniforms ();
+    } else {
+        this->setupRenderReferenceUniforms ();
+    }
     this->setupRenderAttributes ();
     this->renderGeometry ();
     this->cleanupRenderSetup ();
@@ -1563,7 +1596,9 @@ void CPass::setupTextureUniforms () {
 	}
 	texture = this->resolveTexture (expectedTexture->texture, textureIndex, texture);
 	if (!texture) continue;
-	if (m_effectFBOBindings && m_binds.contains (textureIndex) && m_binds.at (textureIndex) != "previous") {
+	const auto* target = dynamic_cast<const CFBO*> (texture.get ());
+	if ((m_effectFBOBindings && m_binds.contains (textureIndex) && m_binds.at (textureIndex) != "previous")
+	    || (target && target->getName ().starts_with ("_rt_compositionLayer_"))) {
 	    m_effectTextureResolutions[textureIndex] = *texture->getResolution ();
 	    this->addUniform (namestream.str (), &m_effectTextureResolutions.at (textureIndex));
 	} else {
