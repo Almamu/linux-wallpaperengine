@@ -175,6 +175,8 @@ public:
     struct CameraPathPlayback {
 	float elapsed = 0.0f;
 	uint32_t state = 0;
+	/** Transform a legacy shot is leaving. */
+	size_t key = 0;
     };
     [[nodiscard]] static CameraPathPlayback
     advanceCameraPath (const CameraPath& path, CameraPathPlayback current, float deltaTime);
@@ -328,6 +330,7 @@ protected:
     void renderFrame (const glm::ivec4& viewport) override;
     glm::vec2 updateMouse (const glm::ivec4& viewport);
     [[nodiscard]] float getSceneFadeAlpha () const override;
+    [[nodiscard]] glm::vec3 getSceneFadeColor () const override;
 
     friend class CWallpaper;
 
@@ -434,6 +437,10 @@ private:
     float m_cameraPathElapsed = 0.0f;
     /** Runtime playback bits for the active shot (reversed/finished). */
     uint32_t m_cameraPathState = 0;
+    size_t m_cameraPathKey = 0;
+    /** Shot and time on screen; a legacy shot shows its pose from before this frame's step. */
+    size_t m_cameraPoseIndex = 0;
+    float m_cameraPoseElapsed = 0.0f;
     std::optional<CameraTransform> m_scriptCameraTransform = std::nullopt;
     std::mt19937 m_cameraPathRandom { std::random_device {} () };
     std::shared_ptr<const CFBO> _rt_4FrameBuffer = nullptr;

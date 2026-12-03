@@ -1086,9 +1086,9 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     const bool pathOwnsCamera
 	= this->m_activeCameraPathSource != nullptr && this->m_activeCameraPathIndex.has_value ();
     if (pathOwnsCamera) {
-	const CameraPath& path = this->m_activeCameraPathSource->paths[*this->m_activeCameraPathIndex];
+	const CameraPath& path = this->m_activeCameraPathSource->paths[this->m_cameraPoseIndex];
 	this->m_camera->setTransform (
-	    path.evaluate (this->m_cameraPathElapsed, this->m_camera->getDefaultTransform ())
+	    path.evaluate (this->m_cameraPoseElapsed, this->m_camera->getDefaultTransform ())
 	);
     }
     // Native gives visible camera layers priority even when their path list is
@@ -1573,13 +1573,22 @@ float CScene::calculateSceneDeltaTime (
 }
 
 float CScene::getSceneFadeAlpha () const {
+    // Native only fades the scene's own path list; camera layers cut between shots.
     if (!this->getScene ().camera.fade->value->getBool () || this->m_activeCameraPathSource == nullptr
-	|| !this->m_activeCameraPathIndex.has_value ()) {
+	|| this->m_activeCameraPathSource->objectId.has_value () || !this->m_activeCameraPathIndex.has_value ()) {
 	return 0.0f;
     }
 
     const CameraPath& path = this->m_activeCameraPathSource->paths[*this->m_activeCameraPathIndex];
     return calculateCameraFadeAlpha (this->m_cameraPathElapsed, path.duration);
+}
+
+glm::vec3 CScene::getSceneFadeColor () const {
+    // fade.json binds the fade shader's tint to the scheme color; fade.frag scales it by 0.7.
+    const auto& properties = this->getScene ().project.properties;
+    const auto scheme = properties.find ("schemecolor");
+    const auto* color = scheme != properties.end () ? dynamic_cast<const PropertyColor*> (scheme->second.get ()) : nullptr;
+    return (color ? color->getVec3 () : glm::vec3 (0.315f, 0.135f, 0.1125f)) * 0.7f;
 }
 
 size_t CScene::chooseCameraPathIndex (
@@ -1814,6 +1823,24 @@ bool CScene::updateCameraObject () {
 // mirrored paths keep the same shot forever.
 CScene::CameraPathPlayback
 CScene::advanceCameraPath (const CameraPath& path, const CameraPathPlayback current, const float deltaTime) {
+    if (path.legacy) {
+	// Legacy shots have no playback modes. Each ends strictly after its last
+	// reached transform, even when that lies past the authored duration.
+	const auto& keys = path.center[0].keyframes;
+	if (keys.empty ()) return current;
+	const size_t next = current.key + 1;
+	const bool last = next >= keys.size ();
+	const float time = keys[current.key].time;
+	const float target = current.elapsed < time ? time + (last ? 0.0f : keys[next].time)
+	    : last ? path.duration - time : keys[next].time;
+	const float elapsed = current.elapsed + deltaTime;
+	if (elapsed <= target) return { elapsed, current.state, current.key };
+	if (last || path.duration <= keys[next].time) {
+	    return { elapsed, current.state | CameraPathFinished, current.key };
+	}
+	return { elapsed, current.state, next };
+    }
+
     const uint32_t flags = path.flags | current.state;
     // startpaused parks a shot on its first frame; nothing resumes it yet.
     if ((flags & (CameraPathStartPaused | CameraPathFinished)) != 0) {
@@ -1862,7 +1889,7 @@ void CScene::updateCameraPath (const float deltaTime) {
     if (this->m_activeCameraPathSource != nullptr) {
 	this->m_cameraPathSourceStates[this->m_activeCameraPathSource] = {
 	    this->m_activeCameraPathIndex, std::move (this->m_remainingCameraPaths),
-	    { this->m_cameraPathElapsed, this->m_cameraPathState }
+	    { this->m_cameraPathElapsed, this->m_cameraPathState, this->m_cameraPathKey }
 	};
     }
 
@@ -1887,6 +1914,8 @@ void CScene::updateCameraPath (const float deltaTime) {
 		[this] { return this->m_cameraPathRandom (); }
 	    );
 	}
+	const size_t poseIndex = *state.index;
+	const float poseElapsed = state.playback.elapsed;
 	state.playback = advanceCameraPath (candidate.paths[*state.index], state.playback, deltaTime);
 	if ((state.playback.state & CameraPathFinished) != 0) {
 	    state.playback = { 0.0f, 0 };
@@ -1894,6 +1923,11 @@ void CScene::updateCameraPath (const float deltaTime) {
 		state.index, candidate.paths.size (), candidate.queueMode, state.remaining,
 		[this] { return this->m_cameraPathRandom (); }
 	    );
+	}
+	if (&candidate == source) {
+	    const bool legacy = candidate.paths[poseIndex].legacy;
+	    this->m_cameraPoseIndex = legacy ? poseIndex : *state.index;
+	    this->m_cameraPoseElapsed = legacy ? poseElapsed : state.playback.elapsed;
 	}
     }
 
@@ -1903,6 +1937,7 @@ void CScene::updateCameraPath (const float deltaTime) {
 	this->m_remainingCameraPaths.clear ();
 	this->m_cameraPathElapsed = 0.0f;
 	this->m_cameraPathState = 0;
+	this->m_cameraPathKey = 0;
 	if (source == nullptr || source->paths.empty ()) {
 	    this->m_camera->resetTransform ();
 	    return;
@@ -1915,10 +1950,11 @@ void CScene::updateCameraPath (const float deltaTime) {
     this->m_remainingCameraPaths = std::move (state.remaining);
     this->m_cameraPathElapsed = state.playback.elapsed;
     this->m_cameraPathState = state.playback.state;
+    this->m_cameraPathKey = state.playback.key;
     this->m_cameraPathSourceStates.erase (source);
 
-    const CameraPath& path = source->paths[*this->m_activeCameraPathIndex];
-    const CameraTransform transform = path.evaluate (this->m_cameraPathElapsed, this->m_camera->getDefaultTransform ());
+    const CameraPath& path = source->paths[this->m_cameraPoseIndex];
+    const CameraTransform transform = path.evaluate (this->m_cameraPoseElapsed, this->m_camera->getDefaultTransform ());
 
     // Opt-in trace (WPE_CAMERA_TRACE=1) for comparing shot pacing against the
     // reference: authored handles must show up here as a non-constant rate.

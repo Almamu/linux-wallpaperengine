@@ -4,6 +4,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <vector>
+
 using WallpaperEngine::Data::JSON::JSON;
 using WallpaperEngine::Data::Model::CameraPath;
 using WallpaperEngine::Data::Model::CameraTransform;
@@ -291,5 +293,55 @@ TEST_CASE ("Camera path playback modes follow the authored options") {
     SECTION ("startpaused never advances") {
 	path.flags = CameraPathStartPaused;
 	CHECK (CScene::advanceCameraPath (path, { 0.0f, 0 }, 1.0f).elapsed == Catch::Approx (0.0f));
+    }
+}
+
+TEST_CASE ("Legacy camera shots hand the queue on after their last reached transform") {
+    const auto shot = [] (const float duration, const std::vector<float>& times) {
+	CameraPath path;
+	path.legacy = true;
+	path.duration = duration;
+	for (const float time : times) path.center[0].keyframes.push_back ({ .time = time });
+	return path;
+    };
+    const auto finished = [] (const CScene::CameraPathPlayback& playback) {
+	return (playback.state & CameraPathFinished) != 0;
+    };
+
+    SECTION ("a shot ends strictly after its final transform") {
+	const CameraPath path = shot (2.0f, { 0.0f, 2.0f });
+	CHECK_FALSE (finished (CScene::advanceCameraPath (path, { 1.5f, 0 }, 0.25f)));
+	CHECK_FALSE (finished (CScene::advanceCameraPath (path, { 1.5f, 0 }, 0.5f)));
+	CHECK (finished (CScene::advanceCameraPath (path, { 2.0f, 0 }, 0.25f)));
+    }
+
+    SECTION ("a final transform after the duration keeps the shot running") {
+	// Hatsune Miku 3D (882248449) shot 07: duration 4, transforms at 0 and 5.
+	const CameraPath path = shot (4.0f, { 0.0f, 5.0f });
+	CHECK_FALSE (finished (CScene::advanceCameraPath (path, { 4.5f, 0 }, 0.25f)));
+	CHECK (finished (CScene::advanceCameraPath (path, { 5.0f, 0 }, 0.25f)));
+    }
+
+    SECTION ("an intermediate transform only moves to the next segment") {
+	const CameraPath path = shot (2.0f, { 0.0f, 1.0f, 2.0f });
+	const auto second = CScene::advanceCameraPath (path, { 1.0f, 0 }, 0.25f);
+	CHECK_FALSE (finished (second));
+	CHECK (second.elapsed == Catch::Approx (1.25f));
+	CHECK_FALSE (finished (CScene::advanceCameraPath (path, second, 0.5f)));
+	CHECK (finished (CScene::advanceCameraPath (path, second, 1.0f)));
+    }
+
+    SECTION ("a final transform before the duration holds until duration minus its time") {
+	const CameraPath path = shot (10.0f, { 0.0f, 3.0f });
+	const auto held = CScene::advanceCameraPath (path, { 3.0f, 0 }, 0.5f);
+	CHECK_FALSE (finished (held));
+	CHECK_FALSE (finished (CScene::advanceCameraPath (path, held, 3.5f)));
+	CHECK (finished (CScene::advanceCameraPath (path, held, 3.75f)));
+    }
+
+    SECTION ("a single transform holds for the duration") {
+	const CameraPath path = shot (3.0f, { 0.0f });
+	CHECK_FALSE (finished (CScene::advanceCameraPath (path, { 2.0f, 0 }, 1.0f)));
+	CHECK (finished (CScene::advanceCameraPath (path, { 3.0f, 0 }, 0.25f)));
     }
 }

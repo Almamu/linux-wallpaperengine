@@ -137,6 +137,7 @@ void CWallpaper::setupShaders () {
 		    "uniform float g_TransitionProgress;\n"
 		    "uniform vec2 g_TransitionCenter;\n"
 		    "uniform float g_SceneFadeAlpha;\n"
+		    "uniform vec3 g_SceneFadeColor;\n"
 		    "uniform float g_Contrast;\n"
 		    "uniform float g_Saturation;\n"
 		    "uniform vec4 g_ColorCorrection;\n"
@@ -318,12 +319,8 @@ void CWallpaper::setupShaders () {
                     "if (g_HDRSourceScale > 0.0) sceneColor *= g_HDRSourceScale;\n"
 		    "sceneColor = nativeColorCorrection (sceneColor, g_ColorCorrection);\n"
 		    "if (g_ColorLutStrength > 0.0) sceneColor = mix (sceneColor, texture (g_ColorLut, sceneColor).rgb, g_ColorLutStrength);\n"
-		    // materials/util/fade.json uses the fade shader's default tint (0.315,
-		    // 0.135, 0.1125), multiplied by 0.7 in fade.frag. Scheme-color overrides
-		    // can replace this once Linux-side desktop scheme integration exists.
                     "if (g_HDRSourceScale > 0.0) sceneColor = clamp (sceneColor, vec3 (0.0), vec3 (2.0 * g_HDRHeadroom));\n"
-		    "vec3 fadeColor = vec3 (0.2205, 0.0945, 0.07875);\n"
-		    "sceneColor = mix (sceneColor, fadeColor, g_SceneFadeAlpha);\n"
+		    "sceneColor = mix (sceneColor, g_SceneFadeColor, g_SceneFadeAlpha);\n"
 		    // Perform output grading in the universal scene/video/web composite.
 		    // Rec.709 luminance keeps saturation=0 perceptually useful; both defaults
 		    // are exact no-ops, so existing output remains unchanged.
@@ -406,6 +403,7 @@ void CWallpaper::setupShaders () {
     this->g_TransitionProgress = glGetUniformLocation (this->m_shader, "g_TransitionProgress");
     this->g_TransitionCenter = glGetUniformLocation (this->m_shader, "g_TransitionCenter");
     this->g_SceneFadeAlpha = glGetUniformLocation (this->m_shader, "g_SceneFadeAlpha");
+    this->g_SceneFadeColor = glGetUniformLocation (this->m_shader, "g_SceneFadeColor");
     this->g_Contrast = glGetUniformLocation (this->m_shader, "g_Contrast");
     this->g_Saturation = glGetUniformLocation (this->m_shader, "g_Saturation");
     this->g_ColorCorrection = glGetUniformLocation (this->m_shader, "g_ColorCorrection");
@@ -604,6 +602,8 @@ void CWallpaper::render (
     glUniform1f (this->g_TransitionProgress, this->m_transitionProgress);
     glUniform2f (this->g_TransitionCenter, this->m_transitionCenter.x, this->m_transitionCenter.y);
     glUniform1f (this->g_SceneFadeAlpha, this->getSceneFadeAlpha ());
+    const glm::vec3 fadeColor = this->getSceneFadeColor ();
+    glUniform3f (this->g_SceneFadeColor, fadeColor.x, fadeColor.y, fadeColor.z);
     glUniform1f (this->g_Contrast, this->m_contrast);
     glUniform1f (this->g_Saturation, this->m_saturation);
     const auto correction = this->getColorCorrection ();

@@ -183,7 +183,7 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
 		},
 	    },
             .camera = {
-                .fade = general.user ("camerafade", properties, false),
+                .fade = general.user ("camerafade", properties, true),
 		.preview = general.optional ("camerapreview", false),
 		.paths = std::move (cameraPaths),
 		.objectIds = std::move (cameraObjectIds),

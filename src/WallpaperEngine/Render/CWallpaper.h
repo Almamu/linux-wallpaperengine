@@ -203,6 +203,7 @@ protected:
 
     /** Optional scene-local fade composited over the rendered wallpaper. */
     [[nodiscard]] virtual float getSceneFadeAlpha () const;
+    [[nodiscard]] virtual glm::vec3 getSceneFadeColor () const { return glm::vec3 (0.0f); }
     /** Zero for existing SDR bytes; otherwise linear RGB multiplier to scRGB/80 nits. */
     [[nodiscard]] virtual float getHDRSourceScale () const { return 0.0f; }
     [[nodiscard]] virtual glm::vec4 getColorCorrection () const;
@@ -219,6 +220,7 @@ private:
     GLint g_TransitionProgress = GL_NONE;
     GLint g_TransitionCenter = GL_NONE;
     GLint g_SceneFadeAlpha = GL_NONE;
+    GLint g_SceneFadeColor = GL_NONE;
     GLint g_Contrast = GL_NONE;
     GLint g_Saturation = GL_NONE;
     bool m_scRGBPresentation = false;
