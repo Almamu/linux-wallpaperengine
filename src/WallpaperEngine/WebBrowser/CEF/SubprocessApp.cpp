@@ -49,7 +49,7 @@ void SubprocessApp::OnContextCreated (
     if(general&&typeof l.applyGeneralProperties==='function'){try{l.applyGeneralProperties(general);}catch(e){console.error(e);}}
     if(props&&typeof l.applyUserProperties==='function'){try{l.applyUserProperties(props);}catch(e){console.error(e);}}
   }
-  window.__wpApplyProps=function(p){pendingProps=p;flushProperties();};
+  window.__wpApplyProps=function(p){pendingProps={...pendingProps,...p};flushProperties();};
   window.__wpApplyGeneral=function(p){pendingGeneral=p;flushProperties();};
 })();
 )JS";

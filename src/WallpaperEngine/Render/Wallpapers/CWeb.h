@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <future>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -37,6 +38,7 @@ public:
     [[nodiscard]] int getHeight () const override { return this->m_height; }
 
     void setSize (int width, int height);
+    bool setUserProperty (const std::string& name, const std::string& value);
 
 protected:
     void renderFrame (const glm::ivec4& viewport) override;
@@ -52,6 +54,9 @@ private:
     void pushBridgeData ();
     std::string m_lastArtSent;
     uint64_t m_propertiesGeneration = 0;
+    // Track runtime overrides even after their individual callback has been sent.
+    // The flag is set while the property is waiting to be delivered.
+    std::map<std::string, bool> m_liveProperties;
     uint64_t m_frame = 0;
 
 private:

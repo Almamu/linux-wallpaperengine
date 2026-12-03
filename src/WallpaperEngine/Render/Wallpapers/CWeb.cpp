@@ -15,9 +15,11 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 
 #include <stb_image.h>
 
@@ -216,6 +218,44 @@ void CWeb::renderFrame (const glm::ivec4& viewport) {
     this->pushBridgeData ();
 }
 
+bool CWeb::setUserProperty (const std::string& name, const std::string& value) {
+    using namespace Data::Model;
+    const auto& web = this->getWeb ();
+    const auto found = web.project.properties.find (name);
+    if (found == web.project.properties.end () || !web.propertyDefinitions.contains (name)
+	|| found->second->is<PropertyText> ()) {
+	return false;
+    }
+
+    auto& property = *found->second;
+    if (property.is<PropertyCombo> ()) {
+	const auto& options = web.propertyDefinitions.at (name).at ("options");
+	if (std::ranges::none_of (options, [&value] (const auto& option) {
+		const auto selected = option.find ("value");
+		return selected != option.end () && (selected->is_string () ? *selected == value : selected->dump () == value);
+	    })) {
+	    throw std::invalid_argument ("invalid combo selection");
+	}
+    }
+    if (property.is<PropertyBoolean> () && value != "true" && value != "false" && value != "0" && value != "1") {
+	throw std::invalid_argument ("expected true, false, 0, or 1");
+    }
+
+    if (property.is<PropertySlider> ()) {
+	size_t parsed = 0;
+	const float number = std::stof (value, &parsed);
+	if (parsed != value.size () || !std::isfinite (number)) {
+	    throw std::invalid_argument ("expected a finite number");
+	}
+	property.update (number, DynamicValue::UpdateSource::User);
+    } else {
+	property.update (value, DynamicValue::UpdateSource::User);
+    }
+
+    this->m_liveProperties[name] = true;
+    return true;
+}
+
 void CWeb::pushBridgeData () {
     if (!this->m_browser) {
 	return;
@@ -241,27 +281,41 @@ void CWeb::pushBridgeData () {
     audio += "])";
     frame->ExecuteJavaScript (audio, url, 0);
 
-    // Deliver settings after each main document loads, including reloads. The bridge queues
-    // them if the page installs its listener asynchronously after the load event.
-    if (this->m_client->getLoadGeneration () != this->m_propertiesGeneration) {
-	this->m_propertiesGeneration = this->m_client->getLoadGeneration ();
-	frame->ExecuteJavaScript (
-	    "window.__wpApplyGeneral&&window.__wpApplyGeneral({fps:"
-		+ std::to_string (this->getContext ().getApp ().getContext ().settings.render.maximumFPS) + "})",
-	    url, 0
-	);
+    // New documents need a complete settings snapshot. A live update should only
+    // call the handlers for changed settings in the current document.
+    const auto generation = this->m_client->getLoadGeneration ();
+    const bool newDocument = generation != this->m_propertiesGeneration;
+    if (generation != 0 && (newDocument || std::ranges::any_of (this->m_liveProperties, [] (const auto& entry) {
+	    return entry.second;
+	}))) {
+	if (newDocument) {
+	    this->m_propertiesGeneration = generation;
+	    frame->ExecuteJavaScript (
+		"window.__wpApplyGeneral&&window.__wpApplyGeneral({fps:"
+		    + std::to_string (this->getContext ().getApp ().getContext ().settings.render.maximumFPS) + "})",
+		url, 0
+	    );
+	}
 	using Data::JSON::JSON;
 	const auto& web = this->getWeb ();
 	const auto& overrides = this->getContext ().getApp ().getContext ().settings.general.properties;
 	auto props = JSON::object ();
 	for (const auto& [name, prop] : web.project.properties) {
+	    const auto live = this->m_liveProperties.find (name);
+	    if (!newDocument && (live == this->m_liveProperties.end () || !live->second)) {
+		continue;
+	    }
+	    if (live != this->m_liveProperties.end ()) {
+		live->second = false;
+	    }
 	    const auto definition = web.propertyDefinitions.find (name);
 	    if (definition == web.propertyDefinitions.end ()) {
 		continue;
 	    }
 	    auto descriptor = *definition;
 	    const auto value = descriptor.find ("value");
-	    const bool useAuthoredDefault = value != descriptor.end () && !overrides.contains (name);
+	    const bool useAuthoredDefault
+		= value != descriptor.end () && !overrides.contains (name) && live == this->m_liveProperties.end ();
 	    // Legacy web projects can pass authored text and numeric booleans to JavaScript.
 	    const bool keepTextDefault = useAuthoredDefault && value->is_string ();
 	    try {

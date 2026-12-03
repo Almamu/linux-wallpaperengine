@@ -11,6 +11,7 @@
 #include "WallpaperEngine/Render/RenderContext.h"
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
 #include "WallpaperEngine/Render/Wallpapers/CVideo.h"
+#include "WallpaperEngine/Render/Wallpapers/CWeb.h"
 #include "WallpaperEngine/Scripting/JavaScriptCoreRuntime.h"
 #include "WallpaperEngine/WebBrowser/WebBrowserContext.h"
 
@@ -732,7 +733,7 @@ void WallpaperApplication::processControlSocket () {
 	    reply = "ok " + this->m_context.getLanguage () + "\n";
 	}
 
-	// prop <screen> <key> <value> updates scene values or built-in video color controls.
+	// prop <screen> <key> <value> updates authored properties or built-in video color controls.
 	// Scene values fire applyUserProperties. Properties that gate scene structure
 	// (visibility conditions, effect toggles) need a rebuild, which this does NOT do yet.
 	if (command.rfind ("prop ", 0) == 0) {
@@ -756,6 +757,12 @@ void WallpaperApplication::processControlSocket () {
 		    reply = "err unknown screen " + screen + "\n";
 		} else if (auto* video = dynamic_cast<Render::Wallpapers::CVideo*> (wpIt->second.get ())) {
 		    reply = video->setColorProperty (key, value) ? "ok\n" : "err unknown property " + key + "\n";
+		} else if (auto* web = dynamic_cast<Render::Wallpapers::CWeb*> (wpIt->second.get ())) {
+		    try {
+			reply = web->setUserProperty (key, value) ? "ok\n" : "err unknown property " + key + "\n";
+		    } catch (const std::exception& error) {
+			reply = "err invalid property " + key + ": " + error.what () + "\n";
+		    }
 		} else if (auto* scene = dynamic_cast<Render::Wallpapers::CScene*> (wpIt->second.get ());
 			   scene == nullptr) {
 		    reply = "err not a scene wallpaper on " + screen + "\n";
