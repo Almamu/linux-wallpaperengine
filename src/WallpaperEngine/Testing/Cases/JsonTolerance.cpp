@@ -112,11 +112,11 @@ TEST_CASE ("authored general precache takes precedence over the root compatibili
 TEST_CASE ("dynamic strings preserve song titles and script layer names containing spaces") {
     const Properties properties;
     for (const std::string text : { "mxpheebz - The Beach", "Code therapy w / R...", "Song Title", "22:49 PM", "1 2oops" }) {
-	const auto value = WallpaperEngine::Data::Parsers::DynamicValueParser::parse (JSON (text), properties, false);
+	const auto value = WallpaperEngine::Data::Parsers::DynamicValueParser::parse (JSON (text), properties);
 	REQUIRE (value->getType () == DynamicValue::String);
 	REQUIRE (value->getString () == text);
     }
-    const auto vector = WallpaperEngine::Data::Parsers::DynamicValueParser::parse (JSON ("1.5 -2 3"), properties, false);
+    const auto vector = WallpaperEngine::Data::Parsers::DynamicValueParser::parse (JSON ("1.5 -2 3"), properties);
     REQUIRE (vector->getType () == DynamicValue::Vec3);
     REQUIRE (vector->getVec3 () == glm::vec3 (1.5f, -2.0f, 3.0f));
 }
@@ -268,6 +268,19 @@ TEST_CASE ("dependencies tolerate the structured authoring form") {
 
     const auto object = ObjectParser::parse (data, project);
     REQUIRE (object->dependencies == std::vector {7, 104});
+}
+
+TEST_CASE ("Text layers preserve numeric-looking authored strings", "[text-literal]") {
+    const Project project {};
+    for (const std::string label : { "00000", "1 2 3", "", "HI 00000" }) {
+        for (const JSON& authored : { JSON (label), JSON { { "value", label }, { "script", "export function init(v) { return v; }" } } }) {
+            const auto layer = ObjectParser::parse (JSON { { "id", 231 }, { "name", "score" }, { "text", authored } }, project);
+            const auto& value = *layer->as<Text> ()->text->value;
+            CHECK (value.getType () == DynamicValue::String);
+            CHECK (value.getString () == label);
+            CHECK (value.getScriptSource ().has_value () == authored.is_object ());
+        }
+    }
 }
 
 TEST_CASE ("layer type keys authored as null do not claim the object") {

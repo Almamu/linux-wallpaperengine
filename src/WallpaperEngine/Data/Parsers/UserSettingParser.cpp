@@ -101,8 +101,8 @@ PropertyAnimationUniquePtr parseAnimation (const json& data) {
 }
 } // namespace
 
-UserSettingUniquePtr UserSettingParser::parse (const json& data, const Properties& properties, bool expectColor) {
-    auto value = DynamicValueParser::parse (data, properties, expectColor);
+UserSettingUniquePtr UserSettingParser::parse (const json& data, const Properties& properties, StringValueMode mode) {
+    auto value = DynamicValueParser::parse (data, properties, mode);
     PropertySharedPtr property;
     std::optional<ConditionInfo> condition = std::nullopt;
     PropertyAnimationUniquePtr animation = data.is_object () ? parseAnimation (data) : nullptr;
@@ -141,7 +141,7 @@ UserSettingUniquePtr UserSettingParser::parse (const json& data, const Propertie
 	// Sliders splat into authored vector values. Keep that shape for SceneScript
 	// while retaining the slider's existing numeric lanes and update source.
 	const auto type = value->getType ();
-	const bool vectorSlider = !expectColor && !condition && property->is<PropertySlider> ()
+	const bool vectorSlider = mode == StringValueMode::Infer && !condition && property->is<PropertySlider> ()
 	    && (type == DynamicValue::Vec2 || type == DynamicValue::Vec3 || type == DynamicValue::Vec4);
 	value->connect (property.get (), vectorSlider ? std::optional { type } : std::nullopt);
     }

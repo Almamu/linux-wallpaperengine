@@ -250,7 +250,9 @@ TextUniquePtr ObjectParser::parseText (const JSON& it, const Project& project, O
     return std::make_unique<Text> (
 	std::move (base),
 	TextData {
-	    .text = it.user ("text", project.properties),
+	    .text = UserSettingParser::parse (
+		it.require ("text", "Text layer must have text"), project.properties, StringValueMode::Text
+	    ),
 	    .font = it.optional ("font", std::string ()),
 	    .msdf = it.user ("msdf", project.properties, false),
 	    .outline = it.user ("outline", project.properties, false),
