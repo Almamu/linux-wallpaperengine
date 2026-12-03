@@ -29,7 +29,7 @@ PropertySharedPtr PropertyParser::parse (const JSON& it, const std::string& name
 	return parseColor (it, name);
     }
     if (type == "bool") {
-	return parseBoolean (it, name);
+	return parseBoolean (it, name, web);
     }
     if (type == "slider") {
 	return parseSlider (it, name);
@@ -125,10 +125,11 @@ PropertySharedPtr PropertyParser::parseColor (const JSON& it, const std::string&
     );
 }
 
-PropertySharedPtr PropertyParser::parseBoolean (const JSON& it, const std::string& name) {
+PropertySharedPtr PropertyParser::parseBoolean (const JSON& it, const std::string& name, bool web) {
     bool enabled;
-    if (const auto value = it.find ("value"); value != it.end () && (*value == "true" || *value == "false")) {
-	enabled = *value == "true";
+    if (const auto value = it.find ("value");
+	value != it.end () && (*value == "true" || *value == "false" || (web && (*value == 1 || *value == 0)))) {
+	enabled = *value == "true" || *value == 1;
     } else {
 	enabled = it.optional ("value", false);
     }

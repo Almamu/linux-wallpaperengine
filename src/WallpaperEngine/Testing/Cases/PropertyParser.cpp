@@ -25,11 +25,23 @@ using WallpaperEngine::Data::Parsers::PropertyParser;
 using WallpaperEngine::Data::Parsers::UserSettingParser;
 
 TEST_CASE ("Legacy authored boolean and slider defaults keep their property types", "[property-defaults]") {
-    for (const auto& value : { JSON (true), JSON ("true"), JSON (false), JSON ("false") }) {
+    for (const auto& value : { JSON (true), JSON ("true"), JSON (false), JSON ("false"), JSON (1), JSON (0) }) {
 	const auto property = PropertyParser::parse ({ { "type", "bool" }, { "value", value } }, "logorings", true);
 	CHECK (property->getType () == DynamicValue::Boolean);
-	CHECK (property->getBool () == (value == true || value == "true"));
+	CHECK (property->getBool () == (value == true || value == "true" || value == 1));
     }
+    for (const auto& value : { JSON (2), JSON (-1), JSON (0.5) }) {
+	const auto property = PropertyParser::parse ({ { "type", "bool" }, { "value", value } }, "invalid", true);
+	CHECK (property->getType () == DynamicValue::Boolean);
+	CHECK_FALSE (property->getBool ());
+    }
+    const auto sceneProperty = PropertyParser::parse ({ { "type", "bool" }, { "value", 1 } }, "sceneProperty");
+    CHECK_FALSE (sceneProperty->getBool ());
+    const auto webProperty = PropertyParser::parse ({ { "type", "bool" }, { "value", 1 } }, "solarOn", true);
+    webProperty->update (std::string ("0"), DynamicValue::UpdateSource::User);
+    CHECK_FALSE (webProperty->getBool ());
+    webProperty->update (std::string ("1"), DynamicValue::UpdateSource::User);
+    CHECK (webProperty->getBool ());
 
     for (const auto& value : { JSON (150), JSON ("150") }) {
 	const auto property = PropertyParser::parse ({ { "type", "slider" }, { "value", value } }, "showbottom", true);

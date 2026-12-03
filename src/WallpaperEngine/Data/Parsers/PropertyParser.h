@@ -13,7 +13,7 @@ public:
 private:
     static PropertySharedPtr parseCombo (const JSON& it, const std::string& name, bool web);
     static PropertySharedPtr parseColor (const JSON& it, const std::string& name);
-    static PropertySharedPtr parseBoolean (const JSON& it, const std::string& name);
+    static PropertySharedPtr parseBoolean (const JSON& it, const std::string& name, bool web);
     static PropertySharedPtr parseSlider (const JSON& it, const std::string& name);
     static PropertySharedPtr parseText (const JSON& it, const std::string& name);
     static PropertySharedPtr parseSceneTexture (const JSON& it, const std::string& name);

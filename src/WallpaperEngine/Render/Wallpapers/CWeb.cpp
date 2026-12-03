@@ -261,8 +261,9 @@ void CWeb::pushBridgeData () {
 	    }
 	    auto descriptor = *definition;
 	    const auto value = descriptor.find ("value");
-	    // Legacy web projects can pass authored text defaults to JavaScript.
-	    const bool keepTextDefault = value != descriptor.end () && value->is_string () && !overrides.contains (name);
+	    const bool useAuthoredDefault = value != descriptor.end () && !overrides.contains (name);
+	    // Legacy web projects can pass authored text and numeric booleans to JavaScript.
+	    const bool keepTextDefault = useAuthoredDefault && value->is_string ();
 	    try {
 		if (dynamic_cast<const Data::Model::PropertyColor*> (prop.get ()) != nullptr) {
 		    const glm::vec3 v = prop->getVec3 ();
@@ -275,7 +276,8 @@ void CWeb::pushBridgeData () {
 			descriptor["value"] = b;
 		    }
 		} else if (dynamic_cast<const Data::Model::PropertyBoolean*> (prop.get ()) != nullptr) {
-		    if (!keepTextDefault) {
+		    const bool keepNumericDefault = useAuthoredDefault && (*value == 0 || *value == 1);
+		    if (!keepTextDefault && !keepNumericDefault) {
 			descriptor["value"] = prop->getBool ();
 		    }
 		} else if (dynamic_cast<const Data::Model::PropertySlider*> (prop.get ()) != nullptr) {
