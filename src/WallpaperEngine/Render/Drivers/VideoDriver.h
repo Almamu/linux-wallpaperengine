@@ -6,6 +6,8 @@
 #include <glm/vec2.hpp>
 #include <chrono>
 #include <glm/vec4.hpp>
+#include <memory>
+#include <optional>
 #include <string>
 
 namespace WallpaperEngine::Application {
@@ -15,6 +17,10 @@ class WallpaperApplication;
 namespace WallpaperEngine::Input {
 class InputContext;
 class CWaylandMouseInput;
+}
+
+namespace WallpaperEngine::Render::Wallpapers {
+class CScene;
 }
 
 namespace WallpaperEngine::Render::Drivers {
@@ -107,7 +113,30 @@ public:
      */
     [[nodiscard]] Input::InputContext& getInputContext ();
 
+    /** An active sprite deadline can wake the app without producing a frame. */
+    [[nodiscard]] bool isSpriteSheetFramePaced () const { return this->m_spriteSheetPacing.spriteDeadline.has_value (); }
+
+protected:
+    using FrameClock = std::chrono::steady_clock;
+    // An optional deadline replaces normal driver pacing only for one output.
+    [[nodiscard]] std::optional<FrameClock::time_point> spriteSheetFrameDeadline (
+        const Output::OutputViewport* output, int fps, FrameClock::time_point now, bool reset
+    );
+    void beginSpriteSheetFrame (FrameClock::time_point now);
+    bool finishSpriteSheetFrame (FrameClock::time_point now);
+
 private:
+    struct SpriteSheetPacing {
+        std::weak_ptr<Wallpapers::CScene> scene;
+        glm::ivec4 viewport {};
+        std::optional<FrameClock::time_point> spriteDeadline;
+        std::optional<FrameClock::time_point> fpsDeadline;
+        FrameClock::time_point frameStart {};
+        FrameClock::time_point fpsWaitStart {};
+        FrameClock::duration budget = std::chrono::seconds (1);
+        int frameCount = 0;
+    } m_spriteSheetPacing;
+
     /** App that owns this driver */
     WallpaperApplication& m_app;
     Input::InputContext m_inputContext;

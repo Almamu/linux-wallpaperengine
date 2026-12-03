@@ -536,6 +536,17 @@ void CScene::setPause (bool newState) {
     }
 }
 
+std::optional<std::chrono::milliseconds> CScene::getSpriteSheetRefreshDelay () const {
+    // This list starts in authored layer order, followed by script-created layers.
+    // A static first image ends the search just as an animated first image does.
+    for (const auto* object : this->m_objectsByCursorOrder) {
+        if (const auto* image = dynamic_cast<const Objects::CImage*> (object)) {
+            return image->getTextureAnimationRefreshDelay ();
+        }
+    }
+    return std::nullopt;
+}
+
 std::chrono::steady_clock::time_point CScene::getTimerTime () const {
     return this->isLoading () ? this->m_loadingTimerTime : std::chrono::steady_clock::now ();
 }

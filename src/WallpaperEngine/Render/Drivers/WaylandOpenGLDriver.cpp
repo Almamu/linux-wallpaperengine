@@ -689,6 +689,21 @@ void WaylandOpenGLDriver::dispatchEvents (bool renderFrames) {
 	return output->nextFrameTime;
     };
 
+    const auto spriteDeadline = [&] (Clock::time_point now) {
+        const auto& viewports = this->getOutput ().getViewports ();
+        const auto* output = renderFrames && viewports.size () == 1
+            ? static_cast<const Output::WaylandOutputViewport*> (viewports.begin ()->second) : nullptr;
+        const bool focused = output && output == this->viewportInFocus;
+        const bool leftButtonDown = focused && this->m_context.settings.mouse.enabled
+            && output->leftClick == Input::MouseClickStatus::Clicked;
+        // A press or release can fit entirely inside a sprite hold.
+        const bool reset = focused != this->m_hadFocus || (output && !output->callbackInitialized)
+            || this->m_leftButtonDown != leftButtonDown;
+        this->m_hadFocus = focused;
+        this->m_leftButtonDown = leftButtonDown;
+        return this->spriteSheetFrameDeadline (output, this->m_context.settings.render.maximumFPS, now, reset);
+    };
+
     // A hidden or powered-off output may stop sending frame callbacks indefinitely.
     // Keep the application loop ticking so IPC and prepared switches still run.
     // Follow Wayland's prepare/read/cancel protocol: dispatch pending callbacks
@@ -714,6 +729,7 @@ void WaylandOpenGLDriver::dispatchEvents (bool renderFrames) {
     auto wait = renderFrames ? std::chrono::duration_cast<Clock::duration> (std::chrono::milliseconds (16))
 			     : Clock::duration::zero ();
     const auto now = Clock::now ();
+    const auto waitSpriteDeadline = spriteDeadline (now);
     const auto* waitFirst = pacingOutput ();
     const auto waitFirstDeadline = waitFirst ? waitFirst->nextFrameTime : Clock::time_point {};
     for (const auto& viewport : this->getOutput ().getViewports () | std::views::values) {
@@ -724,7 +740,8 @@ void WaylandOpenGLDriver::dispatchEvents (bool renderFrames) {
 	}
 	if (output->frameCredits > 0) {
 	    wait = std::min (
-		wait, std::max (Clock::duration::zero (), deadline (output, waitFirst, waitFirstDeadline, now) - now)
+		wait, std::max (Clock::duration::zero (),
+		    waitSpriteDeadline.value_or (deadline (output, waitFirst, waitFirstDeadline, now)) - now)
 	    );
 	}
     }
@@ -765,12 +782,14 @@ void WaylandOpenGLDriver::dispatchEvents (bool renderFrames) {
     bool rendered = false;
     const auto renderOutput = [&] (Output::WaylandOutputViewport* output) {
 	const auto frameStart = Clock::now ();
+	const auto refreshDeadline = spriteDeadline (frameStart);
 	const bool present = output->frameCredits > 0
-	    && frameStart >= deadline (output, first, firstDeadline, frameStart);
+	    && frameStart >= refreshDeadline.value_or (deadline (output, first, firstDeadline, frameStart));
 	if (!present && frameStart < this->getApp ().getLockscreenFrameDeadline (output->name)) {
 	    return;
 	}
-	const bool newFrame = frameStart >= m_nextFrameToken;
+	const bool normalFrameDue = frameStart >= m_nextFrameToken;
+	const bool newFrame = refreshDeadline || normalFrameDue;
 	if (!rendered || newFrame) {
 	    // Polling can outlive the application's time sample, and a slow draw
 	    // can carry the next output into another frame interval.
@@ -780,9 +799,10 @@ void WaylandOpenGLDriver::dispatchEvents (bool renderFrames) {
 	    // Reuse shared scenes/textures across staggered output callbacks in
 	    // the same interval. Empty event wakes never consume screenshot frames.
 	    m_frameCounter++;
-	    m_nextFrameToken = advanceDeadline (m_nextFrameToken, frameStart, generationInterval);
+	    if (normalFrameDue) m_nextFrameToken = advanceDeadline (m_nextFrameToken, frameStart, generationInterval);
 	}
 	if (present) {
+	    this->beginSpriteSheetFrame (frameStart);
 	    --output->frameCredits;
 	    // A faster feed may advance the scene before the display is due.
 	    // Keep each output's presentation cap through changes in the lease.
@@ -795,7 +815,11 @@ void WaylandOpenGLDriver::dispatchEvents (bool renderFrames) {
 	// A session lock can suppress callbacks indefinitely. The leased feed uses
 	// an offscreen target and never swaps a hidden surface or fabricates credits.
 	this->getApp ().update (output, present);
-	if (present) output->lastRenderDuration = Clock::now () - frameStart;
+	if (present) {
+	    const auto finished = Clock::now ();
+	    output->lastRenderDuration = finished - frameStart;
+	    this->finishSpriteSheetFrame (finished);
+	}
 	output->rendering = false;
 	rendered = true;
     };

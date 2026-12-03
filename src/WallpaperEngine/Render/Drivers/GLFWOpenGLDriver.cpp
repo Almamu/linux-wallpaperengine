@@ -122,6 +122,29 @@ void GLFWOpenGLDriver::dispatchEventQueue () {
     if (nextFrameEnd == 0.0) {
 	nextFrameEnd = this->getRenderTime () + minimumTime;
     }
+    const auto& viewports = this->m_output->getViewports ();
+    const auto* viewport = viewports.size () == 1 ? viewports.begin ()->second : nullptr;
+    const bool focused = glfwGetWindowAttrib (this->m_window, GLFW_FOCUSED) == GLFW_TRUE;
+    const bool resized = viewport && this->m_context.settings.render.mode != ApplicationContext::DESKTOP_BACKGROUND
+        && this->getFramebufferSize () != glm::ivec2 (viewport->viewport.z, viewport->viewport.w);
+    const bool leftButtonDown = this->m_context.settings.mouse.enabled
+        && this->m_mouseInput.leftClick () == Input::MouseClickStatus::Clicked;
+    const bool buttonChanged = this->m_leftButtonDown != leftButtonDown;
+    this->m_leftButtonDown = leftButtonDown;
+    const auto now = FrameClock::now ();
+    const auto syncDeadline = this->spriteSheetFrameDeadline (
+        viewport, this->m_context.settings.render.maximumFPS, now, focused != this->m_hadFocus || resized || buttonChanged
+    );
+    this->m_hadFocus = focused;
+    if (syncDeadline && now < *syncDeadline) {
+        // Return to the application loop for IPC and switches between waits.
+        const auto wait = std::min (std::chrono::duration<double> (*syncDeadline - now).count (), 0.016);
+        glfwWaitEventsTimeout (wait);
+        m_lastFrameWait = FrameClock::now () - now;
+        return;
+    }
+    this->beginSpriteSheetFrame (now);
+
     // clear the screen
     glClear (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -162,6 +185,13 @@ void GLFWOpenGLDriver::dispatchEventQueue () {
     glfwPollEvents ();
     // increase frame counter
     this->m_frameCounter++;
+    if (this->finishSpriteSheetFrame (FrameClock::now ())) {
+        // The next dispatch uses the scene's combined sprite/FPS deadline.
+        nextFrameEnd = 0.0;
+        m_lastFrameWait = {};
+        return;
+    }
+
     // get the end time of the frame
     const double endTime = this->getRenderTime ();
 

@@ -84,6 +84,7 @@ public:
     void setScriptCameraTransform (const CameraTransform& transform);
 
     [[nodiscard]] const Scene& getScene () const;
+    [[nodiscard]] std::optional<std::chrono::milliseconds> getSpriteSheetRefreshDelay () const;
     [[nodiscard]] bool isHdr () const { return m_hdrEnabled; }
     [[nodiscard]] uint32_t getTextureReduction () const { return m_textureReduction; }
     [[nodiscard]] TextureFormat getColorFormat () const {

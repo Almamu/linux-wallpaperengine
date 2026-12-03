@@ -31,6 +31,9 @@
 namespace WallpaperEngine::Render {
 struct TextureMipStream;
 class CWallpaper;
+namespace Wallpapers {
+class CScene;
+}
 }
 
 namespace WallpaperEngine::WebBrowser {
@@ -88,6 +91,7 @@ public:
      * Renders a frame
      */
     void update (Render::Drivers::Output::OutputViewport* viewport, bool present = true);
+    [[nodiscard]] std::shared_ptr<Render::Wallpapers::CScene> getSpriteSheetPacedScene (const std::string& screen) const;
     void refreshSpanGeometry ();
     /** Finish owned CPU mip records on the existing loader; never submits GL work. */
     void queueTextureStreams (std::vector<std::shared_ptr<Render::TextureMipStream>> streams);

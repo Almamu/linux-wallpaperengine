@@ -57,6 +57,8 @@ struct SceneData {
     bool transparentSorting;
     /** Preserve an explicitly authored layer order instead of automatic depth sorting. */
     bool customSortOrder;
+    /** Pace scene updates by the first image layer's active sprite slot. */
+    bool spriteSheetRefreshSync = false;
     /** Clear the scene color each frame; disabling this preserves previous color, never depth. */
     UserSettingUniquePtr clearEnabled;
     struct {

@@ -130,6 +130,8 @@ private:
     void finishEGL () const;
 
     uint32_t m_frameCounter = 0;
+    bool m_hadFocus = false;
+    bool m_leftButtonDown = false;
     std::chrono::steady_clock::time_point m_nextFrameToken {};
     std::chrono::steady_clock::duration m_lastFrameWait {};
     ApplicationContext& m_context;

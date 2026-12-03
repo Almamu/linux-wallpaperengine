@@ -36,6 +36,9 @@ namespace Render {
 	} // namespace Output
     } // namespace Drivers
 
+    namespace Wallpapers {
+	class CScene;
+    }
     class CWallpaper;
     class TextureCache;
 
@@ -56,6 +59,7 @@ namespace Render {
 	    TransitionMode transition = TransitionMode_Fade
 	);
 	void setPause (bool newState) const;
+	[[nodiscard]] std::shared_ptr<Wallpapers::CScene> getSpriteSheetPacedScene (const std::string& display) const;
 	[[nodiscard]] Input::InputContext& getInputContext () const;
 	[[nodiscard]] const WallpaperApplication& getApp () const;
 	[[nodiscard]] const Drivers::VideoDriver& getDriver () const;

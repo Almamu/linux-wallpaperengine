@@ -6,7 +6,9 @@
 
 #include "WallpaperEngine/Render/Shaders/Shader.h"
 
+#include <chrono>
 #include <cstddef>
+#include <optional>
 
 using namespace WallpaperEngine;
 using namespace WallpaperEngine::Render;
@@ -41,6 +43,7 @@ public:
     // Material passes and SceneScript read the same slot of the primary texture.
     [[nodiscard]] size_t getTextureAnimationFrame (const std::shared_ptr<const TextureProvider>& texture) const;
     void advanceTextureAnimation (float deltaTime);
+    [[nodiscard]] std::optional<std::chrono::milliseconds> getTextureAnimationRefreshDelay () const;
 
     void setup () override;
     virtual void rebaseRenderTime (double offset);
@@ -63,8 +66,11 @@ protected:
 	Clock clock = Clock::Driver;
 	bool playing = true;
 	float rate = 1.0f;
+	// The native refresh scheduler reads the automatic slot even when a script
+	// detaches the layer's presented animation.
+	uint32_t sceneFrame = 0;
+	double sceneCarry = 0.0;
 	uint32_t frame = 0;
-	// Elapsed within the automatic slot, or the detached timeline offset.
 	double anchorTime = 0.0;
 	double anchorRenderTime = 0.0;
     };

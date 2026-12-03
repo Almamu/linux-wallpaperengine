@@ -117,7 +117,7 @@ double CRenderable::getControlledTextureAnimationTime () const {
 
     const auto& playback = this->m_textureAnimationPlayback;
     if (playback.clock == TextureAnimationPlayback::Clock::Scene) {
-	return frameStartTime (this->m_texture->getFrames (), playback.frame) + playback.anchorTime;
+	return frameStartTime (this->m_texture->getFrames (), playback.sceneFrame) + playback.sceneCarry;
     }
 
     const double now = this->getTextureAnimationRenderTime ();
@@ -187,10 +187,10 @@ size_t CRenderable::getTextureAnimationFrame () const {
     }
 
     const auto& playback = this->m_textureAnimationPlayback;
-    if (playback.clock == TextureAnimationPlayback::Clock::Scene
-	|| (playback.clock == TextureAnimationPlayback::Clock::Detached
-	    && (!playback.playing || playback.rate == 0.0f
-		|| this->getScene ().getFrameRenderTime () <= playback.anchorRenderTime))) {
+    if (playback.clock == TextureAnimationPlayback::Clock::Scene) return playback.sceneFrame;
+    if (playback.clock == TextureAnimationPlayback::Clock::Detached
+	&& (!playback.playing || playback.rate == 0.0f
+	    || this->getScene ().getFrameRenderTime () <= playback.anchorRenderTime)) {
 	return playback.frame;
     }
     const auto& frames = this->m_texture->getFrames ();
@@ -232,6 +232,18 @@ size_t CRenderable::getTextureAnimationFrame (const std::shared_ptr<const Textur
     return frameAtTime (frames, wrapAnimationTime (this->getTextureAnimationRenderTime (), duration));
 }
 
+std::optional<std::chrono::milliseconds> CRenderable::getTextureAnimationRefreshDelay () const {
+    if (!this->hasTextureAnimation () || !this->m_texture->isReady ()) return std::nullopt;
+
+    const auto& frames = this->m_texture->getFrames ();
+    const auto& playback = this->m_textureAnimationPlayback;
+    const float remaining = frames[playback.sceneFrame]->frametime - static_cast<float> (playback.sceneCarry);
+    // Native clamps the automatic slot's remainder and truncates to whole
+    // milliseconds. The Linux scene clock uses unit playback speed.
+    const float seconds = std::clamp (remaining, 0.0f, 0.25f);
+    return std::chrono::milliseconds (std::isfinite (seconds) ? static_cast<int> (seconds * 1000.0f) : 0);
+}
+
 void CRenderable::advanceTextureAnimation (const float deltaTime) {
     auto& playback = this->m_textureAnimationPlayback;
     if (playback.clock != TextureAnimationPlayback::Clock::Scene || !this->hasTextureAnimation ()
@@ -240,12 +252,12 @@ void CRenderable::advanceTextureAnimation (const float deltaTime) {
     }
 
     const auto& frames = this->m_texture->getFrames ();
-    const double duration = std::max (0.0f, frames[playback.frame]->frametime);
-    playback.anchorTime += deltaTime;
-    if (playback.anchorTime >= duration) {
-	playback.frame = (playback.frame + 1) % frames.size ();
+    const double duration = std::max (0.0f, frames[playback.sceneFrame]->frametime);
+    playback.sceneCarry += deltaTime;
+    if (playback.sceneCarry >= duration) {
+	playback.sceneFrame = (playback.sceneFrame + 1) % frames.size ();
 	// Carry can fill the next slot, but only one boundary is crossed per update.
-	const double nextDuration = std::max (0.0f, frames[playback.frame]->frametime);
-	playback.anchorTime = std::min (playback.anchorTime - duration, nextDuration);
+	const double nextDuration = std::max (0.0f, frames[playback.sceneFrame]->frametime);
+	playback.sceneCarry = std::min (playback.sceneCarry - duration, nextDuration);
     }
 }

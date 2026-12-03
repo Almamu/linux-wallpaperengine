@@ -9,6 +9,7 @@
 
 #include "WallpaperEngine/Data/Model/Project.h"
 #include "WallpaperEngine/Data/Model/Wallpaper.h"
+#include "Wallpapers/CScene.h"
 
 namespace WallpaperEngine::Render {
 RenderContext::RenderContext (
@@ -156,6 +157,14 @@ void RenderContext::setWallpaper (
     }
 
     this->m_wallpapers.insert_or_assign (display, wallpaper);
+}
+
+std::shared_ptr<Wallpapers::CScene> RenderContext::getSpriteSheetPacedScene (const std::string& display) const {
+    const auto wallpaper = this->m_wallpapers.find (display);
+    if (wallpaper == this->m_wallpapers.end () || this->m_transitions.contains (display)
+        || wallpaper->second->getSpanInfo ()) return nullptr;
+    const auto scene = std::dynamic_pointer_cast<Wallpapers::CScene> (wallpaper->second);
+    return scene && scene->getScene ().spriteSheetRefreshSync ? scene : nullptr;
 }
 
 void RenderContext::setPause (const bool newState) const {

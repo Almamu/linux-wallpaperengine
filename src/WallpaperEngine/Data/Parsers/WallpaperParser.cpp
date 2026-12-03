@@ -150,6 +150,7 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
             .hasPropertyScripts = scene.dump ().find ("\"script\":") != std::string::npos,
             .transparentSorting = general.optional ("transparentsorting", false),
             .customSortOrder = general.optional ("customsortorder", false),
+            .spriteSheetRefreshSync = general.optional ("spritesheetrefreshsync", false),
             .clearEnabled = general.user ("clearenabled", properties, true),
             .colors = {
                 .ambient  = general.user ("ambientcolor", properties, glm::vec3 (0.0f)),

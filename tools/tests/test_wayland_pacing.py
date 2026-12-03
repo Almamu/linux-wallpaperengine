@@ -19,6 +19,7 @@ STUB = r'''
 #include <climits>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <poll.h>
 #include <ranges>
 #include <string>
@@ -54,7 +55,13 @@ constexpr uint32_t WL_OUTPUT_NAME_SINCE_VERSION=4, WL_OUTPUT_DONE_SINCE_VERSION=
 constexpr uint32_t WL_OUTPUT_MODE_CURRENT=1;
 void wl_callback_destroy(wl_callback*) {}
 float g_Time = 0;
-struct Context { struct Settings { struct Render { int maximumFPS=145; } render; } settings; };
+namespace Input { enum class MouseClickStatus { Released, Clicked }; }
+struct Context {
+    struct Settings {
+        struct Render { int maximumFPS=145; } render;
+        struct Mouse { bool enabled=true; } mouse;
+    } settings;
+};
 struct WaylandOpenGLDriver;
 namespace Output {
 struct WaylandOutputViewport {
@@ -63,7 +70,8 @@ struct WaylandOutputViewport {
     std::string name;
     wl_output* output=nullptr;
     int scale=1;
-    bool initialized=false;
+    bool initialized=false, callbackInitialized=false;
+    Input::MouseClickStatus leftClick=Input::MouseClickStatus::Released;
     void* layerSurface=nullptr;
     struct { int x=0,y=0; } size;
     std::array<int,4> viewport {};
@@ -83,6 +91,9 @@ struct WaylandOpenGLDriver {
     struct { void* display=nullptr; } m_waylandContext;
     bool m_requestedExit=false;
     bool m_abnormalExit=false;
+    WaylandOutputViewport* viewportInFocus=nullptr;
+    bool m_hadFocus=false;
+    bool m_leftButtonDown=false;
     int outputUpdates=0;
     uint32_t m_frameCounter=0;
     FakeClock::time_point m_nextFrameToken {};
@@ -120,6 +131,11 @@ struct WaylandOpenGLDriver {
     App& getApp() { return app; }
     Outputs& getOutput() { return outputs; }
     float getRenderTime() { return std::chrono::duration<float>(FakeClock::now().time_since_epoch()).count(); }
+    std::optional<FakeClock::time_point> spriteSheetFrameDeadline(
+        const WaylandOutputViewport*, int, FakeClock::time_point, bool
+    ) { return std::nullopt; }
+    void beginSpriteSheetFrame(FakeClock::time_point) {}
+    bool finishSpriteSheetFrame(FakeClock::time_point) { return false; }
     void processOutputChanges() { ++outputUpdates; }
     void onOutputChanged() { ++outputUpdates; }
     void dispatchEvents(bool renderFrames);

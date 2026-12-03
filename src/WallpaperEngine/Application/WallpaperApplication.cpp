@@ -2122,7 +2122,10 @@ void WallpaperApplication::render () {
 	// update input information
 	m_videoDriver->getInputContext ().update ();
 	// process driver events
+	const auto frameBeforeEvents = m_videoDriver->getFrameCounter ();
 	m_videoDriver->dispatchEventQueue ();
+	const bool frameCompleted = !m_videoDriver->isSpriteSheetFramePaced ()
+	    || m_videoDriver->getFrameCounter () != frameBeforeEvents;
 	// Keep CEF alive while a scene wallpaper is active so browser shutdown and
 	// late callbacks from a previous web wallpaper can complete safely.
 	if (this->m_browserContext && this->makeAnyViewportCurrent ()) {
@@ -2138,7 +2141,7 @@ void WallpaperApplication::render () {
 	// wait for a full render cycle before actually starting
 	// this gives some extra time for video and web decoders to set themselves up
 	// because of size changes
-	if (m_videoDriver->getFrameCounter () > (uint32_t)this->m_context.settings.render.maximumFPS) {
+	if (frameCompleted && m_videoDriver->getFrameCounter () > (uint32_t)this->m_context.settings.render.maximumFPS) {
 	    if (!initialized) {
 		width = this->m_renderContext->getWallpapers ().begin ()->second->getWidth ();
 		height = this->m_renderContext->getWallpapers ().begin ()->second->getHeight ();
@@ -2171,9 +2174,8 @@ void WallpaperApplication::render () {
 	    return;
 	}
 
-	// one active (non-paused) loop iteration == one frame for the health report;
-	// paused iterations are excluded so worst_frame_ms reflects real render gaps
-	Debug::RenderHealth::frame ();
+	// Sprite deadline heartbeats service events without drawing.
+	if (frameCompleted) Debug::RenderHealth::frame ();
 
 	// everything above finished at least once, so this is the whole load cost
 	static bool firstFrame = true;
@@ -2275,6 +2277,11 @@ void WallpaperApplication::update (Render::Drivers::Output::OutputViewport* view
     if (present) m_renderContext->render (viewport);
     if (std::chrono::steady_clock::now () >= this->getLockscreenFrameDeadline (viewport->name))
 	this->exportLockscreenFrame (viewport);
+}
+
+std::shared_ptr<WallpaperEngine::Render::Wallpapers::CScene> WallpaperApplication::getSpriteSheetPacedScene (const std::string& screen) const {
+    if (this->m_isPaused || this->m_buildingSwitch || this->getLockscreenStreamFPS () != 0) return nullptr;
+    return this->m_renderContext->getSpriteSheetPacedScene (screen);
 }
 
 int WallpaperApplication::getLockscreenStreamFPS () const {

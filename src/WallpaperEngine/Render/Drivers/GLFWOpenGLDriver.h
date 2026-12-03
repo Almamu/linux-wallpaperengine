@@ -42,6 +42,8 @@ private:
     Output::Output* m_output = nullptr;
     GLFWwindow* m_window = nullptr;
     uint32_t m_frameCounter = 0;
+    bool m_hadFocus = false;
+    bool m_leftButtonDown = false;
     std::chrono::steady_clock::duration m_lastFrameWait {};
 };
 } // namespace WallpaperEngine::Render::Drivers
