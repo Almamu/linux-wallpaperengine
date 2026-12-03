@@ -16,6 +16,7 @@ enum BlendingMode {
     BlendingMode_Translucent = 2,
     BlendingMode_Additive = 3,
     BlendingMode_AlphaToCoverage = 4,
+    BlendingMode_PremultipliedAdditive,
 };
 
 enum CullingMode { CullingMode_Unknown = 0, CullingMode_Normal = 1, CullingMode_Disable = 2 };

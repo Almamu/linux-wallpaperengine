@@ -192,6 +192,10 @@ void CPass::setupRenderFramebuffer (const std::shared_ptr<const CFBO>& drawTo) c
 	    glEnable (GL_BLEND);
 	    glBlendFuncSeparate (GL_SRC_ALPHA, GL_ONE, GL_SRC_ALPHA, GL_ONE);
 	    break;
+	case BlendingMode_PremultipliedAdditive:
+	    glEnable (GL_BLEND);
+	    glBlendFuncSeparate (GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+	    break;
 	case BlendingMode_Normal:
 	    glEnable (GL_BLEND);
 	    glBlendFuncSeparate (GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);

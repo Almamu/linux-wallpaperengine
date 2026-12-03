@@ -529,6 +529,7 @@ CImage::~CImage () {
     }
 
     this->m_passes.clear ();
+    this->m_directColorBlendPass.reset ();
     delete this->m_puppetAlbedoCopyPass;
     delete this->m_puppetOverlayPass;
     for (auto* pass : this->m_puppetClippingPasses) {
@@ -544,6 +545,7 @@ CImage::~CImage () {
     glDeleteBuffers (1, &this->m_texcoordCopy);
     glDeleteBuffers (1, &this->m_texcoordPass);
     glDeleteBuffers (1, &this->m_texcoordScene);
+    glDeleteBuffers (1, &this->m_directColorBlendTexcoord);
     if (this->m_puppetVertexColor != GL_NONE) {
 	glDeleteBuffers (1, &this->m_puppetVertexColor);
     }
@@ -2118,9 +2120,100 @@ void CImage::setup () {
     }
 
     CRenderable::setup ();
+    this->setupDirectColorBlend ();
 
     this->updateEffectVisibility ();
     this->m_initialized = true;
+}
+
+void CImage::setupDirectColorBlend () {
+    auto& scene = this->getScene ();
+    const auto& model = *this->m_image.model;
+    const auto* source = dynamic_cast<const CTexture*> (this->m_texture.get ());
+    const auto& dependencies = this->m_image.dependencies;
+    if (this->m_materials.colorBlending.material == nullptr || this->m_image.colorBlendMode->value->getInt () != 31
+	|| scene.getScene ().camera.projection.isPerspective || scene.isHdr () || this->m_texcoordScene == GL_NONE
+	|| this->m_image.perspective->value->getBool () || model.nopadding || model.instanced || this->m_hasPuppetMesh
+	|| model.puppet.has_value () || model.puppetMesh.has_value () || !this->m_image.effects.empty ()
+	|| this->m_material.passes.size () != 1 || this->m_material.passes.front () == nullptr
+	|| this->m_passes.size () != 2 || this->isCompositionLayer () || source == nullptr
+	|| std::ranges::find (dependencies, this->m_image.id) != dependencies.end ()) {
+	return;
+    }
+
+    // Streaming providers retain authored mip metadata even while only the
+    // temporary startup mip is resident.
+    const auto& header = source->getHeader ();
+    if (header.variantSource || !header.images.contains (0) || header.images.at (0).size () <= 1) return;
+
+    const auto& material = *this->m_material.passes.front ();
+    if (material.shader != "genericimage4" || material.blending != BlendingMode_Translucent
+	|| material.depthtest != DepthtestMode_Disabled || material.depthwrite != DepthwriteMode_Disabled
+	|| material.cullmode != CullingMode_Disable || !material.textures.contains (0) || material.textures.size () != 1
+	|| !material.usertextures.empty () || !material.combos.empty () || !material.constants.empty ()) {
+	return;
+    }
+
+    // The stock source shader has the same linear-dodge equation and backdrop
+    // alpha as the generated final pass. A project can override either shader.
+    const auto& assets = scene.getContext ().getApp ().getContext ().settings.general.assets;
+    try {
+	for (const auto* path : { "materials/util/effectpassthrough.json",
+	    "shaders/genericimage4.vert", "shaders/genericimage4.frag",
+	    "shaders/genericimage3.vert", "shaders/genericimage3.frag",
+	    "shaders/common_vertex.h", "shaders/common_pbr.h", "shaders/common_pbr_2.h",
+	    "shaders/common.h", "shaders/common_fog.h", "shaders/common_blending.h" }) {
+	    std::error_code error;
+	    if (!std::filesystem::equivalent (scene.getAssetLocator ().physicalPath (path), assets / path, error)) return;
+	}
+    } catch (const std::filesystem::filesystem_error&) {
+	return;
+    }
+
+    const auto target = scene.getFBO ();
+    // Linear dodge against black produces the source's premultiplied RGB.
+    // Add that contribution to the real target without reading its color.
+    const auto provider = std::make_shared<FBOProvider> (nullptr);
+    const auto black = provider->create (
+	"_rt_FullFrameBuffer", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0f, { 1, 1 }, { 1, 1 }
+    );
+    black->clear (glm::vec4 (0.0f));
+    auto pass = std::make_unique<CPass> (
+	*this, provider, material, std::nullopt, std::nullopt, std::nullopt, ComboMap { { "BLENDMODE", 31 } }, true
+    );
+    try {
+	pass->initialize ();
+    } catch (const std::exception& error) {
+	sLog.error ("Using staged linear dodge on object ", this->getId (), ": ", error.what ());
+	return;
+    }
+
+    pass->setPosition (this->getSceneSpacePosition ());
+    pass->setModelViewProjectionMatrix (&this->m_modelViewProjectionScreen);
+    pass->setInput (this->m_texture);
+    pass->setDestination (target);
+    pass->setBlendingMode (BlendingMode_PremultipliedAdditive);
+    this->m_directColorBlendPass = std::move (pass);
+}
+
+void CImage::renderDirectColorBlend (const CTexture& source) {
+    if (this->m_directColorBlendTexcoord == GL_NONE) {
+	// The final source dimensions and padding are available after the
+	// mip chain is resident.
+	const glm::vec2 upper = glm::vec2 (source.getRealWidth (), source.getRealHeight ())
+	    / glm::vec2 (source.getTextureWidth (0), source.getTextureHeight (0));
+	const auto format = source.getHeader ().freeImageFormat;
+	const glm::vec2 inset = format == FIF_JPEG || format == FIF_PNG
+	    ? imageQuadInset / glm::vec2 (*source.getResolution ()) : this->m_sceneTexcoordInset;
+	const auto texcoords = sceneQuadTriangles (
+	    imageQuadTexcoords (inset.x, inset.y, upper.x - inset.x, upper.y - inset.y)
+	);
+	glGenBuffers (1, &this->m_directColorBlendTexcoord);
+	glBindBuffer (GL_ARRAY_BUFFER, this->m_directColorBlendTexcoord);
+	glBufferData (GL_ARRAY_BUFFER, sizeof (texcoords), texcoords.data (), GL_STATIC_DRAW);
+	this->m_directColorBlendPass->setTexCoord (this->m_directColorBlendTexcoord);
+    }
+    this->m_directColorBlendPass->render ();
 }
 
 void CImage::updateEffectVisibility () {
@@ -2508,11 +2601,13 @@ void CImage::render () {
     // still update their composite textures for model faces and effect inputs;
     // the dress in 3761619125 samples sources inside a hidden parent group.
     this->updateFinalPassVisibility ();
+    const auto& scene = this->getScene ();
+    const bool retainedOutput = (!this->m_finalPassDrawsToScene || this->m_directColorBlendPass != nullptr)
+	&& (this->m_image.ledSource->value->getBool ()
+	    || scene.isRenderTargetRetained (this->m_mainFBO) || scene.isRenderTargetRetained (this->m_subFBO));
     size_t renderPassCount = this->m_passes.size ();
     if (!this->m_finalPassDrawsToScene && !this->m_hasPuppetMesh && this->m_compositionFBO == nullptr
-	&& !this->m_image.ledSource->value->getBool ()
-	&& !this->getScene ().isRenderTargetRetained (this->m_mainFBO)
-	&& !this->getScene ().isRenderTargetRetained (this->m_subFBO)) {
+	&& !retainedOutput) {
 	// Keep the complete prefix feeding persistent targets and swap commands.
 	// Only the unused presentation tail can be dropped: a hidden fluid/ripple
 	// simulation must still see the same inputs and advance every frame.
@@ -2537,6 +2632,13 @@ void CImage::render () {
     // important for authored opening overlays that fade away to reveal the live
     // scene below them.
     this->m_resolvedAlpha = this->m_image.alpha->evaluateFloat (this->getScene ().getElapsedTime ());
+    const auto* directSource = this->m_directColorBlendPass != nullptr
+	? dynamic_cast<const CTexture*> (this->m_texture.get ()) : nullptr;
+    const bool directColorBlend = directSource != nullptr && this->m_finalPassDrawsToScene
+	&& scene.getActiveRenderTarget () == scene.getFBO () && scene.getCamera ().isOrthogonal ()
+	&& !this->m_image.perspective->value->getBool () && this->m_image.colorBlendMode->value->getInt () == 31
+	&& directSource->isReady () && directSource->getMipMapCount (0) > 1
+	&& this->m_resolvedAlpha >= 0.0f && glm::all (glm::greaterThanEqual (this->getColor4 (), glm::vec4 (0.0f)));
 
     glColorMask (true, true, true, true);
 
@@ -2581,6 +2683,7 @@ void CImage::render () {
 	if (cur == end || *cur != m_passes[index]) continue;
 	auto* pass = *cur++;
 	if (skipScenePresentation && pass == m_finalPassRouting->pass) continue;
+	if (directColorBlend && !retainedOutput && index == 0) continue;
 	glColorMask (true, true, true, true);
 	if (m_finalPassRouting && pass == m_finalPassRouting->pass && this->m_finalPassDrawsToScene) {
 	    if (this->m_hasPuppetClipping) {
@@ -2592,6 +2695,10 @@ void CImage::render () {
 	    glColorMask (
 		true, true, true, this->getScene ().isRenderingToComposition () ? GL_TRUE : GL_FALSE
 	    );
+	    if (directColorBlend) {
+		this->renderDirectColorBlend (*directSource);
+		continue;
+	    }
 	}
 
 	if (pass == m_passes.front () && m_fogPass != nullptr

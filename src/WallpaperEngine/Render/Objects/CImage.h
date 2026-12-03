@@ -27,6 +27,9 @@
 using namespace WallpaperEngine;
 using namespace WallpaperEngine::Render;
 using namespace WallpaperEngine::Scripting;
+namespace WallpaperEngine::Render {
+class CTexture;
+}
 namespace WallpaperEngine::Render::Objects::Effects {
 class CMaterial;
 class CPass;
@@ -192,6 +195,8 @@ private:
     void updateEffectSceneMatrix ();
     [[nodiscard]] bool shouldRenderFinalPass (bool isLastPass) const;
     void updateFinalPassVisibility (bool force = false);
+    void setupDirectColorBlend ();
+    void renderDirectColorBlend (const CTexture& source);
     bool configurePassTarget (
 	Effects::CPass* pass, std::shared_ptr<const CFBO>& drawTo,
 	const std::shared_ptr<const TextureProvider>& asInput, std::shared_ptr<const TextureProvider>& effectInput,
@@ -205,6 +210,7 @@ private:
     GLuint m_texcoordCopy;
     GLuint m_texcoordPass;
     GLuint m_texcoordScene = GL_NONE;
+    GLuint m_directColorBlendTexcoord = GL_NONE;
     glm::vec2 m_sceneTexcoordInset = {};
     GLuint m_puppetSpacePosition = GL_NONE;
     GLuint m_puppetPrelightingPosition = GL_NONE;
@@ -326,6 +332,7 @@ private:
     mutable glm::vec4 m_resolvedColor4 { 1.0f };
 
     std::vector<Effects::CPass*> m_passes = {};
+    std::unique_ptr<Effects::CPass> m_directColorBlendPass;
     std::unordered_set<Effects::CPass*> m_copyPasses;
     std::vector<Effects::EffectSwapCommand> m_swapCommands;
     std::vector<Effects::CPass*> m_activePasses = {};
