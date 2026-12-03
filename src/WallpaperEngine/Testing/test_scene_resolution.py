@@ -95,17 +95,41 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
             "cullmode": "nocull", "depthtest": depth, "depthwrite": depth}]})
     if effect:
         shader = "identity" if check_source_size else "passthrough"
-        if effect == "water_edges":
+        if effect in ("water_edges", "water_clock", "water_clock_override"):
             shader = "effects/waterripple"
             (root / "shaders/effects").mkdir()
-            (root / "shaders/effects/waterripple.vert").write_text(VERTEX)
-            (root / "shaders/effects/waterripple.frag").write_text("""
+            vertex = VERTEX
+            fragment = """
 varying vec2 v_TexCoord;
 void main() {
     float band = step(0.5, frac(v_TexCoord.x * 12.0));
     gl_FragColor = vec4(band, band, band, 1.0);
 }
-""")
+"""
+            if effect in ("water_clock", "water_clock_override"):
+                vertex = VERTEX.replace(
+                    "void main() {", """
+uniform vec4 g_Texture0Resolution;
+uniform float g_AnimationSpeed; // {"material":"speed","default":0.17}
+void main() {""").replace("v_TexCoord = a_TexCoord;", """
+    float g_Time = g_Texture0Resolution.x + 431983.5;
+    vec2 coordsRotated = vec2(0.0, 0.0);
+    vec2 coordsRotated2 = vec2(0.0, 0.0);
+    vec4 v_TexCoordRipple;
+    vec2 scroll = vec2(0.0);
+    v_TexCoordRipple.xy = coordsRotated + g_Time * g_AnimationSpeed * g_AnimationSpeed + scroll;
+    v_TexCoordRipple.zw = coordsRotated2 - g_Time * g_AnimationSpeed * g_AnimationSpeed + scroll;
+    v_TexCoord = 2.0 * frac(v_TexCoordRipple.xz * 512.0);""")
+                fragment = """
+varying vec2 v_TexCoord;
+void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
+"""
+                if effect == "water_clock_override":
+                    vertex = vertex.replace("vec4 v_TexCoordRipple;", "float g_AnimationSpeed2 = g_AnimationSpeed; vec4 v_TexCoordRipple;")
+                    vertex = vertex.replace("g_AnimationSpeed + scroll;", "g_AnimationSpeed2 + scroll;")
+                    fragment = fragment.replace("v_TexCoord, 0.0", "v_TexCoord, 1.0")
+            (root / "shaders/effects/waterripple.vert").write_text(vertex)
+            (root / "shaders/effects/waterripple.frag").write_text(fragment)
         else:
             (root / "shaders/identity.vert").write_text(VERTEX)
             (root / "shaders/identity.frag").write_text(IDENTITY)
@@ -218,6 +242,14 @@ def run(engine, root):
     scan = [image.getpixel((x, 90))[0] for x in range(40, 280)]
     check("childless ripple retains foreground bands at scene pixels",
           (set(scan), sum(a != b for a, b in zip(scan, scan[1:]))), ({0, 255}, 23))
+
+    # At 431999.5 seconds the recovered DXBC speed-square product has bit 0
+    # set in 12484.7861328125; the left-associated product rounds one ULP lower.
+    image, _ = render(engine, root / "childless-water-clock", "stretch", [water], {}, effect="water_clock")
+    check("ripple retains positive and negative long-clock phases", image.getpixel((160, 90)), (255, 255, 0))
+
+    image, _ = render(engine, root / "childless-water-clock-override", "stretch", [water], {}, effect="water_clock_override")
+    check("ripple leaves the custom speed identifier intact", image.getpixel((160, 90)), (0, 0, 255))
 
     # Explicit full-canvas groups can preserve source detail before minification.
     parent = {"id": 10, "name": "authored composition", "origin": "320 180 0", "size": "640 360",

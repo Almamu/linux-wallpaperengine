@@ -138,6 +138,19 @@ void ShaderUnit::preprocess () {
     this->m_preprocessed = spliceShaderLines (this->m_content);
     this->m_includes = "";
 
+    if (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/waterripple") {
+        // Stock DXBC squares the authored speed before multiplying by scene time.
+        // The left-associated GLSL product loses a phase bit at multi-day times.
+        constexpr std::string_view authored = "g_Time * g_AnimationSpeed * g_AnimationSpeed + scroll;";
+        constexpr std::string_view squared = "(g_AnimationSpeed * g_AnimationSpeed) * g_Time + scroll;";
+        for (const std::string_view prefix : { "v_TexCoordRipple.xy = coordsRotated + ",
+                                              "v_TexCoordRipple.zw = coordsRotated2 - " }) {
+            const auto start = m_preprocessed.find (prefix);
+            if (start != std::string::npos && m_preprocessed.compare (start + prefix.size (), authored.size (), authored) == 0)
+                m_preprocessed.replace (start + prefix.size (), authored.size (), squared);
+        }
+    }
+
     // OpenGL skips alpha-to-coverage on single-sample targets. Emulate the
     // ordered 2x2 mask measured on the D3D11/DXVK reference (RTX 3080); D3D
     // leaves the actual coverage conversion to the hardware.
