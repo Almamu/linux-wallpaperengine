@@ -270,8 +270,37 @@ ObjectList WallpaperParser::parseObjects (const JSON& objects, const Project& pr
     const ObjectParser::ModelCacheScope modelCache;
     ObjectList result = {};
 
+    // Early bundled 3D scenes consist entirely of unnumbered file-backed models.
+    // Mixed layer lists can share public IDs and resolve parents differently.
+    const bool legacyModelList = std::ranges::all_of (objects, [] (const auto& layer) {
+	const auto model = layer.find ("model");
+	if (layer.contains ("id") || model == layer.end () || !model->is_string ()) return false;
+	for (const char* key : {"image", "sound", "particle", "text", "light", "shape", "camera"}) {
+	    const auto other = layer.find (key);
+	    if (other != layer.end () && !other->is_null ()) return false;
+	}
+	return true;
+    });
+    if (!legacyModelList) {
+	for (const auto& cur : objects) result.emplace_back (ObjectParser::parse (cur, project));
+	return result;
+    }
+
+    int lastId = 1;
+    std::set<std::string> materialPaths;
     for (const auto& cur : objects) {
-	result.emplace_back (ObjectParser::parse (cur, project));
+	auto layer = cur;
+	layer["id"] = ++lastId;
+	if (!layer.contains ("name")) layer["name"] = "";
+	auto object = ObjectParser::parse (layer, project);
+	object->initialConfiguration = cur.dump ();
+	// The first load of each model material also consumes a native runtime ID.
+	if (const auto* model = dynamic_cast<const Model3D*> (object.get ())) {
+	    for (const auto& submesh : model->mesh.submeshes) {
+		if (materialPaths.insert (submesh.materialPath).second) ++lastId;
+	    }
+	}
+	result.emplace_back (std::move (object));
     }
 
     return result;
