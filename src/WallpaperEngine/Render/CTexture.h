@@ -115,6 +115,12 @@ private:
      */
     GLint setupInternalFormat () const;
     /**
+     * Reserves every level of the bound texture at once
+     *
+     * @return Whether the levels can be filled without sizing each of them
+     */
+    bool reserveStorage (const MipmapList& mipmaps, size_t skipped, GLint internalFormat) const;
+    /**
      * Prepares openGL parameters for loading texture data
      */
     void setupOpenGLParameters (uint32_t textureID) const;
