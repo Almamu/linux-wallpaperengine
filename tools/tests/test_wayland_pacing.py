@@ -92,8 +92,8 @@ struct WaylandOpenGLDriver {
     bool m_requestedExit=false;
     bool m_abnormalExit=false;
     WaylandOutputViewport* viewportInFocus=nullptr;
-    bool m_hadFocus=false;
     bool m_leftButtonDown=false;
+    std::vector<bool> spriteResets;
     int outputUpdates=0;
     uint32_t m_frameCounter=0;
     FakeClock::time_point m_nextFrameToken {};
@@ -132,8 +132,8 @@ struct WaylandOpenGLDriver {
     Outputs& getOutput() { return outputs; }
     float getRenderTime() { return std::chrono::duration<float>(FakeClock::now().time_since_epoch()).count(); }
     std::optional<FakeClock::time_point> spriteSheetFrameDeadline(
-        const WaylandOutputViewport*, int, FakeClock::time_point, bool
-    ) { return std::nullopt; }
+        const WaylandOutputViewport*, int, FakeClock::time_point, bool reset
+    ) { spriteResets.push_back(reset); return std::nullopt; }
     void beginSpriteSheetFrame(FakeClock::time_point) {}
     bool finishSpriteSheetFrame(FakeClock::time_point) { return false; }
     void processOutputChanges() { ++outputUpdates; }
@@ -272,6 +272,21 @@ int main(int argc, char** argv) {
         assert(driver.outputUpdates==1);
         assert(driver.app.draws.empty() && driver.m_frameCounter==0);
         assert(fast.frameCredits==1 && slow.frameCredits==1);
+    } else if(test=="sprite_hold") {
+        driver.outputs.viewports.erase("A-slow");
+        fast.callbackInitialized=true;
+        const auto resets=[&] {
+            driver.spriteResets.clear();
+            surfaceFrameCallback(&fast,nullptr,0);
+            driver.dispatchEventQueue();
+            return std::ranges::count(driver.spriteResets,true);
+        };
+        assert(resets()==0);
+        driver.viewportInFocus=&fast;
+        assert(resets()==0); // Native does not redraw a held sprite sheet for the pointer's arrival.
+        fast.leftClick=Input::MouseClickStatus::Clicked;
+        assert(resets()==1);
+        assert(resets()==0);
     } else if(test=="drift") {
         driver.outputs.viewports.erase("A-slow");
         wakeDelay=100us;
@@ -407,6 +422,9 @@ class WaylandPacing(unittest.TestCase):
 
     def test_legacy_output_name_schedules_connector_matching(self):
         subprocess.run([self.binary, 'legacy_name'], check=True)
+
+    def test_only_a_click_ends_a_sprite_sheet_hold_early(self):
+        subprocess.run([self.binary, 'sprite_hold'], check=True)
 
     def test_late_wakes_do_not_accumulate_fps_drift(self):
         subprocess.run([self.binary, 'drift'], check=True)

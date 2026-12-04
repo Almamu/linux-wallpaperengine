@@ -15,6 +15,19 @@ WallpaperApplication& VideoDriver::getApp () const { return this->m_app; }
 
 InputContext& VideoDriver::getInputContext () { return this->m_inputContext; }
 
+std::chrono::milliseconds VideoDriver::FrameBudget::charge (const FrameClock::duration spent, const int fps) {
+    if (fps <= 0) return {};
+    this->remaining -= spent;
+    if (this->remaining < FrameClock::duration::zero () || this->frameCount >= fps - 1) {
+        this->remaining = std::chrono::seconds (1);
+        this->frameCount = 0;
+    } else {
+        ++this->frameCount;
+    }
+    return std::max (std::chrono::milliseconds::zero (), std::chrono::duration_cast<std::chrono::milliseconds> (
+        this->remaining / (fps - this->frameCount) - spent));
+}
+
 std::optional<VideoDriver::FrameClock::time_point> VideoDriver::spriteSheetFrameDeadline (
     const Output::OutputViewport* output, int fps, FrameClock::time_point now, bool reset
 ) {
@@ -32,25 +45,15 @@ std::optional<VideoDriver::FrameClock::time_point> VideoDriver::spriteSheetFrame
     if (!pacing.fpsDeadline) {
         // Native charges the actual draw and sprite wait to a one-second frame
         // budget before applying any residual FPS wait.
-        const auto spent = now - pacing.frameStart;
-        pacing.budget -= spent;
-        if (pacing.budget < FrameClock::duration::zero () || pacing.frameCount >= fps - 1) {
-            pacing.budget = std::chrono::seconds (1);
-            pacing.frameCount = 0;
-        } else {
-            ++pacing.frameCount;
-        }
-        const auto remainder = pacing.budget / (fps - pacing.frameCount) - spent;
         pacing.fpsWaitStart = now;
-        pacing.fpsDeadline = now + std::max (std::chrono::milliseconds::zero (),
-            std::chrono::duration_cast<std::chrono::milliseconds> (remainder));
+        pacing.fpsDeadline = now + pacing.budget.charge (now - pacing.frameStart, fps);
     }
     return pacing.fpsDeadline;
 }
 
 void VideoDriver::beginSpriteSheetFrame (FrameClock::time_point now) {
     auto& pacing = this->m_spriteSheetPacing;
-    if (pacing.fpsDeadline) pacing.budget -= now - pacing.fpsWaitStart;
+    if (pacing.fpsDeadline) pacing.budget.remaining -= now - pacing.fpsWaitStart;
     pacing.frameStart = now;
 }
 

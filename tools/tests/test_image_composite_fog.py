@@ -271,7 +271,8 @@ class ImageCompositeFog(unittest.TestCase):
                     scene['objects'].append({'id': 100, 'light': 'point', 'origin': f'{light_x} 0 1',
                                              'radius': 2, 'intensity': 2, 'color': '1 1 1'})
                     frame, _ = render_scene(self, root, scene)
-                    pixels.append(frame.getpixel((222 if puppet == 'deformed' else 191, 90)))
+                    # The deformed puppet drifts right, so sample well inside its moving edge.
+                    pixels.append(frame.getpixel((226 if puppet == 'deformed' else 191, 90)))
                 self.assertGreater(min(pixels[0]), 20, pixels)
                 self.assertLessEqual(max(abs(a - b) for a, b in zip(*pixels)), 3, pixels)
 

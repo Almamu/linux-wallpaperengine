@@ -1567,9 +1567,10 @@ float CScene::calculateSceneDeltaTime (
 ) {
     // Loading and shader compilation happen before this scene can present its first frame.
     // Charging that time to a new scene skips one-shot entrances on cold starts and switches.
-    // Native dispatch also caps long frame gaps before advancing the scene clock.
+    // Native dispatch also caps long frame gaps before advancing the scene clock,
+    // and never advances a frame by less than a tenth of a millisecond.
     return previousSceneTime.has_value ()
-        ? static_cast<float> (std::clamp (currentTime - *previousSceneTime, 0.0, 0.25)) : 0.0f;
+        ? std::clamp (static_cast<float> (currentTime - *previousSceneTime), 0.0001f, 0.25f) : 0.0001f;
 }
 
 float CScene::getSceneFadeAlpha () const {

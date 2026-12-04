@@ -697,9 +697,7 @@ void WaylandOpenGLDriver::dispatchEvents (bool renderFrames) {
         const bool leftButtonDown = focused && this->m_context.settings.mouse.enabled
             && output->leftClick == Input::MouseClickStatus::Clicked;
         // A press or release can fit entirely inside a sprite hold.
-        const bool reset = focused != this->m_hadFocus || (output && !output->callbackInitialized)
-            || this->m_leftButtonDown != leftButtonDown;
-        this->m_hadFocus = focused;
+        const bool reset = (output && !output->callbackInitialized) || this->m_leftButtonDown != leftButtonDown;
         this->m_leftButtonDown = leftButtonDown;
         return this->spriteSheetFrameDeadline (output, this->m_context.settings.render.maximumFPS, now, reset);
     };

@@ -118,6 +118,16 @@ public:
 
 protected:
     using FrameClock = std::chrono::steady_clock;
+
+    /** Native gives every frame an equal share of what is left of a one-second budget. */
+    struct FrameBudget {
+        FrameClock::duration remaining = std::chrono::seconds (1);
+        int frameCount = 0;
+
+        /** @return How long to wait after a frame that took the given time */
+        [[nodiscard]] std::chrono::milliseconds charge (FrameClock::duration spent, int fps);
+    };
+
     // An optional deadline replaces normal driver pacing only for one output.
     [[nodiscard]] std::optional<FrameClock::time_point> spriteSheetFrameDeadline (
         const Output::OutputViewport* output, int fps, FrameClock::time_point now, bool reset
@@ -133,8 +143,7 @@ private:
         std::optional<FrameClock::time_point> fpsDeadline;
         FrameClock::time_point frameStart {};
         FrameClock::time_point fpsWaitStart {};
-        FrameClock::duration budget = std::chrono::seconds (1);
-        int frameCount = 0;
+        FrameBudget budget;
     } m_spriteSheetPacing;
 
     /** App that owns this driver */

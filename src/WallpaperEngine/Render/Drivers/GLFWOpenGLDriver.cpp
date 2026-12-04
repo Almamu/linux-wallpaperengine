@@ -11,7 +11,6 @@
 
 #include <GLFW/glfw3native.h>
 
-#include <cmath>
 #include <unistd.h>
 
 using namespace WallpaperEngine::Render::Drivers;
@@ -115,16 +114,13 @@ uint32_t GLFWOpenGLDriver::getFrameCounter () const { return this->m_frameCounte
 std::chrono::steady_clock::duration GLFWOpenGLDriver::getLastFrameWait () const { return this->m_lastFrameWait; }
 
 void GLFWOpenGLDriver::dispatchEventQueue () {
-    static double nextFrameEnd = 0.0;
-    const double minimumTime = 1.0 / this->m_context.settings.render.maximumFPS;
-    // Keep a deadline so scheduler lateness does not become permanent FPS drift.
     // Work done between dispatches still consumes the same frame budget.
-    if (nextFrameEnd == 0.0) {
-	nextFrameEnd = this->getRenderTime () + minimumTime;
+    if (this->m_frameStart == FrameClock::time_point {}) {
+	this->m_frameBudget = {};
+	this->m_frameStart = FrameClock::now ();
     }
     const auto& viewports = this->m_output->getViewports ();
     const auto* viewport = viewports.size () == 1 ? viewports.begin ()->second : nullptr;
-    const bool focused = glfwGetWindowAttrib (this->m_window, GLFW_FOCUSED) == GLFW_TRUE;
     const bool resized = viewport && this->m_context.settings.render.mode != ApplicationContext::DESKTOP_BACKGROUND
         && this->getFramebufferSize () != glm::ivec2 (viewport->viewport.z, viewport->viewport.w);
     const bool leftButtonDown = this->m_context.settings.mouse.enabled
@@ -133,9 +129,8 @@ void GLFWOpenGLDriver::dispatchEventQueue () {
     this->m_leftButtonDown = leftButtonDown;
     const auto now = FrameClock::now ();
     const auto syncDeadline = this->spriteSheetFrameDeadline (
-        viewport, this->m_context.settings.render.maximumFPS, now, focused != this->m_hadFocus || resized || buttonChanged
+        viewport, this->m_context.settings.render.maximumFPS, now, resized || buttonChanged
     );
-    this->m_hadFocus = focused;
     if (syncDeadline && now < *syncDeadline) {
         // Return to the application loop for IPC and switches between waits.
         const auto wait = std::min (std::chrono::duration<double> (*syncDeadline - now).count (), 0.016);
@@ -187,28 +182,23 @@ void GLFWOpenGLDriver::dispatchEventQueue () {
     this->m_frameCounter++;
     if (this->finishSpriteSheetFrame (FrameClock::now ())) {
         // The next dispatch uses the scene's combined sprite/FPS deadline.
-        nextFrameEnd = 0.0;
+        this->m_frameStart = {};
         m_lastFrameWait = {};
         return;
     }
 
-    // get the end time of the frame
-    const double endTime = this->getRenderTime ();
-
     // ensure the frame time is correct to not overrun FPS
+    const auto frameEnd = FrameClock::now ();
+    const auto wait = this->m_frameBudget.charge (
+	frameEnd - this->m_frameStart, this->m_context.settings.render.maximumFPS
+    );
     m_lastFrameWait = {};
-    if (endTime < nextFrameEnd) {
-	usleep ((nextFrameEnd - endTime) * CLOCKS_PER_SEC);
-	m_lastFrameWait = std::chrono::duration_cast<std::chrono::steady_clock::duration> (
-	    std::chrono::duration<double> (this->getRenderTime () - endTime)
-	);
+    if (wait > std::chrono::milliseconds::zero ()) {
+	usleep (std::chrono::microseconds (wait).count ());
+	m_lastFrameWait = FrameClock::now () - frameEnd;
+	this->m_frameBudget.remaining -= m_lastFrameWait;
     }
-    const double frameEnd = this->getRenderTime ();
-    nextFrameEnd += minimumTime;
-    if (nextFrameEnd <= frameEnd) {
-	// Skip missed intervals after a stall; never queue catch-up frames.
-	nextFrameEnd += minimumTime * (std::floor ((frameEnd - nextFrameEnd) / minimumTime) + 1.0);
-    }
+    this->m_frameStart = FrameClock::now ();
 }
 
 void* GLFWOpenGLDriver::getProcAddress (const char* name) const {
