@@ -195,6 +195,35 @@ If you're one of those developers, feel free to open an issue to get your projec
 | `--fullscreen-pause-only-active` | Wayland only: pause only when a fullscreen window is active |
 | `--fullscreen-pause-ignore-appid <val>` | Wayland only: ignore fullscreen windows whose app_id contains `<val>` (repeatable) |
 
+### ⏸️ Pausing from other programs
+
+Once the wallpaper is running, send `SIGUSR1` to pause it and, later, `SIGUSR2` to resume it:
+
+```bash
+linux-wallpaperengine --screen-root HDMI-A-1 --bg 1845706469 &
+pid=$!
+```
+
+```bash
+# when the wallpaper can't be seen
+kill -USR1 $pid
+```
+
+```bash
+# when it can be seen again
+kill -USR2 $pid
+```
+
+This pauses the same way a fullscreen window does: rendering stops and video wallpapers pause playback, their audio included. It's meant for shells, bars and scripts that know when the wallpaper can't be seen (for example when tiled windows cover it), and works with or without `--no-fullscreen-pause`.
+
+The two ways of pausing add up: the wallpaper runs only while neither applies. While paused by `SIGUSR1`, closing a fullscreen window doesn't resume it; `SIGUSR2` doesn't either while a fullscreen window still pauses it, and it resumes once that window is gone.
+
+Don't send the signals until the wallpaper has started: they're handled from very early on, but a signal that arrives as the process is still starting up ends it. Only the latest signal counts, so a `SIGUSR1` followed straight away by `SIGUSR2` may not pause it at all.
+
+Signal the process you started rather than using `pkill`: web wallpapers start Chromium helper processes from the same binary, and those shouldn't get these signals.
+
+Prefer this to `SIGSTOP`/`SIGCONT`. A stopped process can't service its audio streams, which can leave PipeWire waiting on it, and a video's audio clock keeps running on the sound server, so the video fast-forwards to catch up once it's continued.
+
 ---
 
 ### 💡 Examples

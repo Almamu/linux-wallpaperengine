@@ -83,6 +83,10 @@ public:
 
 private:
     /**
+     * @return If rendering should pause: something is fullscreen or SIGUSR1 asked for it
+     */
+    [[nodiscard]] bool shouldPause () const;
+    /**
      * Sets up an asset locator for the given background
      *
      * @param bg
@@ -178,6 +182,8 @@ private:
     std::unique_ptr<WallpaperEngine::Media::MediaSource> m_mediaSource = nullptr;
     std::mt19937 m_playlistRng { std::random_device {}() };
     bool m_isPaused = false;
+    /** Whether the current pause came from SIGUSR1, so its end is logged */
+    bool m_pausedByRequest = false;
     bool m_screenShotTaken = false;
     uint32_t m_nextFrameScreenshot = 0;
     std::chrono::steady_clock::time_point m_pauseStart {};

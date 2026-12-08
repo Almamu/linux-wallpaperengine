@@ -16,7 +16,11 @@ extern "C" {
 #undef namespace
 #undef static
 
+#include "WallpaperEngine/Application/PauseSignals.h"
+
 #include <algorithm>
+#include <cerrno>
+#include <poll.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -414,7 +418,7 @@ void WaylandOpenGLDriver::dispatchEventQueue () {
     // get the start time of the frame
     startTime = this->getRenderTime ();
 
-    if (wl_display_dispatch (m_waylandContext.display) == -1) {
+    if (this->dispatchEvents () == -1) {
 	m_requestedExit = true;
     }
 
@@ -426,6 +430,56 @@ void WaylandOpenGLDriver::dispatchEventQueue () {
     if ((endTime - startTime) < minimumTime) {
 	usleep ((minimumTime - (endTime - startTime)) * CLOCKS_PER_SEC);
     }
+}
+
+int WaylandOpenGLDriver::dispatchEvents () const {
+    // wl_display_dispatch, but also woken up by a pause request: the compositor may stop sending frame
+    // callbacks to surfaces it isn't showing, and libwayland retries a wait interrupted by a signal
+    wl_display* display = this->m_waylandContext.display;
+    const int wakeFd = this->m_context.state.general.pauseWakeFd;
+
+    while (wl_display_prepare_read (display) != 0) {
+	if (wl_display_dispatch_pending (display) == -1) {
+	    return -1;
+	}
+    }
+
+    pollfd fds[2] = { { wl_display_get_fd (display), POLLIN, 0 }, { wakeFd, POLLIN, 0 } };
+    const nfds_t count = wakeFd == -1 ? 1 : 2;
+
+    // what's left unsent (the socket is full) goes once it's writable again
+    if (wl_display_flush (display) == -1) {
+	if (errno != EAGAIN) {
+	    wl_display_cancel_read (display);
+	    return -1;
+	}
+
+	fds[0].events |= POLLOUT;
+    }
+
+    if (poll (fds, count, -1) == -1) {
+	wl_display_cancel_read (display);
+	// a signal: let the render loop see what it changed
+	return errno == EINTR ? 0 : -1;
+    }
+
+    if (count == 2 && (fds[1].revents & POLLIN)) {
+	PauseSignals::drainWakeFd (wakeFd);
+    }
+
+    if (fds[0].revents & (POLLIN | POLLERR | POLLHUP)) {
+	if (wl_display_read_events (display) == -1) {
+	    return -1;
+	}
+    } else {
+	wl_display_cancel_read (display);
+    }
+
+    if ((fds[0].revents & POLLOUT) && wl_display_flush (display) == -1 && errno != EAGAIN) {
+	return -1;
+    }
+
+    return wl_display_dispatch_pending (display);
 }
 
 Output::Output& WaylandOpenGLDriver::getOutput () { return this->m_output; }
