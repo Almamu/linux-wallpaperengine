@@ -31,6 +31,8 @@
 #include <thread>
 
 #define FULLSCREEN_CHECK_WAIT_TIME 250
+// while paused by SIGUSR1 nothing needs polling, and SIGUSR2 interrupts the sleep anyway
+#define PAUSE_REQUEST_WAIT_TIME 100000
 
 float g_Time;
 float g_TimeLast;
@@ -857,11 +859,16 @@ void WallpaperApplication::render () {
     static struct tm* timeinfo;
 
     if (this->m_isPaused) {
-	usleep (FULLSCREEN_CHECK_WAIT_TIME);
-	if (this->m_fullScreenDetector->anythingFullscreen () && this->m_context.state.general.keepRunning) {
+	usleep (this->m_context.state.general.pauseRequested ? PAUSE_REQUEST_WAIT_TIME : FULLSCREEN_CHECK_WAIT_TIME);
+	if (this->shouldPause () && this->m_context.state.general.keepRunning) {
 	    return;
 	}
 	m_renderContext->setPause (false);
+
+	if (this->m_pausedByRequest) {
+	    sLog.out ("Resumed by SIGUSR2");
+	    this->m_pausedByRequest = false;
+	}
 
 	// account for paused duration in playlist timers
 	const auto pausedNow = std::chrono::steady_clock::now ();
@@ -927,10 +934,15 @@ void WallpaperApplication::render () {
 	    }
 	}
 #endif /* DEMOMODE */
-	// check for fullscreen windows and wait until there's none fullscreen
-	if (this->m_fullScreenDetector->anythingFullscreen () && this->m_context.state.general.keepRunning) {
+	// check for fullscreen windows or a pause request and wait until neither is there
+	if (this->shouldPause () && this->m_context.state.general.keepRunning) {
 	    this->m_isPaused = true;
 	    this->m_pauseStart = std::chrono::steady_clock::now ();
+
+	    if (this->m_context.state.general.pauseRequested) {
+		sLog.out ("Paused by SIGUSR1");
+		this->m_pausedByRequest = true;
+	    }
 
 	    m_renderContext->setPause (true);
 	    return;
@@ -972,6 +984,11 @@ void WallpaperApplication::show () {
 void WallpaperApplication::update (Render::Drivers::Output::OutputViewport* viewport) {
     // render the scene
     m_renderContext->render (viewport);
+}
+
+bool WallpaperApplication::shouldPause () const {
+    // the request is checked first, so the fullscreen detector isn't queried while it's set
+    return this->m_context.state.general.pauseRequested || this->m_fullScreenDetector->anythingFullscreen ();
 }
 
 void WallpaperApplication::signal (int signal) {

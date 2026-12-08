@@ -2,6 +2,7 @@
 #include <iostream>
 
 #include "WallpaperEngine/Application/ApplicationContext.h"
+#include "WallpaperEngine/Application/PauseSignals.h"
 #include "WallpaperEngine/Application/WallpaperApplication.h"
 #include "WallpaperEngine/Logging/Log.h"
 
@@ -44,6 +45,10 @@ int main (int argc, char* argv[]) {
 	}
 
 	WallpaperEngine::Application::ApplicationContext appContext (argc, argv);
+
+	// SIGUSR1 pauses and SIGUSR2 resumes the wallpaper. Attached before anything is loaded,
+	// as their default action terminates the process
+	WallpaperEngine::Application::PauseSignals pauseSignals (appContext);
 
 	appContext.loadSettingsFromArgv ();
 
