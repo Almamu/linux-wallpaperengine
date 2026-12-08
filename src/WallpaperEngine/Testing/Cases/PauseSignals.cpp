@@ -4,13 +4,24 @@
 #include "WallpaperEngine/Application/PauseSignals.h"
 
 #include <csignal>
+#include <fcntl.h>
+#include <poll.h>
 
 using WallpaperEngine::Application::ApplicationContext;
 using WallpaperEngine::Application::PauseSignals;
 
 namespace {
 const char* pauseArgv[] = { "linux-wallpaperengine" };
+
+/**
+ * @return If the fd is readable right now
+ */
+bool readable (const int fd) {
+    pollfd pfd { fd, POLLIN, 0 };
+
+    return poll (&pfd, 1, 0) == 1 && (pfd.revents & POLLIN);
 }
+} // namespace
 
 TEST_CASE ("SIGUSR1 requests a pause and SIGUSR2 clears it") {
     ApplicationContext context (1, const_cast<char**> (pauseArgv));
@@ -64,4 +75,42 @@ TEST_CASE ("PauseSignals routes signals to the context it was last given") {
     // the first one is no longer routed to, so it keeps its last state
     REQUIRE (first.state.general.pauseRequested);
     REQUIRE_FALSE (second.state.general.pauseRequested);
+}
+
+TEST_CASE ("SIGUSR1 and SIGUSR2 wake up a driver waiting on the display server") {
+    ApplicationContext context (1, const_cast<char**> (pauseArgv));
+    PauseSignals signals (context);
+    const int fd = context.state.general.pauseWakeFd;
+
+    REQUIRE (fd != -1);
+    REQUIRE_FALSE (readable (fd));
+
+    REQUIRE (std::raise (SIGUSR1) == 0);
+    REQUIRE (readable (fd));
+
+    // several requests before the driver wakes up need just one drain
+    REQUIRE (std::raise (SIGUSR2) == 0);
+    PauseSignals::drainWakeFd (fd);
+    REQUIRE_FALSE (readable (fd));
+
+    // draining when there's nothing to drain doesn't block
+    PauseSignals::drainWakeFd (fd);
+    REQUIRE_FALSE (readable (fd));
+
+    REQUIRE (std::raise (SIGUSR2) == 0);
+    REQUIRE (readable (fd));
+}
+
+TEST_CASE ("The wake up fd is closed once PauseSignals is gone") {
+    ApplicationContext context (1, const_cast<char**> (pauseArgv));
+    int fd;
+
+    {
+	PauseSignals signals (context);
+	fd = context.state.general.pauseWakeFd;
+	REQUIRE (fd != -1);
+    }
+
+    REQUIRE (context.state.general.pauseWakeFd == -1);
+    REQUIRE (fcntl (fd, F_GETFD) == -1);
 }

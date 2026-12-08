@@ -93,6 +93,12 @@ private:
     WaylandContext m_waylandContext = {};
     mutable bool m_requestedExit;
 
+    /**
+     * Waits for the compositor's events, or a pause request, and dispatches what arrived
+     *
+     * @return The number of events dispatched, -1 if the connection failed
+     */
+    int dispatchEvents () const;
     void initWaylandRegistry ();
     void setupOutputLayerSurfaces ();
     void initEGL ();
