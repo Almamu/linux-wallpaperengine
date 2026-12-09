@@ -720,12 +720,7 @@ void WallpaperApplication::setupAudio () {
     m_audioContext = std::make_unique<WallpaperEngine::Audio::AudioContext> (*m_audioDriver);
 }
 
-void WallpaperApplication::prepareOutputs () {
-    // initialize render context
-    m_renderContext
-	= std::make_unique<WallpaperEngine::Render::RenderContext> (*m_videoDriver, *this, *this->m_mediaSource);
-    // create a new background for each screen
-
+void WallpaperApplication::prepareScreenOutputs () {
     // Reuse a single CVideo (and its underlying libmpv/hwdec decoder) when
     // multiple non-spanned screens display the same video file with identical
     // scaling and clamping settings, and neither screen is driven by a playlist
@@ -784,6 +779,14 @@ void WallpaperApplication::prepareOutputs () {
 	    )
 	);
     }
+}
+
+void WallpaperApplication::prepareOutputs () {
+    // initialize render context
+    m_renderContext
+	= std::make_unique<WallpaperEngine::Render::RenderContext> (*m_videoDriver, *this, *this->m_mediaSource);
+    // create a new background for each screen
+    this->prepareScreenOutputs ();
 
     // Set up span groups: one shared wallpaper per group, registered for each viewport
     for (const auto& spanGroup : this->m_context.settings.general.spanGroups) {
