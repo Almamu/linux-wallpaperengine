@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <climits>
 #include <numeric>
+#include <tuple>
 #include <unistd.h>
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
@@ -725,6 +726,22 @@ void WallpaperApplication::prepareOutputs () {
 	= std::make_unique<WallpaperEngine::Render::RenderContext> (*m_videoDriver, *this, *this->m_mediaSource);
     // create a new background for each screen
 
+    // Reuse a single CVideo (and its underlying libmpv/hwdec decoder) when
+    // multiple non-spanned screens display the same video file with identical
+    // scaling and clamping settings, and neither screen is driven by a playlist
+    // (which can replace m_backgrounds[screen] at runtime).
+    struct SharedVideoKey {
+	std::string videoPath;
+	WallpaperEngine::Render::WallpaperState::TextureUVsScaling scaling;
+	uint32_t clamp;
+
+	bool operator< (const SharedVideoKey& other) const {
+	    return std::tie (videoPath, scaling, clamp) < std::tie (other.videoPath, other.scaling, other.clamp);
+	}
+    };
+
+    std::map<SharedVideoKey, std::shared_ptr<WallpaperEngine::Render::CWallpaper>> sharedVideos;
+
     // set all the specific wallpapers required (skip span group synthetic keys)
     for (const auto& [background, info] : this->m_backgrounds) {
 	if (background.rfind ("span:", 0) == 0) {
@@ -738,6 +755,27 @@ void WallpaperApplication::prepareOutputs () {
 	const auto clamp = clampIt != this->m_context.settings.general.screenClamps.end ()
 	    ? clampIt->second
 	    : this->m_context.settings.render.window.clamp;
+
+	if (info->wallpaper->is<Video> () && !this->m_activePlaylists.contains (background)) {
+	    const auto& video = *info->wallpaper->as<Video> ();
+	    const auto rawPath = video.project.assetLocator->physicalPath (video.filename);
+	    std::error_code ec;
+	    auto canonicalPath = std::filesystem::weakly_canonical (rawPath, ec);
+	    if (ec) {
+		canonicalPath = rawPath.lexically_normal ();
+	    }
+
+	    const SharedVideoKey key { canonicalPath.string (), scaling, clamp };
+	    auto& sharedWallpaper = sharedVideos[key];
+	    if (!sharedWallpaper) {
+		sharedWallpaper = WallpaperEngine::Render::CWallpaper::fromWallpaper (
+		    *info->wallpaper, *m_renderContext, *m_audioContext, m_browserContext.get (), scaling, clamp
+		);
+	    }
+
+	    m_renderContext->setWallpaper (background, sharedWallpaper);
+	    continue;
+	}
 
 	m_renderContext->setWallpaper (
 	    background,
