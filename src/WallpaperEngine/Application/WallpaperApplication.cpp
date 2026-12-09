@@ -604,7 +604,12 @@ void WallpaperApplication::takeScreenshot (const std::filesystem::path& filename
 	    continue;
 	}
 
-	// Get the UV coordinates which define the visible portion based on scaling mode
+	// Get the UV coordinates which define the visible portion based on scaling mode.
+	// Recompute UVs for this output's capture viewport because a wallpaper can be
+	// shared across multiple outputs with different dimensions or aspect ratios.
+	const glm::ivec4 uvViewport
+	    = wallpaper->getSpanInfo () ? wallpaper->getSpanInfo ()->totalBounds : viewport->viewport;
+	wallpaper->updateUVs (uvViewport, vflip);
 	const auto [ustart, uend, vstart, vend] = wallpaper->getState ().getTextureUVs ();
 
 	captures.push_back (
