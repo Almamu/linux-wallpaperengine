@@ -131,6 +131,11 @@ private:
      */
     void prepareOutputs ();
     /**
+     * Creates and registers wallpapers for non-spanned screens, sharing a single
+     * CVideo decoder when identical video wallpapers are assigned to multiple screens
+     */
+    void prepareScreenOutputs ();
+    /**
      * Prepares output debugging for all opengl errors
      */
     void setupOpenGLDebugging ();
