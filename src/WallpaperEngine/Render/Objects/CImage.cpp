@@ -3146,11 +3146,11 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     uploadIfChanged (this->m_texcoordCopy, texcoordCopy, this->m_cachedTexcoordCopy);
     if (sceneQuad) {
 	const bool samplesSource = this->m_finalPassRouting->samplesSourceTexture;
-	// Compiled PNGs use the decoded base mip for both direct and effect quads.
+	// Compiled PNGs and JPEGs use the decoded base mip for both direct and effect quads.
 	// The TEX header can describe a larger padded allocation.
 	const auto& source = static_cast<const CTexture&> (*this->m_texture);
 	const auto format = source.getHeader ().freeImageFormat;
-	const glm::vec2 inset = format == FIF_PNG || (samplesSource && format == FIF_JPEG)
+	const glm::vec2 inset = format == FIF_PNG || format == FIF_JPEG
 	    ? imageQuadInset / glm::vec2 (*source.getResolution ()) : m_sceneTexcoordInset;
 	const glm::vec2 upper = samplesSource ? glm::vec2 (width, height) : glm::vec2 (1.0f);
 	const auto texcoordScene = imageQuadTexcoords (inset.x, inset.y, upper.x - inset.x, upper.y - inset.y);
