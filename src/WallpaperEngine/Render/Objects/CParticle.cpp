@@ -1400,6 +1400,21 @@ void CParticle::finalizeParticleBirths (const uint32_t firstNewParticle, const u
             m_remapSlots[m_particles[i].remapSlot].serial = m_particles[i].serial;
     }
     if (firstNewParticle == m_particleCount) return;
+    // Refractive trails blend by pool slot, even though simulation compacts by age.
+    // Only the first m_particleCount slots need checking to accommodate all births.
+    if (m_hasRefract && !m_useRopeRenderer && !usesNativeParticleSlots ()
+        && !getScene ().getScene ().camera.projection.isPerspective && std::ranges::any_of (m_draws, &RendererPass::trail)) {
+        std::fill_n (m_indices.begin (), m_particleCount, 0u);
+        for (uint32_t i = 0; i < firstNewParticle; ++i) {
+            const auto slot = m_particles[i].remapSlot;
+            if (slot < m_particleCount) m_indices[slot] = 1;
+        }
+        uint32_t slot = 0;
+        for (uint32_t i = firstNewParticle; i < m_particleCount; ++i) {
+            while (m_indices[slot]) ++slot;
+            m_particles[i].remapSlot = slot++;
+        }
+    }
     if ((m_particle.flags & 1) != 0) {
         const glm::mat4 flipY = glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f));
         const glm::mat4 localToWorld = firstNewParticle < firstManual
@@ -4862,16 +4877,20 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
 	return;
     }
 
-    // Count alive particles
-    uint32_t aliveCount = 0;
-    for (uint32_t i = 0; i < m_particleCount; i++) {
-	if (m_particles[i].alive) {
-	    aliveCount++;
-	}
-    }
+    const bool is3D = getScene ().getScene ().camera.projection.isPerspective;
+    uint32_t extent = m_particleCount;
+    uint32_t* drawSlots = nullptr;
+    if (m_hasRefract && !is3D && !reflection && std::ranges::any_of (m_draws, &RendererPass::trail)) {
+        for (uint32_t i = 0; i < m_particleCount; ++i)
+            extent = std::max (extent, m_particles[i].remapSlot + 1u);
 
-    if (aliveCount == 0) {
-	return;
+        // Read one slot from the tail per quad before writing up to six indices
+        // from the front. Even a full pool cannot overwrite an unread slot.
+        drawSlots = m_indices.data () + m_indices.size () - extent;
+        std::fill_n (drawSlots, extent, m_particleCount);
+        for (uint32_t i = 0; i < m_particleCount; ++i) {
+            if (m_particles[i].alive) drawSlots[m_particles[i].remapSlot] = i;
+        }
     }
 
     // Build vertex data in WP shader layout:
@@ -4879,13 +4898,14 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
     //   + a_TexCoordVec4C1(vel.x, vel.y, vel.z, lifetime)(4) + a_TexCoordC2(rotX, rotY)(2) = 17 floats
     uint32_t vertexIndex = 0;
     uint32_t indexOffset = 0;
-    const bool is3D = getScene ().getScene ().camera.projection.isPerspective;
     const bool perspectiveBillboard = is3D
 	&& (m_particle.renderers.empty () || m_particle.renderers[0].orientation != "fixed");
     const auto texture = getTexture ();
     const bool animated = texture && texture->isAnimated ();
 
-    for (uint32_t i = 0; i < m_particleCount; i++) {
+    for (uint32_t slot = 0; slot < extent; ++slot) {
+        const auto i = drawSlots ? drawSlots[slot] : slot;
+        if (i == m_particleCount) continue;
 	const auto& p = m_particles[i];
 	if (!p.alive) {
 	    continue;

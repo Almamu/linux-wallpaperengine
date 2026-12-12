@@ -100,19 +100,28 @@ void preserveShakeArithmetic (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
-// A one-bit seed change can move an entire droplet. Native staticDrops
-// rounds the X product first, then adds it to the Y product in one MAD.
+// A one-bit seed change can move an entire droplet. Round the X product
+// first, then add it to the Y product in one MAD.
 void preserveDropSeed (std::string& source) {
-    constexpr std::string_view seed = "(id.x * 107.4499969482421875) + (id.y * 3543.654052734375)";
-    const auto start = source.find (" staticDrops(");
-    if (start == std::string::npos || source.find ("vec3 n13(") == std::string::npos) return;
-    const auto at = source.find (seed, start);
-    if (at == std::string::npos || at > source.find ("\n}", start)) return;
-    source.replace (at, seed.size (),
-        "\n#ifdef GL_ARB_gpu_shader5\n"
-        "    fma(id.y, 3543.654052734375, id.x * 107.4499969482421875)\n"
-        "#else\n    " + std::string (seed) + "\n#endif\n");
-    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+    if (source.find ("vec3 n13(") == std::string::npos) return;
+    const auto replace = [&] (std::string_view name, std::string_view seed, const char* fused) {
+        const auto start = source.find (name);
+        const auto at = source.find (seed, start);
+        if (at == std::string::npos || at > source.find ("\n}", start)) return false;
+        source.replace (at, seed.size (),
+            std::string ("\n#ifdef GL_ARB_gpu_shader5\n    ") + fused
+            + "\n#else\n    " + std::string (seed) + "\n#endif\n");
+        return true;
+    };
+    const bool stationary = replace (" staticDrops(",
+        "(id.x * 107.4499969482421875) + (id.y * 3543.654052734375)",
+        "fma(id.y, 3543.654052734375, id.x * 107.4499969482421875)");
+    const bool moving = replace (" dropLayer2(",
+        "(id.x * 35.200000762939453125) + (id.y * 2376.10009765625)",
+        "fma(id.y, 2376.10009765625, id.x * 35.200000762939453125)");
+    if (stationary || moving) {
+        source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+    }
 }
 
 // Keep sample weight and final gain separate. Combining either factor

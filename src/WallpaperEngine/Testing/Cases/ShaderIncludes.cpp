@@ -524,13 +524,19 @@ float staticDrops(vec2 uv) {
     vec3 noise = n13(id.x * 107.45 + id.y * 3543.654);
     return noise.x;
 }
-void main() { gl_FragColor = vec4(staticDrops(vec2(g_Time))); }
+float dropLayer2(vec2 uv) {
+    vec2 id = floor(uv);
+    return n13(id.x * 35.2 + id.y * 2376.1).y;
+}
+void main() { gl_FragColor = vec4(staticDrops(vec2(g_Time)) + dropLayer2(vec2(g_Time))); }
 )";
     const auto shaders = compileLinked ("void main() { gl_Position = vec4(1.0); }", fragment, {});
     const auto driver = GLSLContext::get ().toGlsl (shaders.first, shaders.second);
     const auto active = driver.second.substr (0, driver.second.find ("#if 0"));
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(id.y, 3543.654052734375, id.x * 107.4499969482421875)"));
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("(id.x * 107.4499969482421875) + (id.y * 3543.654052734375)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(id.y, 2376.10009765625, id.x * 35.200000762939453125)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("(id.x * 35.200000762939453125) + (id.y * 2376.10009765625)"));
 }
 
 TEST_CASE ("shake retains native phase and displaced sample rounding", "[shader][shake-uv]") {
