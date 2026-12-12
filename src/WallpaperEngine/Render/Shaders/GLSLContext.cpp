@@ -22,7 +22,7 @@ constexpr size_t GLSL_CACHE_BUDGET_BYTES = 64ULL * 1024 * 1024;
 // The stock lighting shader uses MAD for both GGX denominators, then squares
 // the distribution denominator before multiplying by pi. SPIRV-Cross lowers
 // fma to two operations for GLSL 330, so restore it in the driver source.
-void preserveGgxArithmetic (std::string& source) {
+void preserveGgxArithmetic (std::string& source, bool model) {
     constexpr std::string_view distribution =
 	"float denominator = ((NH * NH) * (rSqr2 - 1.0)) + 1.0;\n"
 	"    return rSqr2 / ((3.1415927410125732421875 * denominator) * denominator);";
@@ -31,6 +31,18 @@ void preserveGgxArithmetic (std::string& source) {
     if (d == std::string::npos || source.find ("float Distribution_GGX(") == std::string::npos) return;
     const auto g = source.find (geometry, d + distribution.size ());
     if (g == std::string::npos || source.find ("float Schlick_GGX(") == std::string::npos) return;
+
+    // The directional light combines the diffuse and specular terms with
+    // one MAD using the rounded reciprocal of pi.
+    constexpr std::string_view direct =
+        "return ((((diffuse * albedo) / vec3(3.1415927410125732421875)) + (specular * specularTint)) * lightColor) * NL;";
+    if (const auto at = source.find (direct, g); model && at != std::string::npos) {
+        source.replace (at, direct.size (),
+            "\n#ifdef GL_ARB_gpu_shader5\n"
+            "    precise vec3 direct = fma(diffuse * albedo, vec3(0.31830987334251404), specular * specularTint);\n"
+            "    return (direct * lightColor) * NL;\n"
+            "#else\n    " + std::string (direct) + "\n#endif");
+    }
 
     source.replace (g, geometry.size (),
 	"\n#ifdef GL_ARB_gpu_shader5\n"
@@ -43,6 +55,27 @@ void preserveGgxArithmetic (std::string& source) {
 	"    precise float squared = denominator * denominator;\n"
 	"    return rSqr2 / (3.1415927410125732421875 * squared);\n"
 	"#else\n    " + std::string (distribution) + "\n#endif");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
+void preserveRippleArithmetic (std::string& source) {
+    // Only the unmasked ripple uses a single MAD to offset the source UV.
+    constexpr std::string_view ripple =
+        "float mask = 1.0;\n"
+        "    vec3 n1 = (texture(g_Texture2, v_TexCoordRipple.xy).xyz * 2.0) - vec3(1.0);\n"
+        "    vec3 n2 = (texture(g_Texture2, v_TexCoordRipple.zw).xyz * 2.0) - vec3(1.0);\n"
+        "    vec3 normal = normalize(vec3(n1.xy + n2.xy, n1.z));\n"
+        "    texCoord += (((normal.xy * g_Strength) * g_Strength) * mask);";
+    const auto at = source.find (ripple);
+    if (at == std::string::npos) return;
+    source.replace (at, ripple.size (),
+        "\n#ifdef GL_ARB_gpu_shader5\n"
+        "    vec3 n1 = texture(g_Texture2, v_TexCoordRipple.xy).xyz * 2.0 - 1.0;\n"
+        "    precise vec2 xy = fma(texture(g_Texture2, v_TexCoordRipple.zw).xy, vec2(2.0), n1.xy) - 1.0;\n"
+        "    vec3 normal = normalize(vec3(xy, n1.z));\n"
+        "    precise vec2 rippleUV = fma(normal.xy, vec2(g_Strength * g_Strength), texCoord);\n"
+        "    texCoord = rippleUV;\n"
+        "#else\n    " + std::string (ripple) + "\n#endif");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 }
@@ -393,7 +426,10 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
 
         auto driverFragment = fragmentCompiler.compile ();
         if (fragment.find ("// begin of include from file common_pbr_2.h") != std::string::npos) {
-            preserveGgxArithmetic (driverFragment);
+            preserveGgxArithmetic (driverFragment, vertex.find ("lwe_MulRows(") != std::string::npos);
+        }
+        if (fragment.find ("v_TexCoordRipple") != std::string::npos) {
+            preserveRippleArithmetic (driverFragment);
         }
         result = { vertexCompiler.compile () + "#if 0\n" + vertex + "\n#endif",
                    driverFragment + "#if 0\n" + fragment + "\n#endif" };

@@ -334,6 +334,76 @@ TEST_CASE ("stock GGX uses native multiply-add order on cold and cached translat
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("return NV / ((NV * (1.0 - roughnessScaled))"));
 }
 
+TEST_CASE ("only unmasked water ripples use the direct UV multiply-add", "[shader][ripple-uv]") {
+    const std::string vertex = R"(
+varying vec4 v_TexCoordRipple;
+void main() { gl_Position = vec4(0.0); v_TexCoordRipple = vec4(0.5); }
+)";
+    const std::string fragment = R"(
+uniform sampler2D g_Texture2;
+uniform float g_Strength;
+varying vec4 v_TexCoordRipple;
+void main() {
+    vec2 texCoord = v_TexCoordRipple.xy;
+#if MASK
+    float mask = v_TexCoordRipple.z;
+#else
+    float mask = 1.0;
+#endif
+    vec3 n1 = texSample2D(g_Texture2, v_TexCoordRipple.xy).xyz * 2.0 - 1.0;
+    vec3 n2 = texSample2D(g_Texture2, v_TexCoordRipple.zw).xyz * 2.0 - 1.0;
+    vec3 normal = normalize(vec3(n1.xy + n2.xy, n1.z));
+    texCoord += normal.xy * g_Strength * g_Strength * mask;
+    gl_FragColor = vec4(texCoord, 0.0, 1.0);
+}
+)";
+    for (int mask : { 0, 1 }) {
+        const auto sources = compileLinked (vertex, fragment, { { "MASK", mask } });
+        const auto translated = GLSLContext::get ().toGlsl (sources.first, sources.second);
+        REQUIRE_FALSE (translated.second.empty ());
+        const auto active = translated.second.substr (0, translated.second.find ("#if 0"));
+        CHECK ((active.find ("fma(normal.xy, vec2(g_Strength * g_Strength), texCoord)") != std::string::npos)
+               == (mask == 0));
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("* mask)"));
+    }
+}
+
+TEST_CASE ("shared-base HSL blends retain separate weights only in normal mode", "[.][shader][hsl-blend]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    container->getVFS ().add ("shaders/hsl_probe.vert", "void main() { gl_Position = vec4(0.0); }");
+    container->getVFS ().add ("shaders/hsl_probe.frag", R"(
+#include "common.h"
+#include "common_blending.h"
+uniform float u_alpha;
+uniform vec3 u_channelMultiplier;
+void main() {
+    vec4 albedo = vec4(0.25);
+    vec4 baseAlbedo = albedo;
+    vec3 hsl = vec3(0.5);
+    float mask = 1.0;
+    float colorMultiplier = 1.0;
+    albedo.rgb = mix(albedo.rgb, HSLToRGB(hsl), u_channelMultiplier * mask * u_alpha);
+    albedo.rgb = ApplyBlending(BLENDMODE, baseAlbedo.rgb, albedo.rgb, colorMultiplier * mask * albedo.a * u_alpha);
+    gl_FragColor = albedo;
+}
+)");
+    const AssetLocator assets (std::move (container));
+    for (const int mode : { 0, 1 }) {
+        for (const int linear : { 0, 1 }) {
+            const auto main = preprocessFragmentMain (assets, "hsl_probe",
+                { { "TOOLS", 2 }, { "BLENDMODE", mode }, { "LINEAR", linear } });
+            const bool folded = mode == 0 && linear == 0;
+            CAPTURE (mode, linear, main);
+            CHECK ((main.find ("-albedo.rgb)*(u_channelMultiplier*mask*u_alpha)") != std::string::npos) == folded);
+            CHECK ((main.find ("baseAlbedo.rgb+albedo.rgb*") != std::string::npos) == folded);
+            CHECK ((main.find ("ApplyBlending(") != std::string::npos) == !folded);
+        }
+    }
+}
+
 TEST_CASE ("stock generic4 selects its coverage fallback at draw time", "[.][shader][generic4-a2c]") {
     // The production compatibility rule recognizes the original fragment by its full contents.
     const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");

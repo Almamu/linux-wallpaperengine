@@ -120,6 +120,30 @@ uint64_t shaderSourceHash (std::string_view source) {
     }
     return hash;
 }
+
+// With normal blending and the original base color, the two lerps share a
+// starting value. The native shader carries the HSL delta through both weights
+// and adds the base once, avoiding a rounding step at the first blend.
+void foldHslBlend (std::string& source) {
+    constexpr std::string_view inner =
+        "albedo.rgb = mix(albedo.rgb, HSLToRGB(hsl), u_channelMultiplier * mask * u_alpha);";
+    constexpr std::string_view outer =
+        "albedo.rgb = ApplyBlending(BLENDMODE, baseAlbedo.rgb, albedo.rgb, colorMultiplier * mask * albedo.a * u_alpha);";
+    const auto start = source.find (inner);
+    if (start == std::string::npos || source.find ("#include \"common_blending.h\"") == std::string::npos
+        || source.find ("vec4 baseAlbedo = albedo;") >= start) return;
+    const auto end = source.find (outer, start + inner.size ());
+    if (end == std::string::npos) return;
+    source.replace (end, outer.size (),
+        "\n#ifdef LWE_HSL_DELTA\n"
+        "albedo.rgb = baseAlbedo.rgb + albedo.rgb * (colorMultiplier * mask * albedo.a * u_alpha);\n"
+        "#else\n" + std::string (outer) + "\n#endif\n");
+    source.replace (start, inner.size (),
+        "\n#if TOOLS == 2 && BLENDMODE == 0 && !LINEAR && !GREYSCALE && !INVERTCOLOR && !INVERTVALUE\n"
+        "#define LWE_HSL_DELTA 1\n"
+        "albedo.rgb = (HSLToRGB(hsl) - albedo.rgb) * (u_channelMultiplier * mask * u_alpha);\n"
+        "#else\n" + std::string (inner) + "\n#endif\n");
+}
 } // namespace
 
 ShaderUnit::ShaderUnit (
@@ -137,6 +161,8 @@ ShaderUnit::ShaderUnit (
 void ShaderUnit::preprocess () {
     this->m_preprocessed = spliceShaderLines (this->m_content);
     this->m_includes = "";
+
+    if (m_type == GLSLContext::UnitType_Fragment) foldHslBlend (m_preprocessed);
 
     if (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/waterripple") {
         // Stock DXBC squares the authored speed before multiplying by scene time.
@@ -213,6 +239,18 @@ void ShaderUnit::preprocess () {
 		    "vec4 lwe_MulRows(mat4 m, vec4 v) {\n"
 		    "    mat4 rows = transpose(m);\n"
 		    "    return vec4(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v), dot(rows[3], v));\n"
+		    "}\n");
+		// The tangent basis has the same row-dot convention as the position.
+		for (const std::string_view line : { "worldTangent = mul(tangent, modelTransform);",
+		                                     "worldBitangent = mul(bitangent, modelTransform);" }) {
+		    if (const auto at = m_preprocessed.find (line); at != std::string::npos) {
+			m_preprocessed.replace (at + line.find ("mul("), 3, "lwe_MulBasis");
+		    }
+		}
+		m_preprocessed.insert (0,
+		    "vec3 lwe_MulBasis(vec3 v, mat3 m) {\n"
+		    "    mat3 rows = transpose(m);\n"
+		    "    return vec3(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v));\n"
 		    "}\n");
 	    }
 	}
