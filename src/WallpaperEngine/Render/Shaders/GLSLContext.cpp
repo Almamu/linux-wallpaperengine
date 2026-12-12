@@ -178,11 +178,24 @@ void preserveRainGradients (std::string& source) {
                      "float across = fma(-r, 0.23, cd) / fma(width2, 0.15, -(r * 0.23));\n"
                      "    float trail = smoothstep(0.0, 1.0, across);")
         || !replace ("trail *= ((trail_front * r) * r);", "trail *= trail_front * width2;")
-        || !replace ("s(param_24, param_25, param_26)", "smoothstep(param_24, param_25, param_26)")
         || !replace ("vec2 vignette_uv = flipped_uv - vec2(0.5);",
                      "vec2 vignette_uv = vec2(uv.x - 0.5, 0.5 - uv.y);")
         || !replace ("1.0 - (dot(vignette_uv, vignette_uv) * u_vignetteStrength)",
                      "fma(-dot(vignette_uv, vignette_uv), u_vignetteStrength, 1.0)")) return;
+
+    // Keep the two factors of the drop coverage. The native focus ramp
+    // subtracts its threshold in the same instruction as their product.
+    if (!replace ("vec2 drops(vec2 uv, float t, float l0, float l1, float l2)",
+                  "vec4 drops(vec2 uv, float t, float l0, float l1, float l2)")
+        || !replace ("c = s(param_6, param_7, param_8);\n    return vec2(c, max(m1.y * l0, m2.y * l1));",
+                     "float inv = 1.0 / (param_7 - param_6);\n"
+                     "    float u = clamp(fma(param_8, inv, -param_6 * inv), 0.0, 1.0);\n"
+                     "    float square = u * u;\n    float slope = fma(-2.0, u, 3.0);\n"
+                     "    return vec4(square * slope, max(m1.y * l0, m2.y * l1), square, slope);")
+        || !replace ("vec2 c = drops(param_9, param_10, param_11, param_12, param_13);",
+                     "vec4 c = drops(param_9, param_10, param_11, param_12, param_13);")
+        || !replace ("s(param_24, param_25, param_26)",
+                     "smoothstep(0.0, 1.0, fma(c.z, c.w, -param_24) * (1.0 / (param_25 - param_24)))")) return;
 
     constexpr std::string_view start = "float s(float a, float b, float t)";
     const auto begin = source.find (start);
