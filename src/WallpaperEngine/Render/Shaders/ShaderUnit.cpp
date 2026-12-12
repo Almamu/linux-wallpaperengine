@@ -232,6 +232,12 @@ void ShaderUnit::preprocess () {
 	constexpr std::string_view right = "right = cross(eyeDirection, localVelocity);";
 	if (const auto pos = m_preprocessed.find (right); pos != std::string::npos)
 	    m_preprocessed.replace (pos, right.size (), "right = cross(localVelocity, eyeDirection);");
+	// Orthographic trails mirror the projected basis. Undo the two off-diagonal
+	// sign changes before the fragment stage applies its screen-space Y flip.
+	constexpr std::string_view refract = "v_ScreenTangents *= g_RefractAmount;";
+	if (const auto pos = m_preprocessed.find (refract); pos != std::string::npos)
+	    m_preprocessed.insert (pos + refract.size (),
+		"\n#if TRAILRENDERER && REFRACT\n\tv_ScreenTangents.yz = -v_ScreenTangents.yz;\n#endif\n");
     }
     if (this->m_type == GLSLContext::UnitType_Vertex && this->m_file == "generic"
 	&& shaderSourceHash (this->m_content) == 0x79208032c2685935ULL) {

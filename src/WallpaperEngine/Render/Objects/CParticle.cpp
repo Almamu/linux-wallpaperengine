@@ -4602,7 +4602,9 @@ void CParticle::updateMatrices (const ReflectionView* reflection) {
     const bool worldSpace = (m_particle.flags & 1) != 0;
     const glm::mat4 emitter = worldSpace ? glm::mat4 (1.0f) : flipY * particleWorldMatrix () * flipY;
     m_modelMatrix = worldSpace ? m_worldModelMatrix : m_worldModelMatrix * emitter;
-    m_modelMatrixInverse = glm::inverse (m_modelMatrix);
+    // Canvas parallax shifts the projection, not the eye used to expand refractive trails.
+    const bool canvasTrail = !reflection && !is3D && m_useTrailRenderer && m_hasRefract;
+    m_modelMatrixInverse = glm::inverse (canvasTrail ? sceneToParticle * flipY * emitter : m_modelMatrix);
 
     const glm::mat4& view = reflection ? reflection->view : camera.getLookAt ();
     if (reflection) {

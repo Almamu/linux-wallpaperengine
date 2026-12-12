@@ -1792,6 +1792,25 @@ TEST_CASE ("orthographic particle projection preserves native dot products acros
     }
 }
 
+TEST_CASE ("refractive trail tangents reflect both off-diagonal entries only in 2D", "[shader][particle]") {
+    const auto assets = shaderAssets ("");
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap overrides;
+    const std::string source = "varying vec4 v_ScreenTangents;\nuniform float g_RefractAmount;\n"
+        "void main() { v_ScreenTangents = vec4(1.0); v_ScreenTangents *= g_RefractAmount; }\n";
+    for (const auto* name : { "genericparticle", "custom" }) {
+        for (const int ortho : { 0, 1 }) {
+            const ComboMap combos { { "SCENE_ORTHO", ortho } };
+            ShaderUnit vertex (GLSLContext::UnitType_Vertex, name, source, *assets, constants, textures, textures,
+                combos, overrides);
+            const auto& result = vertex.compile ();
+            const auto flip = result.find ("#if TRAILRENDERER && REFRACT\n\tv_ScreenTangents.yz = -v_ScreenTangents.yz;");
+            CHECK ((flip != std::string::npos) == (ortho && std::string_view (name) == "genericparticle"));
+        }
+    }
+}
+
 TEST_CASE ("stock model ambient blend follows the orthographic model basis", "[shader][model-ambient]") {
     const std::string blend = "mix(g_LightSkylightColor, g_LightAmbientColor, dot(normal, vec3(0, 1, 0)) * 0.5 + 0.5)";
     const std::string inlineBlend = "void main() { gl_Position = vec4(" + blend + ", 1.0); }\n";
