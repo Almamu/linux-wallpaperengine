@@ -216,6 +216,14 @@ void ShaderUnit::preprocess () {
     }
 
     this->preprocessIncludes ();
+    if (m_type == GLSLContext::UnitType_Vertex && m_file == "genericparticle"
+	&& m_combos.contains ("SCENE_ORTHO") && m_combos.at ("SCENE_ORTHO") == 1) {
+	// Reflecting both eye and velocity into the 2D simulation basis reverses
+	// their cross product. Restore the native trail's texture U direction.
+	constexpr std::string_view right = "right = cross(eyeDirection, localVelocity);";
+	if (const auto pos = m_preprocessed.find (right); pos != std::string::npos)
+	    m_preprocessed.replace (pos, right.size (), "right = cross(localVelocity, eyeDirection);");
+    }
     if (this->m_type == GLSLContext::UnitType_Vertex && this->m_file == "generic"
 	&& shaderSourceHash (this->m_content) == 0x79208032c2685935ULL) {
 	// The stock vertex shader projects with four row dot products (DP4).

@@ -4560,8 +4560,9 @@ void CParticle::updateMatrices (const ReflectionView* reflection) {
 	if (!is3D) this->applyParallaxToModelMatrix ();
 	m_worldModelMatrix = m_modelMatrix;
     }
-    m_modelMatrix = (m_particle.flags & 1) != 0 ? m_worldModelMatrix
-	: m_worldModelMatrix * flipY * particleWorldMatrix () * flipY;
+    const bool worldSpace = (m_particle.flags & 1) != 0;
+    const glm::mat4 emitter = worldSpace ? glm::mat4 (1.0f) : flipY * particleWorldMatrix () * flipY;
+    m_modelMatrix = worldSpace ? m_worldModelMatrix : m_worldModelMatrix * emitter;
     m_modelMatrixInverse = glm::inverse (m_modelMatrix);
 
     const glm::mat4& view = reflection ? reflection->view : camera.getLookAt ();
@@ -4573,7 +4574,10 @@ void CParticle::updateMatrices (const ReflectionView* reflection) {
     } else {
 	this->updateParticleViewProjection ();
     }
-    m_mvpMatrix = m_viewProjectionMatrix * m_modelMatrix;
+    // Native 2D particles project the canvas before applying the emitter.
+    // Rounding a centered origin first can shift trail edges by a subpixel.
+    m_mvpMatrix = !is3D && !worldSpace && (m_particle.flags & 4) == 0
+	? (m_viewProjectionMatrix * m_worldModelMatrix) * emitter : m_viewProjectionMatrix * m_modelMatrix;
     m_mvpMatrixInverse = glm::inverse (m_mvpMatrix);
 
     // Image quads map texture top toward -Y in the reflected 2D scene FBO.
@@ -4888,12 +4892,11 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
     // GL_DEPTH_CLAMP prevents near/far clipping by clamping depth instead.
     glEnable (GL_DEPTH_CLAMP);
 
-    // The perspective projection or upright 2D sprite tangents reflect Y.
-    // Trail tangents come from velocity and retain their 2D winding.
+    // The perspective projection or 2D sprite and trail tangents reflect Y.
     // In the planar pass the reflected eye rebuilds the trail's facing in its
     // local basis. With the unflipped target projection the quad uses CCW.
-    const bool reflectedWinding = !reflection
-	&& (is3D ? getScene ().getCamera ().isYFlipped () : !m_useTrailRenderer);
+    const bool reflectedWinding = !reflection && (is3D ? getScene ().getCamera ().isYFlipped ()
+	: !m_useTrailRenderer || m_pass->getPass ().shader == "genericparticle");
     if (reflectedWinding) glFrontFace (GL_CW);
 
     // CPass::render() handles: FBO binding, texture setup, uniforms, blending, draw call, cleanup
