@@ -79,6 +79,51 @@ class TextEffectGeometry(unittest.TestCase):
                 with self.subTest(label=label):
                     self.assertEqual(bounds.get(label), shifted)
 
+    def test_only_terminal_text_effect_has_scene_uv_inset(self):
+        with tempfile.TemporaryDirectory(prefix='lwe-text-effect-inset-') as directory:
+            root = Path(directory)
+            write_copy_assets(root)
+            # Measure each corner's distance to its nearest edge in source texels.
+            # Doing this in the vertex stage makes the readback independent of font size.
+            vertex = '''
+attribute vec3 a_Position;
+attribute vec2 a_TexCoord;
+uniform mat4 g_ModelViewProjectionMatrix;
+uniform vec4 g_Texture0Resolution;
+varying vec2 v_Inset;
+void main() {
+    v_Inset = min(a_TexCoord, vec2(1.0) - a_TexCoord) * g_Texture0Resolution.zw;
+    gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix);
+}
+'''
+            for name, output in (
+                ('local', 'vec4(0.25 + v_Inset.x + v_Inset.y, 0.0, previous, 1.0)'),
+                ('copy', 'vec4(v_Inset, previous, 1.0)'),
+            ):
+                (root / f'shaders/{name}.vert').write_text(vertex)
+                (root / f'shaders/{name}.frag').write_text('''
+uniform sampler2D g_Texture0;
+varying vec2 v_Inset;
+void main() {
+    float previous = texSample2D(g_Texture0, vec2(0.5)).r;
+    gl_FragColor = OUTPUT;
+}
+'''.replace('OUTPUT', output))
+            (root / 'effects/geometry.json').write_text(json.dumps({'passes': [
+                {'material': 'materials/local.json'}, {'material': 'materials/copy.json'}]}))
+            scene = {
+                'camera': {'eye': '0 0 0', 'center': '0 0 -1', 'up': '0 1 0'},
+                'general': {'orthogonalprojection': {'width': 320, 'height': 180},
+                            'clearcolor': '0 0 0', 'camerafade': False},
+                'objects': [{'id': 1, 'name': 'Test glyph', 'origin': '160 90 0',
+                             'pointsize': 12, 'padding': '32 32', 'text': 'H',
+                             'effects': [{'id': 2, 'file': 'effects/geometry.json'}]}],
+            }
+            frame, _ = render_scene(self, root, scene, extra_args=('--msaa', 'off'))
+            # The terminal pass insets each edge by 0.15 texels. Blue carries
+            # the preceding pass's 0.25 marker with no inset added.
+            self.assertEqual(frame.getpixel((160, 90)), (38, 38, 64))
+
     def test_texture_consumers_and_copy_commands_keep_local_geometry(self):
         with tempfile.TemporaryDirectory(prefix='lwe-text-effect-local-') as directory:
             for label in ('retained', 'color-blend', 'scene-bind', 'trailing-copy'):

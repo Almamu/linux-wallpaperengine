@@ -251,7 +251,7 @@ std::vector<TextShapedGlyph> WallpaperEngine::Render::Objects::shapeTextLine (
     return glyphs;
 }
 
-float WallpaperEngine::Render::Objects::measureMsdfTextRowWidth (
+float WallpaperEngine::Render::Objects::measureTextRowWidth (
     const std::vector<TextShapedGlyph>& glyphs, float spacing
 ) {
     float pen = 0.0f;
@@ -265,15 +265,6 @@ float WallpaperEngine::Render::Objects::measureMsdfTextRowWidth (
         pen += glyph.advance + spacing;
     }
     return right - left;
-}
-
-float WallpaperEngine::Render::Objects::computeTextRowOffset (
-    const std::string& align, float width, float widest, bool roundCenter
-) {
-    if (align == "left") return 0.0f;
-    if (align == "right") return widest - width;
-    const float center = (widest - width) * 0.5f;
-    return roundCenter ? std::round (center) : center;
 }
 
 std::vector<TextShapedLine> WallpaperEngine::Render::Objects::layoutShapedTextLines (
@@ -418,6 +409,30 @@ glm::vec2 WallpaperEngine::Render::Objects::computeTextAlignmentOffset (
     return { x, boundsCenterY - verticalReference };
 }
 
+float WallpaperEngine::Render::Objects::computeTextRowOffset (
+    const std::string& align, float width, float widest, bool roundCenter
+) {
+    if (align == "left") return 0.0f;
+    if (align == "right") return widest - width;
+    const float center = (widest - width) * 0.5f;
+    return roundCenter ? std::round (center) : center;
+}
+
+void TextGlyphSeparation::beginRow () {
+    m_right = -1;
+    m_previousBottom = m_bottom;
+}
+
+bool TextGlyphSeparation::add (const glm::ivec2 origin, const glm::ivec2 size) {
+    if (size.x == 0 || size.y == 0) return true;
+    // The right and bottom bounds are exclusive. Touching rectangles still
+    // need the composited quad, because linear filtering can see adjacent ink.
+    if (origin.x <= m_right || origin.y <= m_previousBottom) return false;
+    m_right = origin.x + size.x;
+    m_bottom = std::max (m_bottom, origin.y + size.y);
+    return true;
+}
+
 TextEffectLayout WallpaperEngine::Render::Objects::computeTextEffectLayout (
     const std::string& horizontalAlign, const std::string& verticalAlign, const glm::vec4& glyphBounds,
     const float ascender, const float descender, const float lineSpacing, const size_t lineCount,
@@ -466,6 +481,24 @@ public:
 	const glm::vec2& surfaceOffset) :
 	CObject (scene, text), CRenderable (scene, text, material), m_surfaceOffset (surfaceOffset) { }
 
+    ~CTextEffectHost () override {
+        if (m_sceneTexCoord != 0) glDeleteBuffers (1, &m_sceneTexCoord);
+    }
+
+    void setupSceneTexCoord (const glm::vec2 surface, bool multipass) {
+        // Keep raw glyph coverage pixel-aligned. Sample just inside the
+        // filtered surface when compositing a chain of passes.
+        // Intermediate passes and the projected scene copy use the entire texture.
+        const glm::vec2 inset = multipass ? 0.15f / surface : glm::vec2 (0.0f);
+        const float u0 = inset.x, v0 = inset.y, u1 = 1.0f - u0, v1 = 1.0f - v0;
+        const float uv[] = { u0,v1, u0,v0, u1,v0, u0,v1, u1,v0, u1,v1 };
+        glGenBuffers (1, &m_sceneTexCoord);
+        glBindBuffer (GL_ARRAY_BUFFER, m_sceneTexCoord);
+        glBufferData (GL_ARRAY_BUFFER, sizeof (uv), uv, GL_STATIC_DRAW);
+    }
+
+    [[nodiscard]] GLuint getSceneTexCoord () const { return m_sceneTexCoord; }
+
     void setTexture (std::shared_ptr<const TextureProvider> texture) { this->m_texture = std::move (texture); }
 
     [[nodiscard]] glm::mat4 resolveLayerModelMatrix () const override {
@@ -481,6 +514,7 @@ public:
 
 private:
     const glm::vec2& m_surfaceOffset;
+    GLuint m_sceneTexCoord = 0;
     const float m_one = 1.0f;
     const glm::vec3 m_white3 = glm::vec3 (1.0f);
     const glm::vec4 m_white4 = glm::vec4 (1.0f);
@@ -663,9 +697,11 @@ void CText::setupEffectChain () {
 	const float hy = surface.y * 0.5f;
 	// The last authored pass uses a centered, Y-up quad in text surface pixels.
 	const GLfloat scenePosition[] = {
-	    -hx, -hy, 0.0f, -hx, hy, 0.0f, hx, -hy, 0.0f,
-	    hx, -hy, 0.0f, -hx, hy, 0.0f, hx, hy, 0.0f,
+	    -hx, -hy, 0.0f, -hx, hy, 0.0f, hx, hy, 0.0f,
+	    -hx, -hy, 0.0f, hx, hy, 0.0f, hx, -hy, 0.0f,
 	};
+	m_effectHost->setupSceneTexCoord (surface,
+            m_text.effects.size () > 1 || m_text.effects.front ()->effect->passes.size () > 1);
 	glGenBuffers (1, &m_sceneEffectPosition);
 	glBindBuffer (GL_ARRAY_BUFFER, m_sceneEffectPosition);
 	glBufferData (GL_ARRAY_BUFFER, sizeof (scenePosition), scenePosition, GL_STATIC_DRAW);
@@ -1048,6 +1084,7 @@ void CText::renderEffectChain (const glm::mat4& mvp, const float brightness, con
 	    glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, getScene ().isRenderingToComposition () ? GL_TRUE : GL_FALSE);
 	    current->setDestination (sceneTarget);
 	    current->setPosition (m_sceneEffectPosition);
+	    current->setTexCoord (m_effectHost->getSceneTexCoord ());
 	    current->setModelViewProjectionMatrix (&m_sceneEffectMVP, sceneTarget->usesReverseDepth ());
 	    current->setModelViewProjectionMatrixInverse (&m_sceneEffectMVPInverse);
 	    current->setBlendingMode (BlendingMode_Translucent);
@@ -1060,6 +1097,7 @@ void CText::renderEffectChain (const glm::mat4& mvp, const float brightness, con
 	    const auto& authored = current->getPass ();
 	    current->setDestination (m_effectResult);
 	    current->setPosition (m_ndcPosition);
+	    current->setTexCoord (m_passTexCoord);
 	    current->setModelViewProjectionMatrix (&identity);
 	    current->setModelViewProjectionMatrixInverse (&identity);
 	    current->setBlendingMode (authored.blending);
@@ -1374,16 +1412,13 @@ glm::vec2 CText::getSize () {
     std::vector<float> widths;
     float maxWidth = 0.0f;
     for (const auto& line : lines) {
-	float width = 0.0f;
-        for (const auto& glyph : line.glyphs) width += glyph.advance + spacing.x;
+	const float width = measureTextRowWidth (line.glyphs, spacing.x);
 	widths.push_back (width);
 	maxWidth = std::max (maxWidth, width);
     }
     glm::vec4 bounds (0.0f);
     for (size_t i = 0; i < lines.size (); ++i) {
-	float pen = m_text.alignment == "right" ? maxWidth - widths[i]
-	    : m_text.alignment == "left" ? 0.0f : (maxWidth - widths[i]) * 0.5f;
-	if (m_text.alignment != "left" && m_text.alignment != "right" && spacing.x == 0.0f) pen = std::round (pen);
+	float pen = computeTextRowOffset (m_text.alignment, widths[i], maxWidth, spacing.x == 0.0f);
 	const float baseline = static_cast<float> (i) * lineHeight;
 	for (const auto& glyph : lines[i].glyphs) {
             const float x = pen + glyph.xOffset;
@@ -1496,6 +1531,31 @@ void WallpaperEngine::Render::Objects::blitTextBitmap (
     }
 }
 
+std::optional<glm::ivec2> TextGlyphPage::place (uint32_t index, const FT_Bitmap& bitmap) {
+    if (const auto it = m_origins.find (index); it != m_origins.end ()) return it->second;
+    if (bitmap.width == 0 || bitmap.width > extent || bitmap.rows == 0 || bitmap.rows > extent
+        || !bitmap.buffer || bitmap.pixel_mode != FT_PIXEL_MODE_GRAY) return std::nullopt;
+    const int width = static_cast<int> (bitmap.width), height = static_cast<int> (bitmap.rows);
+    if (m_cursor.x + width > extent) {
+        m_cursor.x = 0;
+        m_cursor.y += m_rowHeight + 1;
+        m_rowHeight = 0;
+    }
+    if (m_cursor.y + height > extent) return std::nullopt;
+    const auto origin = m_cursor;
+    if (m_pixels.empty ()) m_pixels.resize (extent * extent);
+    blitTextBitmap (bitmap, origin, { extent, extent }, m_pixels);
+    // Stock's one-column gutter wraps horizontally when the last glyph
+    // ends at x=512. It clears exactly that glyph's rows, starting at y.
+    const int gutter = (origin.x + width) % extent;
+    for (int row = origin.y; row < origin.y + height; ++row)
+        m_pixels[static_cast<size_t> (row) * extent + gutter] = 0;
+    m_origins.emplace (index, origin);
+    m_cursor.x += width + 1;
+    m_rowHeight = std::max (m_rowHeight, height);
+    return origin;
+}
+
 void CText::rebuildTextureFrom (const std::string& text) {
     // Wallpaper Engine lays out a glyph mesh, then aligns that mesh around the layer
     // origin from its actual bounds and the font's ascender/descender. The serialized
@@ -1518,6 +1578,7 @@ void CText::rebuildTextureFrom (const std::string& text) {
     }
     struct GlyphPlacement { size_t image; glm::vec4 bounds; };
     std::vector<GlyphPlacement> glyphPlacements;
+    std::vector<glm::ivec2> atlasOrigins;
     std::vector<const TextMsdfGlyph*> glyphImages;
     std::map<std::pair<FT_Face, uint32_t>, size_t> glyphImageIndices;
     m_lastSpacing = currentSpacing ();
@@ -1535,6 +1596,7 @@ void CText::rebuildTextureFrom (const std::string& text) {
         std::vector<TextShapedGlyph> glyphs;
 	float width = 0.0f;
 	float x = 0.0f;
+        float meshOffset = 0.0f;
     };
     std::vector<Line> lines;
     for (auto& line : layoutShapedTextLines (text, m_lastLayoutLimits, [this] (const std::string& row) {
@@ -1548,13 +1610,18 @@ void CText::rebuildTextureFrom (const std::string& text) {
     for (auto& line : lines) {
         for (const auto& glyph : line.glyphs) line.width += glyph.advance + m_lastSpacing.x;
         fallbackWidth = std::max (fallbackWidth, line.width);
-        if (m_usingMsdf) line.width = measureMsdfTextRowWidth (line.glyphs, m_lastSpacing.x);
+        line.width = measureTextRowWidth (line.glyphs, m_lastSpacing.x);
 	maxLineWidth = std::max (maxLineWidth, line.width);
     }
 
     // The same alignment also controls how shorter rows sit inside the generated block.
     for (auto& line : lines) {
-	line.x = computeTextRowOffset (m_text.alignment, line.width, maxLineWidth, !m_usingMsdf && m_lastSpacing.x == 0.0f);
+        // Keep the old integer pen for composited gray coverage. Separate glyph
+        // quads restore the fractional center in geometry, not in FreeType.
+        const float center = computeTextRowOffset (m_text.alignment, line.width, maxLineWidth, false);
+        line.x = computeTextRowOffset (m_text.alignment, line.width, maxLineWidth,
+            !m_usingMsdf && m_lastSpacing.x == 0.0f);
+        line.meshOffset = center - line.x;
     }
 
     // FreeType translates scalable glyph outlines at 26.6 precision. Keep the
@@ -1651,6 +1718,7 @@ void CText::rebuildTextureFrom (const std::string& text) {
 	&& (width > maximumSize || height > maximumSize || width > kMaxCoveragePixels / height);
     glm::ivec2 rasterSize (1);
     std::vector<uint8_t> pixels;
+    bool useGrayPage = false;
     if (grayRasterOmitted) {
 	// A transparent texel keeps the layer usable if a live value fits again.
 	sLog.error ("CText: grayscale bitmap exceeds raster limits for '", m_text.name, "': ", width, "x", height);
@@ -1658,9 +1726,16 @@ void CText::rebuildTextureFrom (const std::string& text) {
     } else if (!m_usingMsdf) {
 	rasterSize = { static_cast<int> (width), static_cast<int> (height) };
 	pixels.resize (static_cast<size_t> (rasterSize.x) * rasterSize.y);
+        // Separated gray glyphs must be projected independently. A single large
+        // quad changes subpixel interpolation and can leak coverage past an edge.
+        std::vector<glm::ivec2> pageOrigins;
+        useGrayPage = hasInk && maximumSize >= TextGlyphPage::extent && m_lastSpacing == glm::vec2 (0.0f);
+        TextGlyphSeparation gaps;
+        bool separated = true;
 	for (size_t i = 0; i < lines.size (); i++) {
 	    const auto& line = lines[i];
 	    float penX = line.x;
+            gaps.beginRow ();
 	    const float baseline = static_cast<float> (i) * lineHeight;
 	    for (const auto& glyph : line.glyphs) {
 		const float x = penX + glyph.xOffset;
@@ -1670,9 +1745,33 @@ void CText::rebuildTextureFrom (const std::string& text) {
 		const int originX = static_cast<int> (std::floor (x)) + slot->bitmap_left - x0;
 		const int originY = static_cast<int> (std::floor (y)) - slot->bitmap_top - y0;
 		blitTextBitmap (slot->bitmap, { originX, originY }, rasterSize, pixels);
+                const glm::ivec2 bitmapSize (slot->bitmap.width, slot->bitmap.rows);
+                // Even a string requiring the composited fallback can populate
+                // the page used by the next scripted value of the same layer.
+                if (useGrayPage && bitmapSize.x != 0 && bitmapSize.y != 0) {
+                    const bool reusable = glyph.face == m_ftFace && x == std::floor (x) && y == std::floor (y);
+                    const auto origin = reusable ? m_grayPage.place (glyph.index, slot->bitmap) : std::nullopt;
+                    if (origin) pageOrigins.push_back (*origin);
+                    else useGrayPage = false;
+                }
+                separated = separated && gaps.add ({ originX, originY }, bitmapSize);
+                if (separated && bitmapSize.x != 0 && bitmapSize.y != 0) {
+                    const float left = static_cast<float> (originX + x0) + line.meshOffset;
+                    const float top = static_cast<float> (originY + y0);
+                    glyphPlacements.push_back ({ atlasOrigins.size (),
+                        { left, top, left + slot->bitmap.width, top + slot->bitmap.rows } });
+                    atlasOrigins.emplace_back (originX, originY);
+                }
 		penX += glyph.advance + m_lastSpacing.x;
 	    }
 	}
+        if (!separated) {
+            glyphPlacements.clear ();
+            useGrayPage = false;
+        } else if (useGrayPage) {
+            atlasOrigins.swap (pageOrigins);
+            rasterSize = glm::ivec2 (TextGlyphPage::extent);
+        }
     }
     FT_Set_Transform (m_ftFace, nullptr, nullptr);
 
@@ -1682,7 +1781,6 @@ void CText::rebuildTextureFrom (const std::string& text) {
     }
     glBindTexture (GL_TEXTURE_2D, m_texture);
     glPixelStorei (GL_UNPACK_ALIGNMENT, 1);
-    std::vector<glm::ivec2> atlasOrigins;
     if (m_usingMsdf) {
         int atlasWidth = std::min (1024, maximumSize);
         for (const auto* image : glyphImages) atlasWidth = std::max (atlasWidth, image->width + 1);
@@ -1709,15 +1807,16 @@ void CText::rebuildTextureFrom (const std::string& text) {
         glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, atlasWidth, atlasHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, atlas.data ());
         m_textureSize = { atlasWidth, atlasHeight };
     } else {
-        glTexImage2D (GL_TEXTURE_2D, 0, GL_RED, rasterSize.x, rasterSize.y, 0, GL_RED, GL_UNSIGNED_BYTE, pixels.data ());
+        glTexImage2D (GL_TEXTURE_2D, 0, GL_RED, rasterSize.x, rasterSize.y, 0, GL_RED, GL_UNSIGNED_BYTE,
+            useGrayPage ? m_grayPage.pixels () : pixels.data ());
         m_textureSize = rasterSize;
     }
     if (firstUpload) {
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
+    glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, useGrayPage ? GL_CLAMP_TO_BORDER : GL_CLAMP_TO_EDGE);
+    glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, useGrayPage ? GL_CLAMP_TO_BORDER : GL_CLAMP_TO_EDGE);
 
     m_quadSize = { static_cast<float> (width), static_cast<float> (height) };
     const glm::vec4 glyphBounds = {
@@ -1745,17 +1844,21 @@ void CText::rebuildTextureFrom (const std::string& text) {
     m_lastSizedText.reset ();
     m_lastRenderedText = text;
 
-    if (m_usingMsdf) {
+    m_glyphVertexCount = 0;
+    if (m_usingMsdf || !glyphPlacements.empty ()) {
         const glm::vec2 placementOffset = m_quadOffset
             - glm::vec2 (static_cast<float> (inkLeft + inkRight), static_cast<float> (inkTop + inkBottom)) * .5f;
         std::vector<float> vertices;
         for (const auto& placement : glyphPlacements) {
-            const auto& image = *glyphImages[placement.image];
+            const float glyphWidth = m_usingMsdf
+                ? glyphImages[placement.image]->width : placement.bounds.z - placement.bounds.x;
+            const float glyphHeight = m_usingMsdf
+                ? glyphImages[placement.image]->height : placement.bounds.w - placement.bounds.y;
             const auto origin = atlasOrigins[placement.image];
             const float u0 = static_cast<float> (origin.x) / m_textureSize.x;
             const float v0 = static_cast<float> (origin.y) / m_textureSize.y;
-            const float u1 = static_cast<float> (origin.x + image.width) / m_textureSize.x;
-            const float v1 = static_cast<float> (origin.y + image.height) / m_textureSize.y;
+            const float u1 = static_cast<float> (origin.x + glyphWidth) / m_textureSize.x;
+            const float v1 = static_cast<float> (origin.y + glyphHeight) / m_textureSize.y;
             const float left = placement.bounds.x + placementOffset.x, right = placement.bounds.z + placementOffset.x;
             const float top = placement.bounds.y + placementOffset.y, bottom = placement.bounds.w + placementOffset.y;
             const float quad[] = { left,top,u0,v0, right,top,u1,v0, right,bottom,u1,v1,
@@ -1873,7 +1976,7 @@ TextStyleUniforms CText::currentStyle () const {
 }
 
 void CText::drawGlyphs () {
-    if (m_usingMsdf) {
+    if (m_usingMsdf || m_glyphVertexCount > 0) {
         if (m_glyphVao == 0) {
             glGenVertexArrays (1, &m_glyphVao);
             glBindVertexArray (m_glyphVao);
@@ -1946,6 +2049,7 @@ void CText::render () {
     const unsigned int fontSize = currentFontSize ();
     if (fontSize != m_lastFontSize) {
 	m_lastFontSize = fontSize;
+        m_grayPage = {};
         m_msdfGlyphs.clear ();
 	FT_Set_Char_Size (m_ftFace, 0, m_lastFontSize, 300, 300);
 	for (const auto& [key, face] : m_fallbackFaces) {

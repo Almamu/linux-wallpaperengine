@@ -89,8 +89,7 @@ struct TextShapedLine {
 std::vector<TextShapedGlyph> shapeTextLine (
     const std::string& text, const std::function<FT_Face (uint32_t)>& fontForGlyph
 );
-float measureMsdfTextRowWidth (const std::vector<TextShapedGlyph>& glyphs, float spacing);
-float computeTextRowOffset (const std::string& align, float width, float widest, bool roundCenter);
+float measureTextRowWidth (const std::vector<TextShapedGlyph>& glyphs, float spacing);
 std::vector<TextShapedLine> layoutShapedTextLines (
     const std::string& text, const TextLayoutLimits& limits,
     const std::function<std::vector<TextShapedGlyph> (const std::string&)>& shape, float spacing = 0.0f
@@ -114,6 +113,34 @@ glm::vec2 computeTextAlignmentOffset (
     const std::string& horizontalAlign, const std::string& verticalAlign, const glm::vec4& glyphBounds, float ascender,
     float descender, float lineSpacing, size_t lineCount
 );
+
+float computeTextRowOffset (const std::string& align, float width, float widest, bool roundCenter);
+
+/** Streaming guard for rendering separate glyphs out of a shared coverage texture. */
+class TextGlyphSeparation {
+public:
+    void beginRow ();
+    [[nodiscard]] bool add (glm::ivec2 origin, glm::ivec2 size);
+
+private:
+    int m_right = -1;
+    int m_bottom = -1;
+    int m_previousBottom = -1;
+};
+
+/** A single bounded coverage page per font size, retained across scripted text changes. */
+class TextGlyphPage {
+public:
+    static constexpr int extent = 512;
+    [[nodiscard]] std::optional<glm::ivec2> place (uint32_t index, const FT_Bitmap_& bitmap);
+    [[nodiscard]] const uint8_t* pixels () const { return m_pixels.data (); }
+
+private:
+    glm::ivec2 m_cursor { 0 };
+    int m_rowHeight = 0;
+    std::map<uint32_t, glm::ivec2> m_origins;
+    std::vector<uint8_t> m_pixels;
+};
 
 struct TextEffectLayout {
     /** Native line-box surface dimensions, including authored padding on both sides. */
@@ -217,6 +244,7 @@ private:
     GLsizei m_glyphVertexCount = 0;
     bool m_usingMsdf = false;
     bool m_lastMsdfRequest = false;
+    TextGlyphPage m_grayPage;
     std::map<std::pair<FT_Face, uint32_t>, TextMsdfGlyph> m_msdfGlyphs;
 
     GLint m_uMVP = -1;

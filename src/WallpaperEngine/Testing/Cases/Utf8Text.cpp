@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -27,6 +28,39 @@ TEST_CASE ("classic text coverage honors bitmap pitch and monochrome packing", "
     coverage.assign (8, 32);
     blitTextBitmap (bitmap, { -1, 0 }, { 8, 1 }, coverage);
     CHECK (coverage == std::vector<uint8_t> { 32, 32, 32, 32, 32, 32, 255, 255 });
+}
+
+TEST_CASE ("gray glyph cache retains the measured horizontal gutter at the atlas edge", "[text][bitmap]") {
+    using WallpaperEngine::Render::Objects::TextGlyphPage;
+    for (const unsigned width : { 507u, 508u, 509u }) {
+        TextGlyphPage page;
+        unsigned char first[18] {};
+        std::fill_n (first, 18, 255);
+        const FT_Bitmap lead { .rows = 6, .width = 3, .pitch = 3, .buffer = first, .pixel_mode = FT_PIXEL_MODE_GRAY };
+        REQUIRE (page.place (42, lead) == glm::ivec2 (0));
+        std::vector<uint8_t> bytes (width * 2, 128);
+        const FT_Bitmap tail { .rows = 2, .width = width, .pitch = static_cast<int> (width),
+            .buffer = bytes.data (), .pixel_mode = FT_PIXEL_MODE_GRAY };
+        const auto last = page.place (43, tail);
+        REQUIRE (last == (width == 509 ? glm::ivec2 (0, 7) : glm::ivec2 (4, 0)));
+        CHECK (page.place (42, lead) == glm::ivec2 (0));
+        for (int y = 0; y < 6; ++y) {
+            const auto* row = page.pixels () + y * TextGlyphPage::extent;
+            CHECK (row[0] == (width == 508 && y < 2 ? 0 : 255));
+            CHECK (row[1] == 255);
+        }
+    }
+}
+
+TEST_CASE ("a full gray glyph page leaves existing entries usable", "[text][bitmap]") {
+    using WallpaperEngine::Render::Objects::TextGlyphPage;
+    TextGlyphPage page;
+    std::vector<uint8_t> bytes (511 * 512, 255);
+    FT_Bitmap bitmap { .rows = 512, .width = 511, .pitch = 511, .buffer = bytes.data (), .pixel_mode = FT_PIXEL_MODE_GRAY };
+    REQUIRE (page.place (1, bitmap) == glm::ivec2 (0));
+    CHECK_FALSE (page.place (2, bitmap).has_value ());
+    CHECK (page.place (1, bitmap) == glm::ivec2 (0));
+    CHECK (page.pixels ()[511 * 512 + 510] == 255);
 }
 
 TEST_CASE ("text spacing defaults to zero and preserves signed fractional pixels", "[text][spacing]") {
@@ -240,8 +274,8 @@ TEST_CASE ("text horizontal alignment includes the pen origin before positive be
     CHECK (computeTextAlignmentOffset ("right", "center", bounds, 63, -16, 78, 1).x == -23.0f);
 }
 
-TEST_CASE ("MSDF text rows preserve the fractional center inferred from measured ink", "[text][msdf][alignment]") {
-    using WallpaperEngine::Render::Objects::measureMsdfTextRowWidth;
+TEST_CASE ("Text rows preserve the fractional center inferred from measured ink", "[text][msdf][alignment]") {
+    using WallpaperEngine::Render::Objects::measureTextRowWidth;
     using WallpaperEngine::Render::Objects::TextShapedGlyph;
 
     const auto row = [] (float advance, float left, float right) {
@@ -250,15 +284,15 @@ TEST_CASE ("MSDF text rows preserve the fractional center inferred from measured
     const auto time = row (143.0f, 0.0f, 143.0f);
     const auto date = row (169.0f, -1.0f, 169.0f);
     const auto weekday = row (138.0f, 0.0f, 138.0f);
-    CHECK (measureMsdfTextRowWidth (time, 0.0f) == 143.0f);
-    CHECK (measureMsdfTextRowWidth (date, 0.0f) == 170.0f);
-    CHECK (measureMsdfTextRowWidth (weekday, 0.0f) == 138.0f);
-    CHECK ((measureMsdfTextRowWidth (date, 0.0f) - measureMsdfTextRowWidth (time, 0.0f)) * 0.5f == 13.5f);
+    CHECK (measureTextRowWidth (time, 0.0f) == 143.0f);
+    CHECK (measureTextRowWidth (date, 0.0f) == 170.0f);
+    CHECK (measureTextRowWidth (weekday, 0.0f) == 138.0f);
+    CHECK ((measureTextRowWidth (date, 0.0f) - measureTextRowWidth (time, 0.0f)) * 0.5f == 13.5f);
 }
 
-TEST_CASE ("MSDF row width includes the origin and blank glyph pens", "[text][msdf][alignment]") {
+TEST_CASE ("Text row width includes the origin and blank glyph pens", "[text][msdf][alignment]") {
     using WallpaperEngine::Render::Objects::computeTextRowOffset;
-    using WallpaperEngine::Render::Objects::measureMsdfTextRowWidth;
+    using WallpaperEngine::Render::Objects::measureTextRowWidth;
     using WallpaperEngine::Render::Objects::TextShapedGlyph;
 
     const std::vector<TextShapedGlyph> leadingBearing {
@@ -269,12 +303,50 @@ TEST_CASE ("MSDF row width includes the origin and blank glyph pens", "[text][ms
     const std::vector<TextShapedGlyph> trailingSpaces {
         { .advance = 22.0f, .right = 22.0f, .inkLeft = -1.0f }, space, space, space,
     };
-    REQUIRE (measureMsdfTextRowWidth (leadingBearing, 0.0f) == 41.0f);
-    const float width = measureMsdfTextRowWidth (trailingSpaces, 0.0f);
+    REQUIRE (measureTextRowWidth (leadingBearing, 0.0f) == 41.0f);
+    const float width = measureTextRowWidth (trailingSpaces, 0.0f);
     REQUIRE (width == 37.0f);
     CHECK (computeTextRowOffset ("left", width, 127.0f, false) == 0.0f);
     CHECK (computeTextRowOffset ("center", width, 127.0f, false) == 45.0f);
     CHECK (computeTextRowOffset ("right", width, 127.0f, false) == 90.0f);
     CHECK (computeTextRowOffset ("center", 36.0f, 127.0f, false) == 45.5f);
     CHECK (computeTextRowOffset ("center", 36.0f, 127.0f, true) == 46.0f);
+}
+
+TEST_CASE ("gray text preserves half-pixel alignment in the mesh", "[text][bitmap][alignment]") {
+    using WallpaperEngine::Render::Objects::computeTextRowOffset;
+    using WallpaperEngine::Render::Objects::measureTextRowWidth;
+    using WallpaperEngine::Render::Objects::TextShapedGlyph;
+
+    // Atami 24 pt at 300 DPI, GOOD above MORNING. The first line's final
+    // advance would add four pixels of trailing whitespace.
+    const std::vector<TextShapedGlyph> greeting {
+        { .advance = 78, .right = 74, .inkLeft = 5 },
+        { .advance = 80, .right = 78, .inkLeft = 5 },
+        { .advance = 81, .right = 78, .inkLeft = 5 },
+        { .advance = 74, .right = 70, .inkLeft = 5 },
+    };
+    const float width = measureTextRowWidth (greeting, 0.0f);
+    REQUIRE (width == 309.0f);
+    CHECK (computeTextRowOffset ("center", width, 484, false) == 87.5f);
+    CHECK (computeTextRowOffset ("center", width, 484, true) == 88.0f);
+    CHECK (computeTextRowOffset ("center", width, 647, false) == 169.0f);
+}
+
+TEST_CASE ("separate gray glyphs require a transparent texel between rectangles", "[text][bitmap]") {
+    using WallpaperEngine::Render::Objects::TextGlyphSeparation;
+
+    TextGlyphSeparation row;
+    REQUIRE (row.add ({ 0, 0 }, { 5, 9 }));
+    REQUIRE (row.add ({ 0, 0 }, { 0, 9 })); // blank
+    CHECK_FALSE (row.add ({ 4, 0 }, { 3, 5 })); // overlapping
+    CHECK_FALSE (row.add ({ 5, 0 }, { 3, 5 })); // touching
+    CHECK (row.add ({ 6, 0 }, { 3, 5 })); // one clear column
+    row.beginRow ();
+    CHECK_FALSE (row.add ({ 0, 8 }, { 3, 4 }));
+    CHECK_FALSE (row.add ({ 0, 9 }, { 3, 4 }));
+    CHECK (row.add ({ 0, 10 }, { 3, 4 })); // one clear row beneath the taller glyph
+    row.beginRow ();
+    row.beginRow (); // an empty line cannot reset vertical bounds
+    CHECK_FALSE (row.add ({ 0, 14 }, { 8, 9 }));
 }
