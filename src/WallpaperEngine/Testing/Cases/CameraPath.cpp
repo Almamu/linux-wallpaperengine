@@ -44,6 +44,15 @@ TEST_CASE ("Legacy camera paths interpolate timestamp transforms") {
     CHECK (quarter.zoom == Catch::Approx (1.203125f));
 }
 
+TEST_CASE ("Legacy camera interpolation rounds both tangent contributions before the endpoint") {
+    // The opening shot in 882248449. One ULP in the eye or target moves projected edges.
+    CameraPathChannel channel;
+    channel.keyframes = { { .time = 0.0f, .value = 7.782f }, { .time = 16.0f, .value = 8.842f } };
+    CHECK (channel.evaluateLegacy (4.0f, 0.0f) == 0x1.ffd3f8p+2f);
+    channel.keyframes = { { .time = 0.0f, .value = -0.333f }, { .time = 16.0f, .value = -2.518f } };
+    CHECK (channel.evaluateLegacy (4.0f, 0.0f) == -0x1.8dbc68p-1f);
+}
+
 TEST_CASE ("Legacy camera paths honor disabled entries and synthesize timestamps") {
     const JSON data = JSON::parse (R"json({
         "paths": [

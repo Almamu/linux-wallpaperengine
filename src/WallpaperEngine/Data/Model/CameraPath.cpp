@@ -60,8 +60,9 @@ float CameraPathChannel::evaluateLegacy (const float time, const float fallback)
 	const float previousTangentWeight = amountCubed - 2.0f * amountSquared + amount;
 	const float nextWeight = -2.0f * amountCubed + 3.0f * amountSquared;
 	const float nextTangentWeight = amountCubed - amountSquared;
-	return previousWeight * previous.value + previousTangentWeight * tangent + nextWeight * next.value
-	    + nextTangentWeight * tangent;
+	// Stock adds both tangents before the endpoint. Reordering these terms shifts projected edges.
+	return previousWeight * previous.value + previousTangentWeight * tangent + nextTangentWeight * tangent
+	    + nextWeight * next.value;
     }
 
     return this->keyframes.back ().value;
