@@ -320,7 +320,15 @@ void CWallpaper::setupShaders () {
 		    "sceneColor = nativeColorCorrection (sceneColor, g_ColorCorrection);\n"
 		    "if (g_ColorLutStrength > 0.0) sceneColor = mix (sceneColor, texture (g_ColorLut, sceneColor).rgb, g_ColorLutStrength);\n"
                     "if (g_HDRSourceScale > 0.0) sceneColor = clamp (sceneColor, vec3 (0.0), vec3 (2.0 * g_HDRHeadroom));\n"
-		    "sceneColor = mix (sceneColor, g_SceneFadeColor, g_SceneFadeAlpha);\n"
+		    "if (g_SceneFadeAlpha > 0.0) {\n"
+		    "    if (g_HDRSourceScale == 0.0 && !g_ScRGBPresentation) {\n"
+		    // Match the reference RGBA8 blend without a second draw. The blend
+		    // unit truncates to 12 fractional bits and rounds exact halves down.
+		    "        vec4 fade = floor (clamp (vec4 (g_SceneFadeColor, g_SceneFadeAlpha), 0.0, 1.0) * 4096.0);\n"
+		    "        fade = floor ((fade * 255.0 + 2047.0) / 4096.0);\n"
+		    "        sceneColor = roundEven (mix (sceneColor * 255.0, fade.rgb, fade.a / 255.0)) / 255.0;\n"
+		    "    } else sceneColor = mix (sceneColor, g_SceneFadeColor, g_SceneFadeAlpha);\n"
+		    "}\n"
 		    // Perform output grading in the universal scene/video/web composite.
 		    // Rec.709 luminance keeps saturation=0 perceptually useful; both defaults
 		    // are exact no-ops, so existing output remains unchanged.
