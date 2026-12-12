@@ -4695,10 +4695,10 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     }
     // Native 2D particles project the canvas before applying the emitter.
     // Rounding a centered origin first can shift trail edges by a subpixel.
-    if (!is3D && !worldSpace && (m_particle.flags & 4) == 0) {
+    if (!is3D && !worldSpace) {
 	// Preserve the complete view for camera motion, reflected draws and
 	// children that inherit their parent's world transform.
-	const bool restingCanvas = !reflection && !m_particleParent && !m_useRopeRenderer
+	const bool restingCanvas = (m_particle.flags & 4) == 0 && !reflection && !m_particleParent && !m_useRopeRenderer
 	    && glm::mat3 (view) == glm::mat3 (1.0f) && glm::vec2 (m_viewProjectionMatrix[3]) == glm::vec2 (0.0f);
 	const auto canvas = restingCanvas
 	    ? calculateParticleCanvasProjection (m_viewProjectionMatrix, { width, height },
@@ -4835,14 +4835,22 @@ void CParticle::updateParticleViewProjection (bool trail) {
 	    : camera.getProjection ()[1][1];
 	const float fov = perspective ? 2.0f * std::atan (1.0f / (projectionY * 2000.0f))
 	    : glm::radians (glm::clamp (camera.getFov (), 0.1f, 179.9f));
-	const float distance = 1.0f / (std::tan (fov * 0.5f) * projectionY);
+	const auto& output = getScene ().getOutputSize ();
+	const float aspect = output.x / output.y;
+	// The virtual lens for a flat canvas uses the scene camera focal length
+	// for both the eye distance and the horizontal/vertical clip scales.
+	const float focal = perspective ? 0.0f : cameraFocalLength (fov);
+	const float distance = perspective ? 1.0f / (std::tan (fov * 0.5f) * projectionY) : focal / projectionY;
 	glm::mat4 view = camera.getLookAt ();
 	view[3][2] = -distance;
-	const auto& output = getScene ().getOutputSize ();
 	const float farZ = glm::max (15000.0f, distance + 1000.0f);
 	glm::mat4 projection = camera.usesReverseDepth ()
-	    ? reversePerspective (fov, output.x / output.y, 5.0f, farZ)
-	    : glm::perspective (fov, output.x / output.y, 5.0f, farZ);
+	    ? reversePerspective (fov, aspect, 5.0f, farZ)
+	    : glm::perspective (fov, aspect, 5.0f, farZ);
+	if (!perspective) {
+	    projection[0][0] = focal / aspect;
+	    projection[1][1] = focal;
+	}
 	if (perspective && camera.isYFlipped ()) projection[1][1] *= -1.0f;
 	m_viewProjectionMatrix = projection * view;
 	// Native virtual projection preserves the scene eye used by ribbons.
