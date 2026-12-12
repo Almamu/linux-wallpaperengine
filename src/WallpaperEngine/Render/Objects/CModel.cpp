@@ -640,6 +640,9 @@ void CModel::setupMaterialPasses (const std::vector<const Material*>& materials)
 	    pass->setViewProjectionMatrix (&this->m_viewProjectionMatrix);
 	    pass->addUniform ("g_NormalModelMatrix", &this->m_normalMatrix);
 	    pass->addUniform ("g_EyePosition", &this->m_eyePosition);
+	    if (camera.isOrthogonal () && cur->shader == "generic4") {
+		pass->addUniform ("lwe_CanvasOffset", &this->m_canvasOffset);
+	    }
 	    if (this->m_skinningEnabled) {
 		pass->addUniform (
 		    "g_Bones", this->m_gpuSkinBones.data (), static_cast<int> (this->m_gpuSkinBones.size ())
@@ -1282,6 +1285,8 @@ void CModel::updateMatrices () {
     this->m_modelMatrix = this->resolveModelMatrix ();
     this->m_viewProjectionMatrix = camera.getRasterProjection () * camera.getLookAt ();
     const bool perspective = camera.isOrthogonal () && this->m_model.perspective->value->getBool ();
+    this->m_canvasOffset = camera.isOrthogonal () && !perspective
+	? glm::vec3 (camera.getWidth () * 0.5f, -camera.getHeight () * 0.5f, 0.0f) : glm::vec3 (0.0f);
     if (perspective) {
 	// Native derives the virtual eye from the current orthographic scale,
 	// preserving the size of geometry on Z=0 while giving depth perspective.
@@ -1390,16 +1395,19 @@ void CModel::renderReflection (const glm::mat4& view, const glm::vec3& eye) {
     const auto ordinaryModelViewProjection = this->m_modelViewProjectionMatrix;
     const auto ordinaryInverse = this->m_modelViewProjectionMatrixInverse;
     const auto ordinaryEye = this->m_eyePosition;
+    const auto ordinaryOffset = this->m_canvasOffset;
     const Data::Utils::ScopeGuard restore ([&] {
 	this->m_viewProjectionMatrix = ordinaryViewProjection;
 	this->m_modelViewProjectionMatrix = ordinaryModelViewProjection;
 	this->m_modelViewProjectionMatrixInverse = ordinaryInverse;
 	this->m_eyePosition = ordinaryEye;
+	this->m_canvasOffset = ordinaryOffset;
     });
     this->m_viewProjectionMatrix = viewProjection;
     this->m_modelViewProjectionMatrix = this->m_viewProjectionMatrix * this->m_modelMatrix;
     this->m_modelViewProjectionMatrixInverse = glm::inverse (this->m_modelViewProjectionMatrix);
     this->m_eyePosition = eye;
+    this->m_canvasOffset = glm::vec3 (0.0f);
     this->renderPasses (std::nullopt);
 }
 

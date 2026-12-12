@@ -109,8 +109,8 @@ std::string spliceShaderLines (std::string source) {
     return source;
 }
 
-bool isStockGeneric4 (std::string_view source) {
-    // FNV-1a of the Steam generic4.frag (build 23967692), with LF line endings.
+uint64_t shaderSourceHash (std::string_view source) {
+    // FNV-1a of the Steam shader (build 23967692), with LF line endings.
     // A project can override the stock filename with its own shader.
     uint64_t hash = 14695981039346656037ULL;
     for (size_t i = 0; i < source.size (); ++i) {
@@ -118,7 +118,7 @@ bool isStockGeneric4 (std::string_view source) {
 	if (byte == '\r' && i + 1 < source.size () && source[i + 1] == '\n') continue;
 	hash = (hash ^ byte) * 1099511628211ULL;
     }
-    return hash == 0xf8cc40571b3dae05ULL;
+    return hash;
 }
 } // namespace
 
@@ -155,7 +155,8 @@ void ShaderUnit::preprocess () {
     // ordered 2x2 mask measured on the D3D11/DXVK reference (RTX 3080); D3D
     // leaves the actual coverage conversion to the hardware.
     if (this->m_type == GLSLContext::UnitType_Fragment
-	&& (this->m_file == "generic4" || this->m_file == "generic4.frag") && isStockGeneric4 (this->m_content)) {
+	&& (this->m_file == "generic4" || this->m_file == "generic4.frag")
+	&& shaderSourceHash (this->m_content) == 0xf8cc40571b3dae05ULL) {
 	constexpr std::string_view discard = "if (gl_FragColor.a < 0.5) discard;";
 	if (const auto pos = this->m_preprocessed.find (discard); pos != std::string::npos) {
 	    this->m_preprocessed.replace (pos, discard.size (),
@@ -192,6 +193,21 @@ void ShaderUnit::preprocess () {
     if (const auto reflectedAmbientY = this->m_combos.find ("LWE_REFLECTED_AMBIENT_Y");
         this->m_type == GLSLContext::UnitType_Vertex && (this->m_file == "generic4" || this->m_file == "chroma4")
         && reflectedAmbientY != this->m_combos.end () && reflectedAmbientY->second == 1) {
+	// Stock projects uncentered canvas positions. Centering before the first
+	// float dot product can flip coverage at rotating silhouettes. Keep the
+	// centered world position for lighting, shadows and fog.
+	if (this->m_file == "generic4" && shaderSourceHash (this->m_content) == 0x4d97cefa4a7973e3ULL) {
+	    constexpr std::string_view clip = "gl_Position = mul(worldPos, g_ViewProjectionMatrix);";
+	    if (const auto pos = m_preprocessed.find (clip); pos != std::string::npos) {
+		m_preprocessed.replace (pos, clip.size (),
+		    "mat4 rasterModel = g_ModelMatrix;\n"
+		    "mat4 rasterVP = g_ViewProjectionMatrix;\n"
+		    "rasterModel[3].xyz += lwe_CanvasOffset;\n"
+		    "rasterVP[3] -= g_ViewProjectionMatrix * vec4(lwe_CanvasOffset, 0.0);\n"
+		    "gl_Position = rasterVP * (rasterModel * vec4(localPos, 1.0));");
+		m_preprocessed.insert (0, "uniform vec3 lwe_CanvasOffset;\n");
+	    }
+	}
 	// The orthographic model basis reflects authored Y. Evaluate the stock
 	// hemisphere blend against authored up while leaving point/vector lighting
 	// in its shared model/light basis.

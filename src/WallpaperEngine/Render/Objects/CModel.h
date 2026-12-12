@@ -170,6 +170,7 @@ private:
     glm::mat4 m_modelViewProjectionMatrixInverse = glm::mat4 (1.0f);
     glm::mat3 m_normalMatrix = glm::mat3 (1.0f);
     glm::vec3 m_eyePosition = glm::vec3 (0.0f);
+    glm::vec3 m_canvasOffset = glm::vec3 (0.0f);
 
     std::vector<Effects::CPass*> m_passes = {};
     std::vector<RenderSortClass> m_renderSortClasses = {};
