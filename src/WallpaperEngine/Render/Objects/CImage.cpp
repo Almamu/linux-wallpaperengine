@@ -56,7 +56,7 @@ std::array<GLfloat, 12> imageQuadTexcoords (float left, float bottom, float righ
     return { left, top, left, bottom, right, top, right, top, left, bottom, right, bottom };
 }
 
-// Scene images and named effect targets share the (0,1)-(1,0) UV edge.
+// Scene images and intermediate effect targets share the (0,1)-(1,0) UV edge.
 // Select the same corners for positions and UVs, leaving copy quads alone.
 template <size_t N>
 std::array<GLfloat, N> sceneQuadTriangles (const std::array<GLfloat, N>& vertices) {
@@ -2428,12 +2428,14 @@ void CImage::setupPasses () {
 	    isFirstPass ? projection : &this->m_framebufferReadProjection);
 
 	writesToTarget = this->configurePassTarget (pass, drawTo, asInput, effectInput, inTargetEffectSequence);
-	if (writesToTarget && !isFirstPass) {
+	const bool finalPass = !writesToTarget
+	    && this->shouldRenderFinalPass (lastMaterial != m_activePasses.rend () && pass == *lastMaterial);
+	if (!isFirstPass && !finalPass) {
 	    ensureTargetQuad ();
 	    spacePosition = m_targetSpacePosition;
 	    texcoord = m_texcoordTarget;
 	}
-	if (!writesToTarget && this->shouldRenderFinalPass (lastMaterial != m_activePasses.rend () && pass == *lastMaterial)) {
+	if (finalPass) {
 	    // Keep the offscreen route as well as the scene route. A layer may become
 	    // visible after scripts initialize, or hide while another layer samples it.
 	    const bool samplesSourceTexture = isFirstPass && this->m_puppetAlbedoFBO == nullptr;
