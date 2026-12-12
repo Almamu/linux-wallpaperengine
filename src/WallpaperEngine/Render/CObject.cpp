@@ -1,4 +1,5 @@
 #include "CObject.h"
+#include "Utils/Rotation.h"
 
 #include <algorithm>
 #include <glm/gtc/matrix_transform.hpp>
@@ -47,11 +48,8 @@ glm::mat4 localMatrix (const Object& object, const double time) {
 	angles = object.groupAngles->evaluateVec3 (time);
     }
 
-    glm::mat4 local = glm::translate (glm::mat4 (1.0f), origin);
-    // same rotation order and radian units as rotateVec3 in CImage.cpp
-    local = glm::rotate (local, angles.z, glm::vec3 (0.0f, 0.0f, 1.0f));
-    local = glm::rotate (local, angles.y, glm::vec3 (0.0f, 1.0f, 0.0f));
-    local = glm::rotate (local, angles.x, glm::vec3 (1.0f, 0.0f, 0.0f));
+    glm::mat4 local = Render::Utils::objectRotation (angles);
+    local[3] = glm::vec4 (origin, 1.0f);
     return glm::scale (local, scale);
 }
 } // namespace

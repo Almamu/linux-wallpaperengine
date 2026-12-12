@@ -404,6 +404,24 @@ void main() {
     }
 }
 
+TEST_CASE ("stock orthographic models use the projected position for the view vector", "[.][shader][model-view]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const TextureMap textures;
+    const ComboMap overrides;
+    const ShaderConstantMap constants;
+    for (const int reflected : { 0, 1 }) {
+	const ComboMap combos { { "LWE_REFLECTED_AMBIENT_Y", reflected } };
+	Shader shader (assets, "generic4", combos, overrides, textures, textures, constants);
+	const auto& source = shader.vertex ();
+	CHECK ((source.find ("(g_EyePosition + lwe_CanvasOffset) - rasterWorld.xyz") != std::string::npos) == (reflected == 1));
+	CHECK_THAT (source, Catch::Matchers::ContainsSubstring ("v_ViewDir.w = worldPos.y"));
+    }
+}
+
 TEST_CASE ("stock generic4 selects its coverage fallback at draw time", "[.][shader][generic4-a2c]") {
     // The production compatibility rule recognizes the original fragment by its full contents.
     const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");

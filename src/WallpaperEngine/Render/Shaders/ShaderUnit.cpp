@@ -232,7 +232,7 @@ void ShaderUnit::preprocess () {
         && reflectedAmbientY != this->m_combos.end () && reflectedAmbientY->second == 1) {
 	// Stock projects uncentered canvas positions. Centering before the first
 	// float dot product can flip coverage at rotating silhouettes. Keep the
-	// centered world position for lighting, shadows and fog.
+	// centered world position for shadows, local lights and fog.
 	if (this->m_file == "generic4" && shaderSourceHash (this->m_content) == 0x4d97cefa4a7973e3ULL) {
 	    constexpr std::string_view clip = "gl_Position = mul(worldPos, g_ViewProjectionMatrix);";
 	    if (const auto pos = m_preprocessed.find (clip); pos != std::string::npos) {
@@ -251,6 +251,12 @@ void ShaderUnit::preprocess () {
 		    "    mat4 rows = transpose(m);\n"
 		    "    return vec4(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v), dot(rows[3], v));\n"
 		    "}\n");
+		// The view vector uses the same DP4 result as projection. Centering
+		// before subtraction changes rim lighting on rotating surfaces.
+		constexpr std::string_view view = "g_EyePosition - worldPos.xyz;";
+		if (const auto at = m_preprocessed.find (view); at != std::string::npos) {
+		    m_preprocessed.replace (at, view.size (), "(g_EyePosition + lwe_CanvasOffset) - rasterWorld.xyz;");
+		}
 		// The tangent basis has the same row-dot convention as the position.
 		for (const std::string_view line : { "worldTangent = mul(tangent, modelTransform);",
 		                                     "worldBitangent = mul(bitangent, modelTransform);" }) {

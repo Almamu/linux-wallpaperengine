@@ -3,6 +3,7 @@
 
 #include "WallpaperEngine/Render/FBOProvider.h"
 #include "WallpaperEngine/Render/Depth.h"
+#include "WallpaperEngine/Render/Utils/Rotation.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include "WallpaperEngine/Render/FrameRateCounter.h"
 #include "WallpaperEngine/Render/WallpaperState.h"
@@ -129,6 +130,28 @@ TEST_CASE ("authored zero fit uses raw zero extents and native minimum storage",
     CHECK (FBOProvider::calculateEffectTargetSize (target, { 320, 180 }, 1) == glm::uvec2 (2, 2));
     // The generic helper still uses zero to mean no fit cap.
     CHECK (FBOProvider::calculateTargetSize ({ 320, 180 }, 1, true, 0) == glm::uvec2 (320, 180));
+}
+
+TEST_CASE ("Object rotation keeps the fixed axis and native sine rounding", "[render-quality][object-rotation]") {
+    using WallpaperEngine::Render::Utils::objectRotation;
+    const float angle = 1.7104226350784302f;
+    CHECK (objectRotation ({ angle, 0, 0 })[0][0] == 1.0f);
+    CHECK (objectRotation ({ 0, angle, 0 })[1][1] == 1.0f);
+    CHECK (objectRotation ({ 0, 0, angle })[2][2] == 1.0f);
+
+    // Two yaws reconstructed from the reference model and normal matrices.
+    const auto first = objectRotation ({ 0, std::bit_cast<float> (0x3f48ecf5U), 0 });
+    const auto third = objectRotation ({ 0, std::bit_cast<float> (0x4072479cU), 0 });
+    CHECK (std::bit_cast<uint32_t> (first[2][0]) == 0x3f34ec45U);
+    CHECK (std::bit_cast<uint32_t> (third[2][0]) == 0xbf19b539U);
+    CHECK (first[0][2] == -first[2][0]);
+
+    const glm::vec3 angles (-0.4f, 1.7f, 2.6f);
+    const auto actual = objectRotation (angles);
+    auto expected = glm::rotate (glm::mat4 (1.0f), angles.z, glm::vec3 (0, 0, 1));
+    expected = glm::rotate (expected, angles.y, glm::vec3 (0, 1, 0));
+    expected = glm::rotate (expected, angles.x, glm::vec3 (1, 0, 0));
+    for (int i = 0; i < 4; ++i) CHECK (glm::length (actual[i] - expected[i]) < 1e-6f);
 }
 
 TEST_CASE ("Scene camera projection preserves the native float coefficients", "[reverse-depth][camera]") {
