@@ -43,5 +43,10 @@ protected:
     JSClassID m_classId;
     JSClassDef m_definition;
     JSValue m_instance;
+
+    JSClassID m_userPropertiesClassId;
+    JSClassDef m_userPropertiesDefinition;
+    JSClassExoticMethods m_userPropertiesExotic;
+    JSValue m_userProperties;
 };
 }
