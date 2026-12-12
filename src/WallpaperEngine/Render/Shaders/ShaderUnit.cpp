@@ -216,6 +216,17 @@ void ShaderUnit::preprocess () {
     }
 
     this->preprocessIncludes ();
+    if (this->m_type == GLSLContext::UnitType_Vertex && this->m_file == "generic"
+	&& shaderSourceHash (this->m_content) == 0x79208032c2685935ULL) {
+	// The stock vertex shader projects with four row dot products (DP4).
+	constexpr std::string_view clip = "gl_Position = mul(worldPos, g_ViewProjectionMatrix);";
+	if (const auto pos = m_preprocessed.find (clip); pos != std::string::npos) {
+	    m_preprocessed.replace (pos, clip.size (),
+		"mat4 rows = transpose(g_ViewProjectionMatrix);\n"
+		"gl_Position = vec4(dot(rows[0], worldPos), dot(rows[1], worldPos), "
+		"dot(rows[2], worldPos), dot(rows[3], worldPos));");
+	}
+    }
     if (const auto reflectedAmbientY = this->m_combos.find ("LWE_REFLECTED_AMBIENT_Y");
         this->m_type == GLSLContext::UnitType_Vertex && (this->m_file == "generic4" || this->m_file == "chroma4")
         && reflectedAmbientY != this->m_combos.end () && reflectedAmbientY->second == 1) {

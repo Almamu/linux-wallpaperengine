@@ -17,6 +17,25 @@ inline glm::mat4 reversePerspective (float fov, float aspect, float nearZ, float
     return result;
 }
 
+// The scene camera uses a single-precision sine/cosine ratio for its focal
+// length. Its half-angle is already in (0, pi/2). Using 1/tan instead can
+// change the projected coverage of a triangle by a subpixel.
+inline glm::mat4 reverseCameraPerspective (float fov, float aspect, float nearZ, float farZ) {
+    const float angle = fov * 0.5f;
+    const float u = angle * angle;
+    const float sine = angle * (((((-2.3889859e-8f * u + 2.7525562e-6f) * u - 0.00019840874f)
+	* u + 0.008333331f) * u - 0.16666667f) * u + 1.0f);
+    const float cosine = ((((-2.6051615e-7f * u + 2.4760495e-5f) * u - 0.0013888378f)
+	* u + 0.041666638f) * u - 0.5f) * u + 1.0f;
+    glm::mat4 result (0.0f);
+    result[1][1] = cosine / sine;
+    result[0][0] = result[1][1] / aspect;
+    result[2][2] = nearZ / (farZ - nearZ);
+    result[2][3] = -1.0f;
+    result[3][2] = result[2][2] * farZ;
+    return result;
+}
+
 /** Clip control is context state; every draw restores the caller's convention. */
 class ClipDepthScope {
 public:

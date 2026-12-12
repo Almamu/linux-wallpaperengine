@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <bit>
 
 #include "WallpaperEngine/Render/FBOProvider.h"
 #include "WallpaperEngine/Render/Depth.h"
@@ -128,6 +129,15 @@ TEST_CASE ("authored zero fit uses raw zero extents and native minimum storage",
     CHECK (FBOProvider::calculateEffectTargetSize (target, { 320, 180 }, 1) == glm::uvec2 (2, 2));
     // The generic helper still uses zero to mean no fit cap.
     CHECK (FBOProvider::calculateTargetSize ({ 320, 180 }, 1, true, 0) == glm::uvec2 (320, 180));
+}
+
+TEST_CASE ("Scene camera projection preserves the native float coefficients", "[reverse-depth][camera]") {
+    // 50 degree camera at 640x360. One bit changes triangle coverage and depth ties.
+    const auto p = WallpaperEngine::Render::reverseCameraPerspective (glm::radians (50.0f), 640.0f / 360.0f, 0.1f, 10000.0f);
+    CHECK (std::bit_cast<uint32_t> (p[0][0]) == 0x3f9a678cU);
+    CHECK (std::bit_cast<uint32_t> (p[1][1]) == 0x40093f99U);
+    CHECK (std::bit_cast<uint32_t> (p[2][2]) == 0x3727c61aU);
+    CHECK (std::bit_cast<uint32_t> (p[3][2]) == 0x3dcccd53U);
 }
 
 TEST_CASE ("Finite reverse perspective preserves framing and near-to-far precision", "[reverse-depth]") {

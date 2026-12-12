@@ -256,7 +256,7 @@ void Camera::updateMatrices () {
     );
 
     m_rasterProjection = usesReverseDepth ()
-	? reversePerspective (glm::radians (glm::clamp (getFov (), 1.0f, 179.0f)), m_width / m_height, nearz, farz)
+	? reverseCameraPerspective (glm::radians (glm::clamp (getFov (), 1.0f, 179.0f)), m_width / m_height, nearz, farz)
 	: m_projection;
 
     // Native perspective framing uses FOV alone. The separate zoom channel is
