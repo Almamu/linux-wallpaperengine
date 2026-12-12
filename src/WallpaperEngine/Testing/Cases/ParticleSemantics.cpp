@@ -806,6 +806,19 @@ TEST_CASE ("position oscillation integrates native waves with a shared random fr
     CHECK (blended.x == Catch::Approx (.70075538f).margin (.00002f));
 }
 
+TEST_CASE ("position oscillation preserves the finite difference of adjacent samples", "[particle][oscillateposition]") {
+    using WallpaperEngine::Render::Objects::calculateParticlePositionOscillation;
+    ParticleInstance p;
+    p.age = 1.0625f;
+    p.lifetime = 2;
+    p.oscillationRandom = .5f;
+    const auto delta = calculateParticlePositionOscillation (
+        p, {0, 2}, {0, 0}, {0, 16}, {1, 0, 1}, {0, 0, 1, 1}, .015625f
+    );
+    CHECK (delta.x == Catch::Approx (.061686993f).epsilon (1e-6f).margin (1e-7f));
+    CHECK (delta.z == delta.x);
+}
+
 TEST_CASE ("size oscillation retains native defaults and authored blending", "[particle][oscillatesize]") {
     WallpaperEngine::Data::Model::Project project {};
     const auto object = WallpaperEngine::Data::Parsers::ObjectParser::parse (

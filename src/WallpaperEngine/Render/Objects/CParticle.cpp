@@ -2800,8 +2800,10 @@ InitializerFunc CParticle::createVelocityRandomInitializer (const VelocityRandom
 
     return [this, minValue, maxValue, speedOverride] (ParticleInstance& p) {
 	const float speedMultiplier = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
-	glm::vec3 vel = WallpaperEngine::Maths::randomVec3 (m_rng, minValue->getVec3 (), maxValue->getVec3 ())
-	    * speedMultiplier;
+	// The instance speed scales the authored range before sampling.
+	glm::vec3 vel = WallpaperEngine::Maths::randomVec3 (
+	    m_rng, minValue->getVec3 () * speedMultiplier, maxValue->getVec3 () * speedMultiplier
+	);
 	vel.y = -vel.y;
 	p.velocity += vel;
     };
@@ -3199,7 +3201,7 @@ OperatorFunc CParticle::createMovementOperator (const MovementOperator& op) {
 	// Native 140237720 uses the scene frame interval before instance rate.
 	// Position/gravity keep raw dt; only drag receives the adjusted force dt.
 	const float forceDt = dt * std::pow (std::min (0.025f / getScene ().getDeltaTime (), 1.0f), 0.7f);
-	glm::vec3 gravity = gravityValue->getVec3 ();
+	glm::vec3 gravity = gravityValue->getVec3 () * speed;
 	// Flip gravity Y for centered space
 	gravity.y = -gravity.y;
 
@@ -3213,7 +3215,7 @@ OperatorFunc CParticle::createMovementOperator (const MovementOperator& op) {
 	    if (!usesRoundedParticleSlots () || i < m_boidsSlotExtent) p.previousPosition = p.position;
 	    // Native movement applies gravity before advancing position, then drag.
 	    // Otherwise a large drag*dt discards every frame's force without motion.
-	    p.velocity += gravity * dt * speed;
+	    p.velocity += gravity * dt;
 	    p.position += p.velocity * dt;
 
 	    p.velocity *= 1.0f - std::min (drag * forceDt, 1.0f - std::numeric_limits<float>::epsilon ());
@@ -4191,6 +4193,30 @@ OperatorFunc CParticle::createControlPointAttractOperator (const ControlPointAtt
     };
 }
 
+// Scalar form of the native oscillator sine. The position operator integrates
+// differences between adjacent samples, so even a last-bit change accumulates.
+static float particleOscillationSine (const float angle) {
+    float x = std::abs (angle);
+    if (!(x < 8192.0f)) return std::sin (angle);
+
+    // Reduce to [-pi/4, pi/4] using the three parts of pi/4 in opcode 7.
+    const int octant = (static_cast<int> (x * 1.27323949f) + 1) & ~1;
+    x -= octant * 0.78515625f;
+    x -= octant * 0.000241875648f;
+    x -= octant * 3.77489506e-8f;
+    const float z = x * x;
+    float wave;
+    if (octant & 2) {
+        const float q = (2.44331568e-5f * z - 0.00138873165f) * z + 0.0416666456f;
+        wave = (q * z * z - 0.5f * z) + 1.0f;
+    } else {
+        const float q = (-0.000195152956f * z + 0.00833216123f) * z - 0.166666552f;
+        wave = q * z * x + x;
+    }
+    if (octant & 4) wave = -wave;
+    return std::signbit (angle) ? -wave : wave;
+}
+
 float WallpaperEngine::Render::Objects::calculateParticleOscillationMultiplier (
     const ParticleInstance& particle, const glm::vec2 frequencyRange, const glm::vec2 phaseRange,
     const glm::vec2 scaleRange, const glm::vec4 blendTimes
@@ -4253,14 +4279,17 @@ glm::vec3 WallpaperEngine::Render::Objects::calculateParticlePositionOscillation
     // Native opcodes 7/29 integrate the finite sine difference, including a
     // negative previous age at birth. X/Z share a wave; Y offsets time by r*2pi.
     const float random = particle.oscillationRandom;
-    const float frequency = glm::mix (frequencyRange.x, frequencyRange.y, random);
-    const float time = particle.age + glm::mix (phaseRange.x, phaseRange.y, random);
+    const float frequency = frequencyRange.x + random * (frequencyRange.y - frequencyRange.x);
+    const float phase = phaseRange.x + random * (phaseRange.y - phaseRange.x);
+    const float time = particle.age + phase;
     const float yTime = time + random * glm::two_pi<float> ();
-    const float amplitude = glm::mix (scaleRange.x, scaleRange.y, random)
+    const float amplitude = (scaleRange.x + random * (scaleRange.y - scaleRange.x))
         * particleOperatorBlend (particle.getLifetimePos (), blendTimes);
-    const float xz = std::sin (time * frequency) - std::sin ((time - deltaTime) * frequency);
-    const float y = std::sin (yTime * frequency) - std::sin ((yTime - deltaTime) * frequency);
-    return glm::vec3 (xz, y, xz) * mask * amplitude;
+    const auto difference = [frequency, deltaTime] (const float t) {
+        return particleOscillationSine (t * frequency) - particleOscillationSine ((t - deltaTime) * frequency);
+    };
+    const float xz = difference (time);
+    return glm::vec3 (xz, difference (yTime), xz) * mask * amplitude;
 }
 
 OperatorFunc CParticle::createOscillatePositionOperator (const OscillatePositionOperator& op) {
