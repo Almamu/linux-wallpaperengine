@@ -623,6 +623,36 @@ TEST_CASE ("Property opacity uses the baked keyframe curve at a thunder pulse") 
     CHECK (opacity.evaluateFloat (0, time) == 1.0f);
 }
 
+TEST_CASE ("Live single and loop curves sample the float seconds cursor", "[property-animation]") {
+    using namespace WallpaperEngine::Data::Model;
+    // Hyuga's vertical blur and sunlight opacity, read from the stock draw constants.
+    PropertyAnimation blur {
+	.channels = { { 0, { { 0, .35f, {}, { true, { .75f, 0 } } },
+	    { 60, .35f, { true, { -.75f, .035f } }, { true, { 1, -.017499998f } } },
+	    { 90, 0, { true, { -1, 0 } }, {} } } } },
+	.fps = 30, .length = 90, .mode = "single", .relative = false,
+    };
+    PropertyAnimation sun {
+	.channels = { { 0, { { 0, .75f, {}, { true, { .9375f, 0 } } },
+	    { 160, 1, { true, { -.9375f, 0 } }, { true, { 1, 0 } } },
+	    { 300, .75f, { true, { -.9375f, 0 } }, {} } } } },
+	.fps = 30, .length = 300, .mode = "loop", .relative = false,
+    };
+    double time = 0;
+    for (int n = 1; n <= 119; ++n) {
+	const float dt = n == 1 ? .0001f : n <= 16 ? .034f : n <= 30 ? .035f
+	    : (n - 1) % 30 < 20 ? .033f : .034f;
+	time += dt;
+	blur.advanceCurveClock (time);
+	sun.advanceCurveClock (time);
+	if (n == 4) CHECK (blur.evaluateFloat (0, time) == .35021400451660156f);
+    }
+    CHECK (blur.evaluateFloat (0, time) == 0.0f);
+    CHECK (sun.evaluateFloat (0, time) == .96970999240875244f);
+    sun.advanceCurveClock (time + 7.0);
+    CHECK (sun.evaluateFloat (0, time + 7.0) == Catch::Approx (sun.evaluateFloat (0, time - 3.0)));
+}
+
 TEST_CASE ("Short property rotations interpolate whole-frame curve samples") {
     // Bunk (2134765860), Fan auto 238. The baked middle sample falls slightly short of pi.
     const auto setting = UserSettingParser::parse (JSON::parse (R"({

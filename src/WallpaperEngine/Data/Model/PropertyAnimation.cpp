@@ -126,8 +126,8 @@ std::vector<PropertyAnimation::Event> PropertyAnimation::takeEvents (const doubl
     return result;
 }
 
-bool PropertyAnimation::automaticMirror () const {
-    return mode == "mirror" && playing && fps > 0.0f && length > 0.0f
+bool PropertyAnimation::usesCurveCursor () const {
+    return (mode == "mirror" || mode == "loop" || mode == "single") && playing && fps > 0.0f && length > 0.0f
 	&& rate == 1.0f && anchorTime == 0.0 && anchorFrame == 0.0;
 }
 
@@ -137,26 +137,35 @@ void PropertyAnimation::advanceCurveClock (const double time) {
 	return;
     }
     // Linked properties and multiple names may share this clock in one tick.
-    if (!automaticMirror () || time <= mirrorCursor.time) return;
+    if (!usesCurveCursor () || time <= curveCursor.time) return;
 
-    // Native advances a float seconds cursor, reflecting the overshoot at
+    // Native advances a float seconds cursor, reflecting a mirror at
     // either end. Folding the absolute frame instead changes blend rounding.
     const float duration = length / fps;
-    const float delta = static_cast<float> (time - mirrorCursor.time);
-    mirrorCursor.time = time;
-    if (delta >= duration) {
-	// A late registration or long gap can span several turnarounds.
-	mirrorCursor.reverse = std::fmod (elapsedFrame (time), 2.0 * length) >= length;
-	mirrorCursor.seconds = frameAt (time) / fps;
+    const float delta = static_cast<float> (time - curveCursor.time);
+    curveCursor.time = time;
+    if (mode == "single") {
+	curveCursor.seconds = std::min (duration, curveCursor.seconds + delta);
 	return;
     }
-    mirrorCursor.seconds += mirrorCursor.reverse ? -delta : delta;
-    if (mirrorCursor.reverse && mirrorCursor.seconds <= 0.0f) {
-	mirrorCursor.seconds = -std::fmod (mirrorCursor.seconds, duration);
-	mirrorCursor.reverse = false;
-    } else if (!mirrorCursor.reverse && mirrorCursor.seconds >= duration) {
-	mirrorCursor.seconds = duration - std::fmod (mirrorCursor.seconds, duration);
-	mirrorCursor.reverse = true;
+    if (mode == "loop") {
+	curveCursor.seconds += delta;
+	if (curveCursor.seconds >= duration) curveCursor.seconds = std::fmod (curveCursor.seconds, duration);
+	return;
+    }
+    if (delta >= duration) {
+	// A late registration or long gap can span several turnarounds.
+	curveCursor.reverse = std::fmod (elapsedFrame (time), 2.0 * length) >= length;
+	curveCursor.seconds = frameAt (time) / fps;
+	return;
+    }
+    curveCursor.seconds += curveCursor.reverse ? -delta : delta;
+    if (curveCursor.reverse && curveCursor.seconds <= 0.0f) {
+	curveCursor.seconds = -std::fmod (curveCursor.seconds, duration);
+	curveCursor.reverse = false;
+    } else if (!curveCursor.reverse && curveCursor.seconds >= duration) {
+	curveCursor.seconds = duration - std::fmod (curveCursor.seconds, duration);
+	curveCursor.reverse = true;
     }
 }
 
@@ -165,10 +174,13 @@ float PropertyAnimation::evaluateChannel (int channel, double time, float fallba
     // the Bezier directly at fractional frames changes short authored loops.
     const auto& clock = playbackClock ();
     float lower, blend;
-    if (clock.mirrorCursor.time == time && clock.automaticMirror ()) {
+    if (clock.curveCursor.time == time && clock.usesCurveCursor ()) {
+	// Avoid interpolating just short of the final key after clamping.
+	if (clock.mode == "single" && clock.curveCursor.seconds >= clock.length / clock.fps)
+	    return evaluateFrame (channel, clock.length, fallback);
 	const float interval = 1.0f / clock.fps;
-	lower = std::floor (clock.mirrorCursor.seconds / interval);
-	blend = std::fmod (clock.mirrorCursor.seconds, interval) / interval;
+	lower = std::floor (clock.curveCursor.seconds / interval);
+	blend = std::fmod (clock.curveCursor.seconds, interval) / interval;
     } else {
 	const float frame = frameAt (time);
 	lower = std::floor (frame);

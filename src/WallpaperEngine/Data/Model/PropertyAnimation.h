@@ -61,7 +61,7 @@ struct PropertyAnimation {
 	double time = 0.0;
 	float seconds = 0.0f;
 	bool reverse = false;
-    } mirrorCursor {};
+    } curveCursor {};
     void advanceCurveClock (double time);
 
     [[nodiscard]] double elapsedFrame (double time) const;
@@ -95,7 +95,7 @@ struct PropertyAnimation {
     [[nodiscard]] glm::vec3 evaluateVec3 (const glm::vec3& base, double time) const;
 
 private:
-    [[nodiscard]] bool automaticMirror () const;
+    [[nodiscard]] bool usesCurveCursor () const;
     [[nodiscard]] float evaluateFrame (int channel, float frame, float fallback) const;
 };
 } // namespace WallpaperEngine::Data::Model

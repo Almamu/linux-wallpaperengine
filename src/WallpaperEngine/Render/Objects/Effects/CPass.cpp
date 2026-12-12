@@ -20,6 +20,7 @@
 #include "WallpaperEngine/Render/CFBO.h"
 #include "WallpaperEngine/Render/CompositionScratch.h"
 #include "WallpaperEngine/Render/Objects/CImage.h"
+#include "WallpaperEngine/Render/Utils/Rotation.h"
 
 #include "WallpaperEngine/Render/Shaders/Variables/ShaderVariable.h"
 #include "WallpaperEngine/Render/Shaders/Variables/ShaderVariableFloat.h"
@@ -38,6 +39,34 @@ using namespace WallpaperEngine::Render::Shaders::Variables;
 using namespace WallpaperEngine::Render::Objects::Effects;
 
 extern float g_Daytime;
+
+// A direct child of a centered planar group already has authored local
+// coordinates. Going through scene space and back rounds the trail corners.
+// Keep the original depth, attachments and non-centered projection paths.
+static void projectLocalEmitter (const CRenderable& renderable, glm::mat4& mvp) {
+    const auto& object = renderable.getObject ();
+    if (!object.parent || object.attachment || !object.is<Data::Model::Particle> ()) return;
+    const auto& scene = renderable.getScene ();
+    const auto* group = dynamic_cast<const CImage*> (scene.getObject (*object.parent));
+    if (!group || !group->isCompositionLayer () || group->getImage ().alignment != "center") return;
+
+    const auto* particle = object.as<Data::Model::Particle> ();
+    // World-space births already include the emitter transform. Nested
+    // emitters also inherit a separate simulation transform.
+    if ((particle->flags & 1) != 0 || scene.getScene ().camera.projection.isPerspective
+        || scene.getObject (renderable.getId ()) != &renderable) return;
+    const double time = scene.getElapsedTime ();
+    auto local = Render::Utils::objectRotation (particle->angles->evaluateVec3 (time));
+    local[3] = glm::vec4 (object.origin->evaluateVec3 (time), 1.0f);
+    local = glm::scale (local, particle->scale->evaluateVec3 (time));
+
+    const glm::vec2 clipScale = glm::vec2 (2.0f, -2.0f) / group->getSize ();
+    for (int column = 0; column < 4; ++column) {
+        const float sign = column == 1 ? -1.0f : 1.0f;
+        mvp[column].x = local[column].x * clipScale.x * sign;
+        mvp[column].y = local[column].y * clipScale.y * sign;
+    }
+}
 
 const TextureMap DEFAULT_BINDS = {};
 const ImageEffectPassOverride DEFAULT_OVERRIDE = {};
@@ -841,7 +870,8 @@ void CPass::render () {
         const auto* originalMvp = m_modelViewProjectionMatrix;
         const auto* originalInverse = m_modelViewProjectionMatrixInverse;
         const auto* originalViewProjection = m_viewProjectionMatrix;
-        const glm::mat4 mvp = *projection * *originalMvp;
+        glm::mat4 mvp = *projection * *originalMvp;
+        if (m_pass.shader == "genericparticle") projectLocalEmitter (m_renderable, mvp);
         const glm::mat4 inverse = glm::inverse (mvp);
         const glm::mat4 viewProjection = *projection * *originalViewProjection;
         WallpaperEngine::Data::Utils::ScopeGuard restore ([&] {
