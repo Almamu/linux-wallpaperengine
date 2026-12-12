@@ -18,6 +18,33 @@ using namespace WallpaperEngine::Render::Shaders;
 
 namespace {
 constexpr size_t GLSL_CACHE_BUDGET_BYTES = 64ULL * 1024 * 1024;
+
+// The stock lighting shader uses MAD for both GGX denominators, then squares
+// the distribution denominator before multiplying by pi. SPIRV-Cross lowers
+// fma to two operations for GLSL 330, so restore it in the driver source.
+void preserveGgxArithmetic (std::string& source) {
+    constexpr std::string_view distribution =
+	"float denominator = ((NH * NH) * (rSqr2 - 1.0)) + 1.0;\n"
+	"    return rSqr2 / ((3.1415927410125732421875 * denominator) * denominator);";
+    constexpr std::string_view geometry = "return NV / ((NV * (1.0 - roughnessScaled)) + roughnessScaled);";
+    const auto d = source.find (distribution);
+    if (d == std::string::npos || source.find ("float Distribution_GGX(") == std::string::npos) return;
+    const auto g = source.find (geometry, d + distribution.size ());
+    if (g == std::string::npos || source.find ("float Schlick_GGX(") == std::string::npos) return;
+
+    source.replace (g, geometry.size (),
+	"\n#ifdef GL_ARB_gpu_shader5\n"
+	"    precise float divisor = fma(NV, 1.0 - roughnessScaled, roughnessScaled);\n"
+	"    return NV / divisor;\n"
+	"#else\n    " + std::string (geometry) + "\n#endif");
+    source.replace (d, distribution.size (),
+	"\n#ifdef GL_ARB_gpu_shader5\n"
+	"    precise float denominator = fma(NH * NH, fma(rSqr, rSqr, -1.0), 1.0);\n"
+	"    precise float squared = denominator * denominator;\n"
+	"    return rSqr2 / (3.1415927410125732421875 * squared);\n"
+	"#else\n    " + std::string (distribution) + "\n#endif");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
 }
 
 TBuiltInResource BuiltInResource = { .maxLights = 32,
@@ -364,8 +391,12 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
 	options.vertex.flip_vert_y = false;
 	fragmentCompiler.set_common_options (options);
 
+        auto driverFragment = fragmentCompiler.compile ();
+        if (fragment.find ("// begin of include from file common_pbr_2.h") != std::string::npos) {
+            preserveGgxArithmetic (driverFragment);
+        }
         result = { vertexCompiler.compile () + "#if 0\n" + vertex + "\n#endif",
-                   fragmentCompiler.compile () + "#if 0\n" + fragment + "\n#endif" };
+                   driverFragment + "#if 0\n" + fragment + "\n#endif" };
 
         ShaderDiskCache::get ().store ("glsl", cacheKey, result);
     }

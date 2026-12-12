@@ -311,6 +311,29 @@ TEST_CASE ("native clip discards fragments with a negative component", "[shader]
     }
 }
 
+TEST_CASE ("stock GGX uses native multiply-add order on cold and cached translations", "[.][shader][ggx]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const ComboMap combos { { "LIGHTING", 1 }, { "LIGHTS_DIRECTIONAL", 1 }, { "SCENE_ORTHO", 1 } };
+    const ComboMap overrides;
+    const TextureMap textures;
+    const ShaderConstantMap constants;
+    Shader shader (assets, "genericimage4", combos, overrides, textures, textures, constants);
+    auto& context = GLSLContext::get ();
+    const auto first = context.toGlsl (shader.vertex (), shader.fragment ());
+    const auto second = context.toGlsl (shader.vertex (), shader.fragment ());
+    REQUIRE_FALSE (first.second.empty ());
+    CHECK (first.second == second.second);
+    const auto active = first.second.substr (0, first.second.find ("#if 0"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("#ifdef GL_ARB_gpu_shader5"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(NH * NH, fma(rSqr, rSqr, -1.0), 1.0)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(NV, 1.0 - roughnessScaled, roughnessScaled)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("return NV / ((NV * (1.0 - roughnessScaled))"));
+}
+
 TEST_CASE ("stock generic4 selects its coverage fallback at draw time", "[.][shader][generic4-a2c]") {
     // The production compatibility rule recognizes the original fragment by its full contents.
     const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
