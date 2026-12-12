@@ -515,6 +515,7 @@ private:
     bool m_hasModelCollisionOperator { false };
     bool usesRoundedParticleSlots () const { return m_hasBoidsOperator || m_hasModelCollisionOperator; }
     bool usesNativeParticleSlots () const { return m_hasControlPointOutputOperator || usesRoundedParticleSlots (); }
+    bool drawsSpritesBySlot () const;
     void advanceRemapSlots (float dt);
     uint32_t acquireRemapSlot ();
     void synchronizeRemapSlots ();

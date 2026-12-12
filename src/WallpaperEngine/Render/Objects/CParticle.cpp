@@ -1408,6 +1408,11 @@ void CParticle::publishRemapSlots () {
     }
 }
 
+bool CParticle::drawsSpritesBySlot () const {
+    return !m_useRopeRenderer && !getScene ().getScene ().camera.projection.isPerspective && !m_draws.empty ()
+        && (m_hasRefract || m_draws.front ().pass->getBlendingMode () == BlendingMode_Translucent);
+}
+
 void CParticle::finalizeParticleBirths (const uint32_t firstNewParticle, const uint32_t firstManual) {
     for (uint32_t i = firstNewParticle; i < m_particleCount; ++i) {
         m_particles[i].serial = ++m_nextParticleSerial;
@@ -1415,10 +1420,9 @@ void CParticle::finalizeParticleBirths (const uint32_t firstNewParticle, const u
             m_remapSlots[m_particles[i].remapSlot].serial = m_particles[i].serial;
     }
     if (firstNewParticle == m_particleCount) return;
-    // Refractive sprites and trails blend by pool slot, even though simulation compacts by age.
+    // A new sprite in a reused low slot blends behind older sprites in higher slots.
     // Only the first m_particleCount slots need checking to accommodate all births.
-    if (m_hasRefract && !m_useRopeRenderer && !usesNativeParticleSlots ()
-        && !getScene ().getScene ().camera.projection.isPerspective) {
+    if (drawsSpritesBySlot () && !usesNativeParticleSlots ()) {
         std::fill_n (m_indices.begin (), m_particleCount, 0u);
         for (uint32_t i = 0; i < firstNewParticle; ++i) {
             const auto slot = m_particles[i].remapSlot;
@@ -4957,7 +4961,7 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
     const bool is3D = getScene ().getScene ().camera.projection.isPerspective;
     uint32_t extent = m_particleCount;
     uint32_t* drawSlots = nullptr;
-    if (m_hasRefract && !is3D && !reflection) {
+    if (!reflection && drawsSpritesBySlot ()) {
         for (uint32_t i = 0; i < m_particleCount; ++i)
             extent = std::max (extent, m_particles[i].remapSlot + 1u);
 
