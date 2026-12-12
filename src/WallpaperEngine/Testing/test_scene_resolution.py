@@ -43,6 +43,27 @@ void main() {
     gl_FragColor = sourceSize ? texSample2D(g_Texture0, v_TexCoord) : vec4(1, 0, 1, 1);
 }
 """
+COMPOSITION_SOURCE = """
+uniform sampler2D g_Texture0;
+uniform vec4 g_Texture0Resolution;
+varying vec2 v_TexCoord;
+void main() {
+    bool authoredSize = all(equal(g_Texture0Resolution.xy, vec2(640.0, 360.0)));
+    vec3 source = texSample2D(g_Texture0, v_TexCoord).rgb;
+    gl_FragColor = vec4(authoredSize ? source : vec3(1, 0, 1), 1.0);
+}
+"""
+COMPOSITION_TERMINAL = """
+uniform sampler2D g_Texture0;
+uniform vec4 g_Texture0Resolution;
+varying vec2 v_TexCoord;
+void main() {
+    bool authoredInput = all(equal(g_Texture0Resolution.xy, vec2(640.0, 360.0)));
+    bool scenePixel = gl_FragCoord.x < 320.0;
+    vec3 source = texSample2D(g_Texture0, v_TexCoord).rgb;
+    gl_FragColor = vec4(authoredInput && scenePixel ? source.gbr : vec3(1, 1, 0), 1.0);
+}
+"""
 RED, BLUE, GREEN, BLACK = (255, 0, 0), (0, 0, 255), (0, 255, 0), (0, 0, 0)
 
 
@@ -132,15 +153,22 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
             (root / "shaders/effects/waterripple.frag").write_text(fragment)
         else:
             (root / "shaders/identity.vert").write_text(VERTEX)
-            (root / "shaders/identity.frag").write_text(IDENTITY)
-        identity_pass = {"material": "materials/identity.json"}
-        if effect_target is not None:
-            identity_pass["target"] = effect_target
-        write_json(root / "effects/identity/effect.json", {"passes": [identity_pass]})
-        write_json(root / "materials/identity.json", {"passes": [{
-            "shader": shader, "combos": {"TRANSFORM": 1},
-            "blending": "normal", "cullmode": "nocull",
-            "depthtest": "disabled", "depthwrite": "disabled"}]})
+            (root / "shaders/identity.frag").write_text(
+                COMPOSITION_SOURCE if effect == "composition_chain" else IDENTITY)
+        shaders = {"identity": shader}
+        if effect == "composition_chain":
+            (root / "shaders/composition_terminal.vert").write_text(VERTEX)
+            (root / "shaders/composition_terminal.frag").write_text(COMPOSITION_TERMINAL)
+            shaders["composition_terminal"] = "composition_terminal"
+        for name, shader in shaders.items():
+            effect_pass = {"material": f"materials/{name}.json"}
+            if effect_target is not None:
+                effect_pass["target"] = effect_target
+            write_json(root / f"effects/{name}/effect.json", {"passes": [effect_pass]})
+            write_json(root / f"materials/{name}.json", {"passes": [{
+                "shader": shader, "combos": {"TRANSFORM": 1},
+                "blending": "normal", "cullmode": "nocull",
+                "depthtest": "disabled", "depthwrite": "disabled"}]})
 
     capture, control = root / "result.png", root / "control.sock"
     env = dict(os.environ, WPE_LOG_FILE=str(root / "engine.log"), WPE_CONTROL_SOCKET=str(control))
@@ -265,6 +293,21 @@ def run(engine, root):
         check(f"authored composition capture at {scale} render scale", dimensions, expected)
         check(f"authored composition retains center color at {scale} render scale",
               image.getpixel((160, 90)), GREEN)
+
+    # Both effects read 640x360 textures, while the terminal effect draws at
+    # 320x180. The channel swap exposes both the child and the copied background.
+    parent = {"id": 10, "name": "authored composition chain", "origin": "320 180 0", "size": "640 360",
+              "image": "models/util/composelayer.json", "effects": [
+                  {"id": 11, "file": "effects/identity/effect.json"},
+                  {"id": 12, "file": "effects/composition_terminal/effect.json"},
+              ]}
+    background = layer(1, "320 180 0", "640 360")
+    child = layer(2, "0 0 0", "160 160", parent=10)
+    image, _ = render(engine, root / "authored-composition-chain", "stretch", [background, parent, child],
+                      {1: Image.new("RGB", (8, 8), BLUE), 2: Image.new("RGB", (8, 8), RED)},
+                      effect="composition_chain", canvas=(640, 360), extra_args=("--render-scale", "1", "--msaa", "off"))
+    check("authored composition effects retain the child and copied background at scene pixels",
+          [image.getpixel((160, 90)), image.getpixel((240, 90))], [BLUE, GREEN])
 
     # A translated group clips its child at the authored edge without moving
     # the portion of the child that remains inside the group.

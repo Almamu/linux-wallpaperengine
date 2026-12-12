@@ -29,6 +29,7 @@
 #include "WallpaperEngine/Data/Utils/MemoryStream.h"
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Render/CTexture.h"
+#include "WallpaperEngine/Render/CompositionScratch.h"
 #include "WallpaperEngine/Render/Utils/NormalMatrix.h"
 #include "WallpaperEngine/Scripting/ScriptEngine.h"
 
@@ -2171,7 +2172,18 @@ void CImage::setup () {
 	    **this->m_materials.compatibilityMaterials.back ()->passes.begin (),
 	    *this->m_materials.compatibilityOverrides.back (), std::nullopt, std::nullopt, {}, retainedPresentation
 	));
-	if (retainedPresentation) {
+	// For a local group the background and children already occupy the
+	// authored texture. A plain effect chain can sample it directly and
+	// draw its last effect to the scene. Keep both copy passes available
+	// for retained outputs and for frames that use scene-space capture.
+	const bool localChain = m_compositionFBO && m_image.sizeSpecified && m_image.copyBackground
+	    && !dynamicEffects && !finalFog && !m_image.ledSource->value->getBool ()
+	    && basePasses.size () == 1 && basePasses.front ()->shader == "composelayer"
+	    && m_passes.size () >= 4 && m_swapCommands.empty () && m_copyPasses.empty ()
+	    && std::ranges::none_of (m_passes, [] (const auto* pass) {
+		   return pass->getTarget ().has_value () || !pass->getBinds ().empty ();
+	       });
+	if (retainedPresentation || localChain) {
 	    this->m_retainedEffectPresentation = this->m_passes.back ();
 	} else {
 	    // The source already applied the image tint and opacity.
@@ -2290,7 +2302,11 @@ void CImage::renderDirectColorBlend (const CTexture& source) {
 void CImage::updateEffectVisibility () {
     const bool retainedPresentation = m_retainedEffectPresentation != nullptr
 	&& (getScene ().isRenderTargetRetained (m_mainFBO) || getScene ().isRenderTargetRetained (m_subFBO));
+    const bool localChain = m_compositionFBO && m_retainedEffectPresentation && m_localCompositionCapture
+	&& !retainedPresentation;
     const auto enabled = [&] (Effects::CPass* pass) {
+	if (m_compositionFBO && m_retainedEffectPresentation
+	    && (pass == m_passes.front () || pass == m_retainedEffectPresentation)) return !localChain;
 	if (pass == m_retainedEffectPresentation) return retainedPresentation;
 	const auto entry = m_passVisibility.find (pass);
 	return entry == m_passVisibility.end ()
@@ -2361,6 +2377,9 @@ void CImage::setupPasses () {
     std::shared_ptr<const CFBO> drawTo = this->m_currentMainFBO;
     std::shared_ptr<const TextureProvider> asInput
 	= this->m_puppetAlbedoFBO != nullptr ? this->m_puppetAlbedoFBO : this->getTexture ();
+    if (m_compositionFBO && !m_activePasses.empty () && m_activePasses.front () != m_passes.front ()) {
+	asInput = m_compositionFBO;
+    }
     GLuint texcoord = this->m_puppetAlbedoFBO != nullptr ? this->getTexCoordPass () : this->getTexCoordCopy ();
 
     auto cur = this->m_activePasses.begin ();
@@ -2664,6 +2683,19 @@ void CImage::updateSceneTargets () const {
 	    this->m_puppetClippingIntermediateFBO->resize (maskSize.x, maskSize.y);
     }
     if (sceneSized) {
+	if (m_compositionFBO && !m_activePasses.empty () && m_activePasses.front () != m_passes.front ()) {
+	    // getCompositionFBO() is also called before the scratch is bound.
+	    // Only resize the intermediates when the capture extent is known.
+	    const auto* binding = activeCompositionScratch;
+	    if (binding && binding->logicalSource == m_compositionFBO.get ()) {
+		const auto& source = binding->scratch;
+		m_mainFBO->resize (source->getRealWidth (), source->getRealHeight ());
+		if (m_activePasses.size () > 2) {
+		    m_subFBO->resize (source->getRealWidth (), source->getRealHeight ());
+		}
+	    }
+	    return;
+	}
 	this->m_mainFBO->resize (targetSize.x, targetSize.y);
 	this->m_subFBO->resize (targetSize.x, targetSize.y);
 	for (const auto& [target, definition] : this->m_sceneEffectTargets) {
