@@ -79,6 +79,36 @@ compileLinked (const std::string& vertexSource, const std::string& fragmentSourc
 }
 } // namespace
 
+TEST_CASE ("shared material controls retain their stage defaults", "[shader][stage-defaults]") {
+    auto container = std::make_unique<Container> ();
+    container->getVFS ().add ("shaders/sway.vert", R"(
+uniform float g_Phase; // {"material":"phase","default":0}
+uniform float g_Power; // {"material":"power","default":1}
+void main() { gl_Position = vec4(g_Power); }
+)");
+    container->getVFS ().add ("shaders/sway.frag", R"(
+uniform float g_Phase; // {"material":"phase","default":0.5}
+uniform float g_Power; // {"material":"power","default":1}
+void main() { gl_FragColor = vec4(g_Power * g_Phase); }
+)");
+    const AssetLocator assets (std::move (container));
+    const ComboMap combos;
+    const TextureMap textures;
+    const ShaderConstantMap constants;
+    Shader shader (assets, "sway", combos, combos, textures, textures, constants);
+    const auto phase = shader.findParameter ("phase");
+    REQUIRE (phase.vertex);
+    REQUIRE (phase.fragment);
+    CHECK (phase.vertex->getFloat () == 0.0f);
+    CHECK (phase.fragment->getFloat () == 0.5f);
+    CHECK (phase.vertex->getName () != phase.fragment->getName ());
+    CHECK_THAT (shader.fragment (), Catch::Matchers::ContainsSubstring ("g_Power * " + phase.fragment->getName ()));
+    const auto power = shader.findParameter ("power");
+    REQUIRE (power.vertex);
+    REQUIRE (power.fragment);
+    CHECK (power.vertex->getName () == power.fragment->getName ());
+}
+
 TEST_CASE ("native depth buffer sampling compiles without a comparison sampler", "[shader][backbuffer]") {
     const auto sources = compileLinked (
         "void main() { gl_Position = vec4(0.0); }",

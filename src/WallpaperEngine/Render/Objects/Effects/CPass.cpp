@@ -1865,30 +1865,18 @@ void CPass::setupShaderVariables () {
 	}
     }
 
-    // apply material pass constants (e.g. constantshadervalues from the material JSON)
-    for (const auto& [name, value] : this->m_pass.constants) {
-	const auto [vertex, fragment] = this->m_shader->findParameter (name);
-
-	if (vertex == nullptr && fragment == nullptr) {
-	    continue;
+    // An explicit value replaces both stage defaults, even if the linker had
+    // to split their uniforms. Apply effect overrides after material constants.
+    for (const auto* constants : { &this->m_pass.constants, &this->m_override.constants }) {
+	for (const auto& [name, value] : *constants) {
+	    auto [vertex, fragment] = this->m_shader->findParameter (name);
+	    if (vertex && fragment && vertex->getName () == fragment->getName ()) fragment = nullptr;
+	    for (const auto* variable : { vertex, fragment }) {
+		if (!variable) continue;
+		this->addUniform (variable, *value);
+		this->m_constantUniforms.emplace (variable->getName ());
+	    }
 	}
-
-	ShaderVariable* var = vertex == nullptr ? fragment : vertex;
-	this->addUniform (var, *value);
-	this->m_constantUniforms.emplace (var->getName ());
-    }
-
-    // apply override constants (highest priority, overrides both defaults and pass constants)
-    for (const auto& [name, value] : this->m_override.constants) {
-	const auto [vertex, fragment] = this->m_shader->findParameter (name);
-
-	if (vertex == nullptr && fragment == nullptr) {
-	    continue;
-	}
-
-	ShaderVariable* var = vertex == nullptr ? fragment : vertex;
-	this->addUniform (var, *value);
-	this->m_constantUniforms.emplace (var->getName ());
     }
 }
 

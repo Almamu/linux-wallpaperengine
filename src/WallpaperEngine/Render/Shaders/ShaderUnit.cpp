@@ -2614,15 +2614,18 @@ void ShaderUnit::linkToUnit (const ShaderUnit* unit) {
     this->m_link = unit;
     if (unit == nullptr || this->m_type != GLSLContext::UnitType_Fragment) return;
 
-    // D3D keeps vertex and pixel constants separate. GLSL links equally named
-    // uniforms, even when their material controls differ. Foliage sway uses
-    // g_Strength for vertex displacement (default 100) and UV sway (default .3).
-    // Give conflicting fragment controls their own binding before translation.
+    // D3D keeps vertex and pixel constants separate. Even the same material
+    // control can have stage-specific defaults (foliage sway phase is 0 in
+    // the vertex stage and 0.5 in the fragment stage).
     std::map<std::string, std::string> renamed;
     for (auto* parameter : this->m_parameters) {
 	for (const auto* linked : unit->getParameters ()) {
-	    if (parameter->getName () == linked->getName ()
-		&& parameter->getIdentifierName () != linked->getIdentifierName ()) {
+	    if (parameter->getName () != linked->getName ()) continue;
+	    // DynamicValue retains all float and vector components in its vec4 cache.
+	    const bool sameDefault = parameter->getType () == linked->getType ()
+		&& (parameter->getType () == DynamicValue::Int ? parameter->getInt () == linked->getInt ()
+						      : parameter->getVec4 () == linked->getVec4 ());
+	    if (!sameDefault || parameter->getIdentifierName () != linked->getIdentifierName ()) {
 		const std::string original = parameter->getName ();
 		const std::string replacement = "_lweFragment_" + original;
 		renamed.emplace (original, replacement);
