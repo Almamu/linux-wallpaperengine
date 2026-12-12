@@ -124,6 +124,72 @@ void preserveDropSeed (std::string& source) {
     }
 }
 
+// The glass shader differentiates three nearby samples. One rounded
+// intermediate can change which background texel the gradient selects.
+void preserveRainGradients (std::string& source) {
+    // Change the call sites and the helper together, only on the known layout.
+    // Keep the original program intact for drivers without fused arithmetic.
+    if (source.find ("vec2 param_4 = uv * 1.85000002384185791015625;") == std::string::npos
+        || source.find ("vec2 p = (_noise.xy - vec2(0.5)) * 0.699999988079071044921875;") == std::string::npos
+        || source.find ("float param_2 = 0.85000002384185791015625;") == std::string::npos
+        || source.find ("float param_10 = 0.23000000417232513427734375 * r;") == std::string::npos
+        || source.find ("float param_11 = (0.1500000059604644775390625 * r) * r;") == std::string::npos
+        || source.find ("float param = -0.5;\n    float param_1 = 1.0;\n    float param_2 = rain_amount;") == std::string::npos
+        || source.find ("float t = g_Time * u_rainSpeed;") == std::string::npos) return;
+    auto adjusted = source;
+    const auto replace = [&] (std::string_view from, std::string_view to) {
+        const auto start = adjusted.find (from);
+        if (start == std::string::npos) return false;
+        adjusted.replace (start, from.size (), to);
+        return true;
+    };
+
+    // Fuse the distance ramps and the clock. Static density is calculated
+    // directly from rain amount, before the three spatial samples.
+    if (!replace ("return smoothstep(a, b, t);",
+                  "float inv = 1.0 / (b - a);\n    float u = clamp(fma(t, inv, -a * inv), 0.0, 1.0);\n"
+                  "    return u * u * fma(-2.0, u, 3.0);")
+        || !replace ("s(param, param_1, param_2) * 2.0;", "smoothstep(-0.5, 1.0, rain_amount) * 2.0;")
+        || !replace ("float d = length(uv - p);",
+                     "float d = length(fma(vec2(-0.7), _noise.xy - vec2(0.5), uv));")
+        || !replace ("fract(t + _noise.z)", "fract(fma(g_Time, u_rainSpeed, _noise.z))")
+        || !replace ("fract(t + _noise.z)", "fract(fma(g_Time, u_rainSpeed, _noise.z))")) return;
+
+    // Preserve the unscaled Y for the second layer. The shader folds its
+    // scale into each frequency before multiplication.
+    if (!replace ("vec2 dropLayer2(vec2 uv_in, float t)", "vec2 dropLayer2(vec2 uv_in, float t, float baseY, float scale)")
+        || !replace ("dropLayer2(param_2, param_3)", "dropLayer2(param_2, param_3, uv.y, 1.0)")
+        || !replace ("dropLayer2(param_4, param_5)", "dropLayer2(param_4, param_5, uv.y, 1.85)")
+        || !replace ("uv.y += (t * 0.75);", "uv.y = scale == 1.0 ? fma(t, 0.75, baseY) : fma(baseY, scale, t * 0.75);")
+        || !replace ("float y = uv_base.y * 20.0;", "float y = baseY * (20.0 * scale);")
+        || !replace ("sin(y + sin(y))", "sin(fma(baseY, 20.0 * scale, sin(y)))")
+        || !replace ("fract(y * 10.0)", "fract(baseY * (10.0 * scale))")) return;
+
+    // Compute the two sides of the falloff from the same phase. Subtracting
+    // one from the rounded height loses the lower bits at the tip. Keep
+    // st.y as the addend so the subtraction precedes the reciprocal scale.
+    if (!replace ("y = ((saw(param_2, param_3) - 0.5) * 0.89999997615814208984375) + 0.5;",
+                  "float phase = fma(smoothstep(0.0, 0.85, ti), smoothstep(1.0, 0.85, ti), -0.5);\n"
+                  "    y = fma(phase, 0.9, 0.5);")
+        || !replace ("float r = sqrt(s(param_7, param_8, param_9));",
+                     "float back = fma(-1.0, 1.0, st.y) * (1.0 / fma(phase, 0.9, -0.5));\n"
+                     "    float width2 = smoothstep(0.0, 1.0, back);\n    float r = sqrt(width2);")
+        || !replace ("float trail = s(param_10, param_11, param_12);",
+                     "float across = fma(-r, 0.23, cd) / fma(-r, 0.23, width2 * 0.15);\n"
+                     "    float trail = smoothstep(0.0, 1.0, across);")
+        || !replace ("trail *= ((trail_front * r) * r);", "trail *= trail_front * width2;")
+        || !replace ("vec2 vignette_uv = flipped_uv - vec2(0.5);",
+                     "vec2 vignette_uv = vec2(uv.x - 0.5, 0.5 - uv.y);")
+        || !replace ("1.0 - (dot(vignette_uv, vignette_uv) * u_vignetteStrength)",
+                     "fma(-dot(vignette_uv, vignette_uv), u_vignetteStrength, 1.0)")) return;
+
+    constexpr std::string_view start = "float s(float a, float b, float t)";
+    const auto begin = source.find (start);
+    if (begin == std::string::npos || adjusted.find (start) != begin) return;
+    source.insert (begin, "#ifdef GL_ARB_gpu_shader5\n" + adjusted.substr (begin) + "\n#else\n");
+    source.append ("\n#endif\n");
+}
+
 // Keep the subtract and multiply-add order used before ray opacity is
 // quantized. An alpha rounding difference reaches many later ray samples.
 void preserveRayNoise (std::string& source) {
@@ -205,6 +271,30 @@ void preservePulseNoise (std::string& source) {
     return vec2(u, u * 0.333);
 }
 )");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
+// The grading shader interpolates saturation and vibrance with MADs.
+// A separate multiply and add can round the final channel up by one.
+void preserveGradeArithmetic (std::string& source) {
+    constexpr std::string_view vibrance =
+        "mix(vec3(luma), color, vec3(1.0 + (u_vibrance * (1.0 - (sign(u_vibrance) * color_saturation)))))";
+    constexpr std::string_view prefix = "mix(vec3(luma), ";
+    constexpr std::string_view suffix = ", vec3(u_saturation + 1.0))";
+    const auto vib = source.find (vibrance);
+    const auto end = source.find (suffix, vib);
+    if (end == std::string::npos) return;
+    const auto sat = source.rfind (prefix, end);
+    if (sat == std::string::npos || sat <= vib || source.find (';', sat) < end) return;
+    // The temporary name depends on which material combinations were compiled.
+    const auto color = source.substr (sat + prefix.size (), end - sat - prefix.size ());
+    const auto replace = [&] (size_t pos, size_t length, const std::string& fused) {
+        source.replace (pos, length, "\n#ifdef GL_ARB_gpu_shader5\n        " + fused
+            + "\n#else\n        " + source.substr (pos, length) + "\n#endif\n");
+    };
+    replace (sat, end + suffix.size () - sat, "fma(vec3(u_saturation + 1.0), " + color + " - vec3(luma), vec3(luma))");
+    replace (vib, vibrance.size (), "fma(vec3(fma(u_vibrance, fma(-sign(u_vibrance), color_saturation, 1.0), 1.0)), "
+        "color - vec3(luma), vec3(luma))");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
@@ -675,8 +765,14 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         if (fragment.find ("staticDrops") != std::string::npos) {
             preserveDropSeed (driverFragment);
         }
+        if (fragment.find ("// Processed shader workshop/3706822104/effects/raindrop_on_glass\n") != std::string::npos) {
+            preserveRainGradients (driverFragment);
+        }
         if (fragment.find ("// Processed shader effects/pulse\n") != std::string::npos) {
             preservePulseNoise (driverFragment);
+        }
+        if (fragment.find ("// Processed shader workshop/2795521260/effects/color_grading\n") != std::string::npos) {
+            preserveGradeArithmetic (driverFragment);
         }
         if (fragment.find ("// Processed shader effects/foliagesway\n") != std::string::npos) {
             preserveFoliageArithmetic (driverFragment);

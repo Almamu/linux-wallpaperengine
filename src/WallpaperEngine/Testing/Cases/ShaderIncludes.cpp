@@ -460,6 +460,46 @@ void main() {
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("texture(g_Texture1, lwe_PulseNoiseUV())"));
 }
 
+TEST_CASE ("color grading keeps saturation and vibrance interpolation together", "[shader][grade]") {
+    auto container = std::make_unique<Container> ();
+    container->getVFS ().add ("shaders/workshop/2795521260/effects/color_grading.vert",
+        "void main() { gl_Position = vec4(0.0); }");
+    container->getVFS ().add ("shaders/workshop/2795521260/effects/color_grading.frag", R"(
+uniform float u_vibrance;
+uniform float u_saturation;
+uniform sampler2D g_Texture0;
+varying vec4 v_TexCoord;
+vec3 vibrance(vec3 color, float luma) {
+    float color_saturation = max(color.x, max(color.y, color.z)) - min(color.x, min(color.y, color.z));
+    return mix(vec3(luma), color, vec3(1.0 + (u_vibrance * (1.0 - (sign(u_vibrance) * color_saturation)))));
+}
+void main() {
+    vec4 albedo = texSample2D(g_Texture0, v_TexCoord.xy);
+    float luma = dot(albedo.rgb, vec3(0.2126, 0.7152, 0.0722));
+#if CUSTOM
+    albedo.rgb = mix(vec3(luma), albedo.rgb, vec3(u_saturation));
+#else
+    albedo.rgb = mix(vec3(luma), albedo.rgb, vec3(u_saturation + 1.0));
+#endif
+    gl_FragColor = vec4(vibrance(albedo.rgb, luma), albedo.a);
+}
+)");
+    const AssetLocator assets (std::move (container));
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap overrides;
+    for (int custom : { 0, 1 }) {
+        const ComboMap combos { { "CUSTOM", custom } };
+        Shader shader (assets, "workshop/2795521260/effects/color_grading", combos, overrides,
+            textures, textures, constants);
+        const auto result = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ());
+        const auto active = result.second.substr (0, result.second.find ("#if 0"));
+        CHECK ((active.find ("fma(vec3(u_saturation + 1.0)") != std::string::npos) == !custom);
+        CHECK ((active.find ("fma(u_vibrance, fma(") != std::string::npos) == !custom);
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("mix(vec3(luma), color"));
+    }
+}
+
 TEST_CASE ("foliage keeps the stock phase and multiply-add order together", "[shader][foliage]") {
     auto container = std::make_unique<Container> ();
     container->getVFS ().add ("shaders/effects/foliagesway.vert", "void main() { gl_Position = vec4(0.0); }");
