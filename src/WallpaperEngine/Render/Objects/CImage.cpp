@@ -56,8 +56,8 @@ std::array<GLfloat, 12> imageQuadTexcoords (float left, float bottom, float righ
     return { left, top, left, bottom, right, top, right, top, left, bottom, right, bottom };
 }
 
-// The scene image quad shares the (0,1)-(1,0) UV edge. Copy and effect-target
-// quads use the other diagonal. Select the same corners for positions and UVs.
+// Scene images and named effect targets share the (0,1)-(1,0) UV edge.
+// Select the same corners for positions and UVs, leaving copy quads alone.
 template <size_t N>
 std::array<GLfloat, N> sceneQuadTriangles (const std::array<GLfloat, N>& vertices) {
     constexpr size_t stride = N / 6;
@@ -543,6 +543,8 @@ CImage::~CImage () {
     glDeleteBuffers (1, &this->m_copySpacePosition);
     glDeleteBuffers (1, &this->m_effectSpacePosition);
     glDeleteBuffers (1, &this->m_passSpacePosition);
+    glDeleteBuffers (1, &this->m_targetSpacePosition);
+    glDeleteBuffers (1, &this->m_texcoordTarget);
     glDeleteBuffers (1, &this->m_texcoordCopy);
     glDeleteBuffers (1, &this->m_texcoordPass);
     glDeleteBuffers (1, &this->m_texcoordScene);
@@ -2329,6 +2331,22 @@ bool CImage::usesReverseProjection (const glm::mat4* projection) const {
 	    || (projection == &m_modelViewProjectionCopy && getImage ().model->passthrough));
 }
 
+void CImage::ensureTargetQuad () {
+    if (m_targetSpacePosition != GL_NONE) return;
+
+    // Opposite diagonals round interpolated UVs differently at blur tap boundaries.
+    // Other passes can pair the ordinary clip-space buffers with scene or copy geometry.
+    const auto positions = sceneQuadTriangles (std::array<GLfloat, 18> {
+	-1, 1, 0, -1, -1, 0, 1, 1, 0, 1, 1, 0, -1, -1, 0, 1, -1, 0 });
+    const auto texcoords = sceneQuadTriangles (imageQuadTexcoords (0.0f, 0.0f, 1.0f, 1.0f));
+    glGenBuffers (1, &m_targetSpacePosition);
+    glBindBuffer (GL_ARRAY_BUFFER, m_targetSpacePosition);
+    glBufferData (GL_ARRAY_BUFFER, sizeof (positions), positions.data (), GL_STATIC_DRAW);
+    glGenBuffers (1, &m_texcoordTarget);
+    glBindBuffer (GL_ARRAY_BUFFER, m_texcoordTarget);
+    glBufferData (GL_ARRAY_BUFFER, sizeof (texcoords), texcoords.data (), GL_STATIC_DRAW);
+}
+
 void CImage::setupPasses () {
     m_currentMainFBO = m_mainFBO;
     m_currentSubFBO = m_subFBO;
@@ -2410,6 +2428,11 @@ void CImage::setupPasses () {
 	    isFirstPass ? projection : &this->m_framebufferReadProjection);
 
 	writesToTarget = this->configurePassTarget (pass, drawTo, asInput, effectInput, inTargetEffectSequence);
+	if (writesToTarget && !isFirstPass) {
+	    ensureTargetQuad ();
+	    spacePosition = m_targetSpacePosition;
+	    texcoord = m_texcoordTarget;
+	}
 	if (!writesToTarget && this->shouldRenderFinalPass (lastMaterial != m_activePasses.rend () && pass == *lastMaterial)) {
 	    // Keep the offscreen route as well as the scene route. A layer may become
 	    // visible after scripts initialize, or hide while another layer samples it.

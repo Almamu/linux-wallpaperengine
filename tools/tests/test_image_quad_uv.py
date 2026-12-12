@@ -50,6 +50,29 @@ class ImageQuadUV(unittest.TestCase):
             self.assertLess(frame.getpixel((160, 90))[0], 8)
             self.assertGreater(frame.crop((128, 58, 192, 122)).getextrema()[0][1], 235)
 
+            # Run the same vertex probe into a named effect target, then sample
+            # that target on an ordinary final pass with a different vertex buffer.
+            (root / 'effects').mkdir()
+            (root / 'shaders/copy.vert').write_text(PROBE_VERTEX)
+            (root / 'shaders/copy.frag').write_text(
+                'uniform sampler2D g_Texture0; varying vec2 v_TexCoord; '
+                'void main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord); }')
+            for name, shader, textures in (('base', 'copy', ['source']), ('target', 'probe', []),
+                                           ('readback', 'copy', [])):
+                (root / f'materials/{name}.json').write_text(json.dumps({'passes': [{
+                    'shader': shader, 'textures': textures, 'blending': 'normal', 'cullmode': 'nocull',
+                    'depthtest': 'disabled', 'depthwrite': 'disabled'}]}))
+            (root / 'models/probe.json').write_text(json.dumps({'material': 'materials/base.json'}))
+            (root / 'effects/probe.json').write_text(json.dumps({
+                'fbos': [{'name': '_rt_probe', 'scale': 1, 'format': 'rgba8888'}],
+                'passes': [{'material': 'materials/target.json', 'target': '_rt_probe'},
+                           {'material': 'materials/readback.json', 'bind': [{'index': 0, 'name': '_rt_probe'}]}]}))
+            scene['objects'][0]['effects'] = [{'id': 2, 'file': 'effects/probe.json'}]
+            (root / 'frame.png').unlink()
+            frame, _ = render_scene(self, root, scene)
+            self.assertLess(frame.getpixel((160, 90))[0], 8)
+            self.assertGreater(frame.crop((128, 58, 192, 122)).getextrema()[0][1], 235)
+
     def test_last_visible_effect_samples_the_scene_quad_after_each_toggle(self):
         from PIL import ImageChops
 

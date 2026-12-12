@@ -11,7 +11,7 @@ from PIL import Image
 from scene_render import render_scene
 
 
-def write_texture(path, levels, *, encoded=False):
+def write_texture(path, levels, *, encoded=False, fog=False):
     size = 1 << (levels - 1)
     data = bytearray(b"TEXV0005\0TEXI0001\0")
     data.extend(struct.pack("<7I", 0, 2, size, size, size, size, 0))
@@ -29,6 +29,8 @@ def write_texture(path, levels, *, encoded=False):
             data.extend(struct.pack("<5I", width, width, 0, 0, len(pixels)))
         else:
             pixels = bytes(color) * (width * width)
+            if fog:
+                pixels = b"".join(bytes((255, 255, 255, n % 256)) for n in range(width * width))
             data.extend(struct.pack("<3I", width, width, len(pixels)))
         data.extend(pixels)
     path.write_bytes(data)
@@ -43,6 +45,7 @@ class ImageLinearDodgeMips(unittest.TestCase):
             (root / "materials").mkdir()
             write_texture(root / "materials/large.tex", levels=8, encoded=True)
             write_texture(root / "materials/small.tex", levels=5)
+            write_texture(root / "materials/fog.tex", levels=6, fog=True)
             objects = []
             for index, (center, size, texture, blend, mode, opacity) in enumerate((
                 (60, 40, "large", "translucent", 31, .5),
@@ -72,6 +75,21 @@ class ImageLinearDodgeMips(unittest.TestCase):
                 "name": "Retained source consumer", "id": 4, "image": "models/consumer.json", "origin": "60 35 0",
                 "size": "40 40", "dependencies": [1],
             })
+            # A fractional fog tint exposes the difference between applying opacity
+            # in the shader and passing straight alpha to the fixed-function blend.
+            for index, mode in enumerate((31, 0), start=5):
+                material = f"materials/{index}.json"
+                (root / material).write_text(json.dumps({"passes": [{
+                    "shader": "genericimage4", "textures": ["fog"],
+                    "blending": "translucent" if mode else "additive",
+                    "cullmode": "nocull", "depthtest": "disabled", "depthwrite": "disabled",
+                }]}))
+                (root / f"models/{index}.json").write_text(json.dumps({"autosize": True, "material": material}))
+                objects.append({
+                    "name": f"Fog {index}", "id": index, "image": f"models/{index}.json",
+                    "origin": f"{160 + 100 * (index - 5)} 35 0", "size": "32 32",
+                    "colorBlendMode": mode, "alpha": .23999999, "color": "1 .77255 .63529",
+                })
             scene = {
                 "version": 5,
                 "camera": {"eye": "0 0 0", "center": "0 0 -1", "up": "0 1 0"},
@@ -88,6 +106,7 @@ class ImageLinearDodgeMips(unittest.TestCase):
             self.assertEqual(frame.getpixel((60, 90)), (16, 64, 48))
             self.assertEqual(frame.getpixel((260, 90)), (96, 32, 48))
             self.assertEqual(frame.getpixel((60, 145)), (64, 0, 0))
+            self.assertEqual(frame.crop((145, 130, 175, 160)), frame.crop((245, 130, 275, 160)))
             self.assertEqual(frame.getpixel((10, 10)), (16, 32, 48))
 
 

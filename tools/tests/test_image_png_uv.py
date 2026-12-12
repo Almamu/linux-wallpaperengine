@@ -53,6 +53,21 @@ void main() {
 
 @unittest.skipUnless(os.environ.get('LWE_TEST_BINARY'), 'Set LWE_TEST_BINARY for graphics tests')
 class ImagePngUV(unittest.TestCase):
+    def test_effect_quad_uses_decoded_png_dimensions(self):
+        with tempfile.TemporaryDirectory(prefix='lwe-image-png-effect-') as directory:
+            root = Path(directory)
+            scene = write_probe(root, (16, 8))
+            (root / 'effects').mkdir()
+            (root / 'effects/uv.json').write_text(json.dumps({'passes': [{'material': 'materials/uv.json'}]}))
+            (root / 'materials/uv.json').write_text(json.dumps({'passes': [{
+                'shader': 'probe', 'textures': [], 'blending': 'normal',
+                'depthtest': 'disabled', 'depthwrite': 'disabled', 'cullmode': 'nocull'}]}))
+            scene['objects'][0]['effects'] = [{'id': 2, 'file': 'effects/uv.json'}]
+            frame, _ = render_scene(self, root, scene)
+            u, v, _ = frame.getpixel((128, 121))
+            self.assertAlmostEqual(u, round(255 * (.5 / 64 + .15 / 8 * (1 - 1 / 64))), delta=1)
+            self.assertAlmostEqual(v, round(255 * (1 - .5 / 64 - .15 / 4 * (1 - 1 / 64))), delta=1)
+
     def test_padded_and_unpadded_png_insets(self):
         for name, storage, nopadding, quality, marker in (
                 ('padded-full', (16, 8), False, 'full', 63),

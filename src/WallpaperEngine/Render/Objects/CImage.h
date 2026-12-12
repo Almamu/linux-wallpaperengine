@@ -194,6 +194,7 @@ private:
     );
     void uploadGeometryBuffers (const glm::vec2& size);
     void updateEffectSceneMatrix ();
+    void ensureTargetQuad ();
     [[nodiscard]] bool shouldRenderFinalPass (bool isLastPass) const;
     void updateFinalPassVisibility (bool force = false);
     void setupDirectColorBlend ();
@@ -208,6 +209,8 @@ private:
     GLuint m_effectSpacePosition = GL_NONE;
     GLuint m_copySpacePosition;
     GLuint m_passSpacePosition;
+    GLuint m_targetSpacePosition = GL_NONE;
+    GLuint m_texcoordTarget = GL_NONE;
     GLuint m_texcoordCopy;
     GLuint m_texcoordPass;
     GLuint m_texcoordScene = GL_NONE;
