@@ -430,7 +430,7 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle, CPart
 
     // Calculate buffer sizes based on renderer type
     if (m_useRopeRenderer) {
-	const int subdivision = std::max (1, m_ropeSubdivision);
+	const int subdivision = m_useRopeTrailRenderer ? std::max (1, m_ropeSubdivision) : m_ropeSubdivision + 1;
 	// A rope connects the particle pool once. A rope trail builds an independent
 	// history for every particle and must never bridge two particle instances.
 	const int maxSegments = m_useRopeTrailRenderer
@@ -4465,6 +4465,7 @@ void CParticle::setupRenderer (RendererPass& draw) {
     draw.overrides->combos["THICKFORMAT"] = 1;
     if (m_useRopeRenderer) {
 	draw.overrides->shaderOverride = "genericropeparticle";
+	if (!m_useRopeTrailRenderer) draw.overrides->combos["LWE_ROPE_CURVE"] = 1;
 	const auto& orientation = m_particle.renderers[0].orientation;
 	draw.overrides->combos["LWE_ROPE_SCREEN_FACING"] = ropeFacesEye (orientation);
     }
@@ -4696,7 +4697,10 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
         && getScene ().getCompositionRenderProjection (*getScene ().getActiveRenderTarget ())
         ? dynamic_cast<const CImage*> (getScene ().getObject (*m_particle.parent)) : nullptr;
     const bool localTrail = group && group->isCompositionLayer ();
-    const bool canvasEye = spriteTrail && (m_hasRefract || localTrail);
+    // Parallax moves world-space rope geometry without moving its facing eye.
+    const bool canvasRope = !reflection && !is3D && worldSpace && m_useRopeRenderer && !m_useRopeTrailRenderer
+        && (m_particle.flags & 4) == 0 && ropeFacesEye (m_particle.renderers[0].orientation);
+    const bool canvasEye = canvasRope || (spriteTrail && (m_hasRefract || localTrail));
     // Inside a captured group the sprite trail faces the canvas eye in
     // group-local space. Its projected position still uses the full hierarchy.
     const glm::mat4 trailEmitter = localTrail
@@ -5312,10 +5316,8 @@ void CParticle::renderRope () {
     // compaction in update(). All particles in [0, m_particleCount) are alive.
     const uint32_t aliveCount = m_particleCount;
 
-    // Build vertex data with Catmull-Rom spline subdivision.
-    // Each segment between consecutive particles is subdivided into m_ropeSubdivision
-    // sub-segments for smooth curves instead of harsh corners at particle positions.
-    //
+    // Each subdivision adds an interior pair to the original segment. The
+    // vertex shader interpolates the two edge vectors of that whole segment.
     // Rope vertex layout (26 floats per vertex, THICKFORMAT):
     // [0-3]   a_PositionVec4:   startPos.xyz, sizeStart
     // [4-7]   a_TexCoordVec4:   endPos.xyz, trailLength
@@ -5327,56 +5329,9 @@ void CParticle::renderRope () {
 
     const uint32_t numSegments = aliveCount - 1;
     const auto quadIndices = ropeQuadIndices (m_particle.renderers[0].orientation, getScene ().getCamera ());
-    const int subdivision = std::max (1, m_ropeSubdivision);
-
-    // Catmull-Rom spline evaluation
-    auto catmullRom = [] (const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& p2, const glm::vec3& p3,
-			  float t) -> glm::vec3 {
-	float t2 = t * t, t3 = t2 * t;
-	return 0.5f
-	    * ((2.0f * p1) + (-p0 + p2) * t + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2
-	       + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3);
-    };
-
-    // First pass: evaluate spline to get all interpolated points
-    const uint32_t totalPoints = numSegments * subdivision + 1;
-    // Store position, size, color (rgba) per point = 3 + 1 + 4 = 8 floats
-    std::vector<glm::vec3> splinePositions (totalPoints);
-    std::vector<float> splineSizes (totalPoints);
-    std::vector<glm::vec4> splineColors (totalPoints); // rgba
-
-    for (uint32_t i = 0; i < numSegments; i++) {
-	const auto& p1 = m_particles[i];
-	const auto& p2 = m_particles[i + 1];
-	const auto& p0 = (i > 0) ? m_particles[i - 1] : p1;
-	const auto& p3 = (i + 2 < aliveCount) ? m_particles[i + 2] : p2;
-
-	for (int k = 0; k < subdivision; k++) {
-	    float t = static_cast<float> (k) / static_cast<float> (subdivision);
-	    uint32_t idx = i * subdivision + k;
-
-	    splinePositions[idx] = catmullRom (p0.position, p1.position, p2.position, p3.position, t);
-	    splineSizes[idx] = glm::mix (p1.size, p2.size, t);
-	    splineColors[idx] = glm::mix (glm::vec4 (p1.color, p1.alpha),
-					glm::vec4 (p2.color, p2.alpha), t);
-	}
-    }
-    // Last point is the final particle
-    {
-	const auto& pLast = m_particles[aliveCount - 1];
-	splinePositions[totalPoints - 1] = pLast.position;
-	splineSizes[totalPoints - 1] = pLast.size;
-	splineColors[totalPoints - 1] = glm::vec4 (pLast.color, pLast.alpha);
-    }
-
-    // Second pass: build quads from consecutive spline points.
-    // The shader computes UV.v from trailPosition / (trailLength - 1), consuming
-    // 1/(trailLength-1) of UV space per quad. Express trailLength and trailPosition
-    // in sub-segment units so each sub-segment quad gets the correct UV slice.
-    // UV scale divides the effective length, making UVs exceed [0,1] → texture repeats.
+    const int subdivision = m_ropeSubdivision + 1;
     uint32_t vertexIndex = 0;
     uint32_t indexOffset = 0;
-    const uint32_t totalSubSegments = totalPoints - 1;
     const float reciprocalUVScale = m_ropeUVScale == 0.0f ? 1.0f : 1.0f / m_ropeUVScale;
     float nativeLength = static_cast<float> (aliveCount) * reciprocalUVScale;
     float scrollOffset = 0.0f;
@@ -5404,23 +5359,15 @@ void CParticle::renderRope () {
 	    }
 	}
     }
-    // Preserve the stock shader's W-1 denominator and phase in sub-segment units.
-    const float trailLength = (nativeLength - 1.0f) * subdivision + 1.0f;
-    scrollOffset *= subdivision;
-
-    for (uint32_t s = 0; s < totalSubSegments; s++) {
-	const glm::vec3& posStart = splinePositions[s];
-	const glm::vec3& posEnd = splinePositions[s + 1];
-	float sizeStart = splineSizes[s];
-	float sizeEnd = splineSizes[s + 1];
-	const glm::vec4& colorStart = splineColors[s];
-	const glm::vec4& colorEnd = splineColors[s + 1];
-
-	// Neighboring points for shader tangent computation (CP0/CP1)
-	const glm::vec3& posPrev = (s > 0) ? splinePositions[s - 1] : posStart;
-	const glm::vec3& posAfter = (s + 2 < totalPoints) ? splinePositions[s + 2] : posEnd;
-
-	// Compute trailPosition for UV mapping
+    for (uint32_t s = 0; s < numSegments; ++s) {
+	const auto& start = m_particles[s];
+	const auto& end = m_particles[s + 1];
+	const auto& posStart = start.position;
+	const auto& posEnd = end.position;
+	const auto& posPrev = s > 0 ? m_particles[s - 1].position : posStart;
+	const auto& posAfter = s + 2 < aliveCount ? m_particles[s + 2].position : posEnd;
+	const glm::vec4 colorStart (start.color, start.alpha);
+	const glm::vec4 colorEnd (end.color, end.alpha);
 	const float trailPosition = static_cast<float> (s) + scrollOffset;
 
 	auto addRopeVertex = [&] (float uvX, float uvY) {
@@ -5430,13 +5377,13 @@ void CParticle::renderRope () {
 	    m_vertices[base + 0] = posStart.x;
 	    m_vertices[base + 1] = posStart.y;
 	    m_vertices[base + 2] = posStart.z;
-	    m_vertices[base + 3] = sizeStart;
+	    m_vertices[base + 3] = start.size;
 
 	    // a_TexCoordVec4: endPos.xyz, trailLength
 	    m_vertices[base + 4] = posEnd.x;
 	    m_vertices[base + 5] = posEnd.y;
 	    m_vertices[base + 6] = posEnd.z;
-	    m_vertices[base + 7] = trailLength;
+	    m_vertices[base + 7] = nativeLength;
 
 	    // a_TexCoordVec4C1: CP0.xyz (neighbor before start), trailPosition
 	    m_vertices[base + 8] = posPrev.x;
@@ -5448,7 +5395,7 @@ void CParticle::renderRope () {
 	    m_vertices[base + 12] = posAfter.x;
 	    m_vertices[base + 13] = posAfter.y;
 	    m_vertices[base + 14] = posAfter.z;
-	    m_vertices[base + 15] = sizeEnd;
+	    m_vertices[base + 15] = end.size;
 
 	    // a_TexCoordVec4C3: colorEnd.rgba
 	    m_vertices[base + 16] = colorEnd.r;
@@ -5470,13 +5417,17 @@ void CParticle::renderRope () {
 	};
 
 	// Quad: 4 vertices (left/right at start/end of segment)
-	uint32_t baseVertex = vertexIndex;
-	addRopeVertex (0.0f, 0.0f); // left at start
-	addRopeVertex (1.0f, 0.0f); // right at start
-	addRopeVertex (1.0f, 1.0f); // right at end
-	addRopeVertex (0.0f, 1.0f); // left at end
-
-	for (const uint32_t index : quadIndices) m_indices[indexOffset++] = baseVertex + index;
+	float previous = 0.0f;
+	for (int i = 1; i <= subdivision; ++i) {
+	    const float next = glm::smoothstep (0.0f, 1.0f, static_cast<float> (i) / subdivision);
+	    const uint32_t baseVertex = vertexIndex;
+	    addRopeVertex (0.0f, previous);
+	    addRopeVertex (1.0f, previous);
+	    addRopeVertex (1.0f, next);
+	    addRopeVertex (0.0f, next);
+	    for (const uint32_t index : quadIndices) m_indices[indexOffset++] = baseVertex + index;
+	    previous = next;
+	}
     }
 
     m_activeIndexCount = static_cast<GLsizei> (indexOffset);

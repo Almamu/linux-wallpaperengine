@@ -1,4 +1,4 @@
-"""Rope back-face culling across camera projection and layer transforms."""
+"""Rope back-face culling and ordinary rope subdivision."""
 import json
 import os
 from pathlib import Path
@@ -8,15 +8,17 @@ import unittest
 from scene_render import render_scene
 
 
-def write_rope_probe(root, renderer, case, culling):
+def write_rope_probe(root, renderer, case, culling, positions=None):
     for directory in ('particles', 'materials'):
         (root / directory).mkdir(parents=True, exist_ok=True)
     perspective = case.startswith('perspective')
     distance, size = (.2, .05) if perspective else (60, 12)
+    if positions is None:
+        positions = [(-distance, 0, 0), (distance, 0, 0)]
     emitters = [{'name': 'sphererandom', 'rate': 0, 'instantaneous': 1, 'delay': .25,
-                 'origin': f'{position} 0 0', 'distancemin': 0, 'distancemax': 0}
-                for position in (-distance, distance)]
-    definition = {'flags': 5 if perspective else 1, 'maxcount': 2,
+                 'origin': f'{x} {y} {z}', 'distancemin': 0, 'distancemax': 0}
+                for x, y, z in positions]
+    definition = {'flags': 5 if perspective else 1, 'maxcount': len(emitters),
                   'material': 'materials/probe.json', 'emitter': emitters,
                   'initializer': [{'name': 'lifetimerandom', 'min': 100, 'max': 100},
                                   {'name': 'sizerandom', 'min': size, 'max': size}],
@@ -88,6 +90,24 @@ class ParticleRopeWinding(unittest.TestCase):
                 with self.subTest(renderer=renderer, case=case):
                     unculled, culled = self.render_culling_pair(renderer, case)
                     self.assertGreater(culled, unculled * .9, (unculled, culled))
+
+    def test_ordinary_rope_subdivision_one_curves_between_particles(self):
+        positions = [(-126, 72, 0), (-72, 0, 0), (56, 0, 0), (122, 64, 0)]
+        with tempfile.TemporaryDirectory(prefix='lwe-rope-curve-') as directory:
+            root = Path(directory)
+            scene = write_rope_probe(root, 'rope', 'ortho', 'nocull', positions)
+            frame, _ = render_scene(self, root, scene, frames=100, fps=60)
+
+        # At t=.5, each Bézier control point contributes 3/8 of its
+        # displacement from its endpoint. The middle span has a horizontal chord.
+        x, y, _ = ((start + end) / 2 + 3 / 8 * .15 * (end - previous + start - following)
+                   for previous, start, end, following in zip(*positions))
+        column = int(frame.width / 2 + x)
+        rows = [row for row in range(frame.height) if max(frame.getpixel((column, row))) > 20]
+        self.assertTrue(rows, f'Rope is missing from column {column}')
+        center = (rows[0] + rows[-1] + 1) / 2
+        self.assertAlmostEqual(center, frame.height / 2 - y, delta=1.5,
+                               msg=f'Rope column {column} spans rows {rows[0]} through {rows[-1]}')
 
     def test_local_reflection_preserves_native_back_facing_body(self):
         for renderer in ('rope', 'ropetrail'):

@@ -2785,6 +2785,8 @@ const std::string& ShaderUnit::compile () {
     compatKey.append (std::to_string (linkedSource.size ())).push_back (':');
     compatKey.append (linkedSource);
     if (authoredModelClip) compatKey.append ("\x1Dmodel-system-inputs");
+    const bool ropeCurve = m_type == GLSLContext::UnitType_Vertex && m_overrideCombos.contains ("LWE_ROPE_CURVE");
+    if (ropeCurve) compatKey.append ("\x1Drope-curve");
     if (adaptReflectionProjection) compatKey.append ("\x1Dlegacy-reflection");
     if (expandMacros) {
 	compatKey.push_back ('\x1E');
@@ -2826,6 +2828,24 @@ const std::string& ShaderUnit::compile () {
 		R"(\bposition\s*\+=\s*right\s*\*\s*uvs\.x\s*\*\s*2\.0\s*-\s*1\.0\s*;)"
 	    );
 	    compatResult = std::regex_replace (compatResult, offsetRope, "position += right * (uvs.x * 2.0 - 1.0);");
+	    if (ropeCurve) {
+		// The geometry shader bends the centerline, then blends the edge
+		// vectors once per segment. Reflect U to preserve the authored side.
+		static const std::regex centerLine (
+		    R"(\bvec3\s+position\s*=\s*mix\s*\(\s*startPosition\s*,\s*endPosition\s*,\s*uvs\.y\s*\)\s*;)"
+		);
+		compatResult = std::regex_replace (compatResult, centerLine, R"(
+		    float t = uvs.y;
+		    float u = 1.0 - t;
+		    vec3 p1 = startPosition + (CPStart + trailDelta) * 0.15;
+		    vec3 p2 = endPosition + (CPEnd - trailDelta) * 0.15;
+		    vec3 position = (u*u*u) * startPosition + (3.0*t*u*u) * p1
+		                  + (3.0*t*t*u) * p2 + (t*t*t) * endPosition;
+		)");
+		static const std::regex ropeUV (R"(\bv_TexCoord\.xy\s*=\s*uvs\.xy\s*;)");
+		compatResult = std::regex_replace (compatResult, ropeUV,
+		    "v_TexCoord.xy = vec2(1.0 - uvs.x, uvs.y);");
+	    }
 	    // Native screen ropes face from each segment midpoint toward the eye.
 	    // Preserve uniform facing for fixed/upright draws.
 	    static const std::regex screenRope (
