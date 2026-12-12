@@ -2256,8 +2256,9 @@ void CScene::updateLightState () {
 }
 
 void CScene::SceneLights::updateLegacyPointLights () {
-    this->legacyPositions.fill (glm::vec3 (0.0f));
-    // Legacy shaders divide by radius even for unused lights.
+    // Legacy shaders still evaluate direction and attenuation for empty slots.
+    // Match the native reset values before filling the assigned lights.
+    this->legacyPositions.fill (glm::vec3 (0.0f, 100.0f, 0.0f));
     this->legacyColors.fill (glm::vec4 (0.0f, 0.0f, 0.0f, 1.0f));
     this->legacyPremultipliedColors.fill (glm::vec4 (0.0f));
     for (int index = 0; index < std::min (this->pointCount, 4); ++index) {

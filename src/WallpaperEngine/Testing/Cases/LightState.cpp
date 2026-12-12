@@ -79,9 +79,13 @@ TEST_CASE ("Legacy point lights retain positions and clear unused slots", "[ligh
     CHECK (lights.legacyPremultipliedColors[0] == glm::vec4 (1.25f, 2.5f, 3.75f, 0));
     CHECK (lights.legacyPremultipliedColors[1] == glm::vec4 (0));
     CHECK (lights.legacyPremultipliedColors[2] == glm::vec4 (0));
-    for (int index = 1; index < 4; ++index) {
-	CHECK (lights.legacyPositions[index] == glm::vec3 (0));
-	CHECK (lights.legacyColors[index] == glm::vec4 (0, 0, 0, 1));
+    for (int count : { 1, 0 }) {
+	lights.pointCount = count;
+	lights.updateLegacyPointLights ();
+	for (int index = count; index < 4; ++index) {
+	    CHECK (lights.legacyPositions[index] == glm::vec3 (0, 100, 0));
+	    CHECK (lights.legacyColors[index] == glm::vec4 (0, 0, 0, 1));
+	}
     }
 }
 
