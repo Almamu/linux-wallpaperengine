@@ -364,6 +364,50 @@ TEST_CASE ("stock GGX uses native multiply-add order on cold and cached translat
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("return NV / ((NV * (1.0 - roughnessScaled))"));
 }
 
+TEST_CASE ("foliage keeps the stock phase and multiply-add order together", "[shader][foliage]") {
+    auto container = std::make_unique<Container> ();
+    container->getVFS ().add ("shaders/effects/foliagesway.vert", "void main() { gl_Position = vec4(0.0); }");
+    container->getVFS ().add ("shaders/effects/foliagesway.frag", R"(
+uniform float _lweFragment_g_Phase;
+uniform float _lweFragment_g_Speed;
+uniform float g_Time;
+uniform sampler2D g_Texture0;
+varying vec3 v_Params;
+varying vec4 v_TexCoordNoise;
+varying vec4 v_TexCoord;
+void main() {
+    vec3 noise = v_TexCoordNoise.xyz;
+    float amp = v_Params.z;
+    float phase = (noise.y * 3.14159274 * 2.0 + v_Params.x * 10.0 + v_Params.y * 5.0) * _lweFragment_g_Phase;
+    vec4 sines = phase + _lweFragment_g_Speed * g_Time * vec4(1.0, -0.16161616, 0.0083333, -0.00019841);
+    sines = sin(sines);
+#if CUSTOM
+    vec4 csines = vec4(phase);
+#else
+    vec4 csines = 0.4 + phase + _lweFragment_g_Speed * g_Time * vec4(-0.5, 0.041666666, -0.0013888889, 0.000024801587);
+#endif
+    csines = sin(csines);
+    vec2 texCoordOffset;
+    texCoordOffset.x = v_TexCoordNoise.z * dot(sines, vec4(amp));
+    texCoordOffset.y = v_TexCoordNoise.w * dot(csines, vec4(amp));
+    gl_FragColor = texSample2D(g_Texture0, texCoordOffset + v_TexCoord.xy);
+}
+)");
+    const AssetLocator assets (std::move (container));
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap overrides;
+    for (int custom : { 0, 1 }) {
+        const ComboMap combos { { "CUSTOM", custom } };
+        Shader shader (assets, "effects/foliagesway", combos, overrides, textures, textures, constants);
+        const auto result = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ());
+        const auto active = result.second.substr (0, result.second.find ("#if 0"));
+        CHECK ((active.find ("lwe_CPhase = fma(") != std::string::npos) == !custom);
+        CHECK ((active.find ("lwe_FoliageDot(csines, amp)") != std::string::npos) == !custom);
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("texCoordOffset + v_TexCoord.xy"));
+    }
+}
+
 TEST_CASE ("light shafts round gain before applying it to color and opacity", "[shader][godray-gain]") {
     auto container = std::make_unique<Container> ();
     container->getVFS ().add ("shaders/effects/godrays_cast.vert", "void main() { gl_Position = vec4(0.0); }");

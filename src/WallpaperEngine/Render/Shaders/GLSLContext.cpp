@@ -151,6 +151,64 @@ void preserveGodrayCast (std::string& source) {
     }
 }
 
+// The stock foliage shader fuses the phase, sums the four harmonics in
+// order, then fuses the UV offset. Changing only the last step shifts other texels.
+void preserveFoliageArithmetic (std::string& source) {
+    constexpr std::string_view wave = R"(float phase = ((((_noise.y * 3.1415927410125732421875) * 2.0) + (v_Params.x * 10.0)) + (v_Params.y * 5.0)) * _lweFragment_g_Phase;
+    vec4 sines = vec4(phase) + (vec4(1.0, -0.16161616146564483642578125, 0.008333300240337848663330078125, -0.00019840999448206275701522827148438) * (_lweFragment_g_Speed * g_Time));
+    sines = sin(sines);
+    vec4 csines = vec4(0.4000000059604644775390625 + phase) + (vec4(-0.5, 0.041666664183139801025390625, -0.001388888922519981861114501953125, 2.4801587642286904156208038330078e-05) * (_lweFragment_g_Speed * g_Time));
+    csines = sin(csines);)";
+    constexpr std::string_view offset =
+        "vec2 texCoordOffset;\n"
+        "    texCoordOffset.x = v_TexCoordNoise.z * dot(sines, vec4(amp));\n"
+        "    texCoordOffset.y = v_TexCoordNoise.w * dot(csines, vec4(amp));";
+    constexpr std::string_view uv = "texCoordOffset + v_TexCoord.xy";
+    const auto pos = source.find (wave);
+    const auto at = source.find (offset, pos);
+    if (at == std::string::npos) return;
+    const auto entry = source.rfind ("void main()", pos);
+    const auto sample = source.find (uv, at);
+    if (entry == std::string::npos || sample >= source.find ("\n}", at)) return;
+    source.replace (sample, uv.size (), "lwe_FoliageUV");
+    source.replace (at, offset.size (),
+        "\n#ifdef GL_ARB_gpu_shader5\n"
+        "    vec2 motion = vec2(lwe_FoliageDot(sines, amp), lwe_FoliageDot(csines, amp));\n"
+        "    vec2 lwe_FoliageUV = lwe_FoliageAdd(motion, v_TexCoordNoise.zw, v_TexCoord.xy);\n"
+        "#else\n    " + std::string (offset) + "\n"
+        "    vec2 lwe_FoliageUV = texCoordOffset + v_TexCoord.xy;\n"
+        "#endif");
+    source.replace (pos, wave.size (), R"(
+#ifdef GL_ARB_gpu_shader5
+    precise float lwe_P0 = v_Params.x * 10.0;
+    precise float lwe_P1 = fma(_noise.y, 6.283185482025146484375, lwe_P0);
+    precise float lwe_P2 = fma(v_Params.y, 5.0, lwe_P1);
+    precise float phase = lwe_P2 * _lweFragment_g_Phase;
+    precise float lwe_CPhase = fma(lwe_P2, _lweFragment_g_Phase, 0.4);
+    precise float lwe_T = _lweFragment_g_Speed * g_Time;
+    precise vec4 lwe_S = fma(vec4(lwe_T), vec4(1.0, -0.16161616, 0.0083333, -0.00019841), vec4(phase));
+    precise vec4 lwe_C = fma(vec4(lwe_T), vec4(-0.5, 0.041666664, -0.0013888889, 0.000024801587), vec4(lwe_CPhase));
+    vec4 sines = sin(lwe_S);
+    vec4 csines = sin(lwe_C);
+#else
+)" + std::string (wave) + "\n#endif\n");
+    source.insert (entry, R"(#ifdef GL_ARB_gpu_shader5
+float lwe_FoliageDot(vec4 v, float amp) {
+    precise float x = v.x * amp;
+    precise float xy = fma(v.y, amp, x);
+    precise float xyz = fma(v.z, amp, xy);
+    precise float xyzw = fma(v.w, amp, xyz);
+    return xyzw;
+}
+vec2 lwe_FoliageAdd(vec2 motion, vec2 axis, vec2 uv) {
+    precise vec2 result = fma(motion, axis, uv);
+    return result;
+}
+#endif
+)");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 void preserveRippleArithmetic (std::string& source) {
     // Only the unmasked ripple uses a single MAD to offset the source UV.
     constexpr std::string_view ripple =
@@ -523,6 +581,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         }
         if (fragment.find ("staticDrops") != std::string::npos) {
             preserveDropSeed (driverFragment);
+        }
+        if (fragment.find ("// Processed shader effects/foliagesway\n") != std::string::npos) {
+            preserveFoliageArithmetic (driverFragment);
         }
         if (fragment.find ("flowPhase") != std::string::npos) {
             preserveShakeArithmetic (driverFragment);
