@@ -607,7 +607,7 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	JS_FreeValue (this->m_context, args[0]);
     });
 
-    if (JS_IsException (result)) {
+    if (JS_IsException (result) || JS_IsUndefined (result)) {
 	return;
     }
 
@@ -631,7 +631,7 @@ void ScriptEngine::tick () {
 	    JS_FreeValue (this->m_context, args[0]);
 	});
 
-	if (JS_IsException (result)) {
+	if (JS_IsException (result) || JS_IsUndefined (result)) {
 	    continue;
 	}
 
