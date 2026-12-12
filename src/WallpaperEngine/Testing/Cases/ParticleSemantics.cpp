@@ -130,6 +130,45 @@ TEST_CASE ("spark lifetimes retain the authored native exponent", "[particle][li
     }
 }
 
+TEST_CASE ("particle alpha fade combines overlapping native masks", "[particle][alphafade]") {
+    using WallpaperEngine::Render::Objects::calculateParticleAlphaFade;
+    CHECK (calculateParticleAlphaFade (0.0f, 0.0f, 1.0f) == 1.0f);
+    CHECK (calculateParticleAlphaFade (1.0f, 0.0f, 1.0f) == 1.0f);
+    CHECK (calculateParticleAlphaFade (.5f, .5f, .5f) == 1.0f);
+    CHECK (calculateParticleAlphaFade (.25f, .5f, .25f) == Catch::Approx (.5f).margin (.001f));
+    CHECK (calculateParticleAlphaFade (.5f, .5f, .25f) == Catch::Approx (2.0f / 3.0f).margin (.001f));
+    CHECK (calculateParticleAlphaFade (.3125f, .75f, .25f) > 1.6f);
+}
+
+TEST_CASE ("particle alpha applies the exponent to a single random fraction", "[particle][alpharandom]") {
+    WallpaperEngine::Data::Model::Project project {};
+    const auto object = WallpaperEngine::Data::Parsers::ObjectParser::parse (
+        WallpaperEngine::Data::JSON::JSON::parse (R"({"id":27,"particle":{"initializer":[
+            {"name":"alpharandom"},
+            {"name":"alpharandom","min":0.1,"max":0.2,"exponent":2},
+            {"name":"alpharandom","exponent":null},
+            {"name":"alpharandom","min":null,"max":null}
+        ]}})"), project
+    );
+    const auto* particle = object->as<Particle> ();
+    REQUIRE (particle != nullptr);
+    const float u = float (3499211612u >> 8) * 0x1p-24f;
+    const float factors[] = { .05f + u * .95f, .1f + u * u * .1f, 1.0f, 0.0f };
+    REQUIRE (particle->initializers.size () == std::size (factors));
+    for (size_t i = 0; i < std::size (factors); ++i) {
+        CAPTURE (i);
+        const auto* init = particle->initializers[i]->as<AlphaRandomInitializer> ();
+        REQUIRE (init != nullptr);
+        std::mt19937 rng (5489);
+        ParticleInstance p;
+        p.alpha = .5f;
+        WallpaperEngine::Render::Objects::initializeParticleAlphaRandom (p, rng, *init);
+        CHECK (p.alpha == Catch::Approx (.5f * factors[i]).margin (1e-7f));
+        CHECK (p.initial.alpha == p.alpha);
+        CHECK (rng () == 581869302u);
+    }
+}
+
 TEST_CASE ("particle size bounds distinguish omissions from authored values", "[particle][size-defaults]") {
     using namespace WallpaperEngine::Data::Model;
     Project project {};

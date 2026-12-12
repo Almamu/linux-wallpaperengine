@@ -252,6 +252,12 @@ struct ControlPointData {
     void sampleVelocity (const glm::vec3& simulationPosition, float frameTime);
 };
 
+float calculateParticleAlphaFade (float life, float fadeIn, float fadeOut);
+
+void initializeParticleAlphaRandom (
+    ParticleInstance& particle, std::mt19937& rng, const AlphaRandomInitializer& init
+);
+
 void initializeParticleEventColor (
     ParticleInstance& particle, const ParticleInstance* parent, bool copyOpacity
 );

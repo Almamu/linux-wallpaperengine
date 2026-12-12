@@ -1228,8 +1228,12 @@ ParticleInitializerUniquePtr ObjectParser::parseParticleInitializer (const JSON&
 	    it.user ("exponent", properties, 1.0f)
 	);
     } else if (name == "alpharandom") {
+	const auto setting = [&] (const char* key, float fallback) {
+	    // Native treats explicit null as zero and only defaults missing keys.
+	    return it.user (key, properties, it.contains (key) ? 0.0f : fallback);
+	};
 	return std::make_unique<AlphaRandomInitializer> (
-	    it.user ("min", properties, 0.05f), it.user ("max", properties, 1.0f)
+	    setting ("min", 0.05f), setting ("max", 1.0f), setting ("exponent", 1.0f)
 	);
     } else if (name == "lifetimerandom") {
 	return std::make_unique<LifetimeRandomInitializer> (

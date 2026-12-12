@@ -2744,14 +2744,19 @@ InitializerFunc CParticle::createSizeRandomInitializer (const SizeRandomInitiali
     };
 }
 
-InitializerFunc CParticle::createAlphaRandomInitializer (const AlphaRandomInitializer& init) {
-    DynamicValue* minValue = init.min->value.get ();
-    DynamicValue* maxValue = init.max->value.get ();
+void WallpaperEngine::Render::Objects::initializeParticleAlphaRandom (
+    ParticleInstance& p, std::mt19937& rng, const AlphaRandomInitializer& init
+) {
+    float fraction = WallpaperEngine::Maths::randomFloat (rng, 0.0f, 1.0f);
+    const float exponent = init.exponent->value->getFloat ();
+    if (exponent != 1.0f) fraction = std::pow (fraction, exponent);
+    const float minimum = init.min->value->getFloat ();
+    p.alpha *= minimum + fraction * (init.max->value->getFloat () - minimum);
+    p.initial.alpha = p.alpha;
+}
 
-    return [this, minValue, maxValue] (ParticleInstance& p) {
-	p.alpha *= WallpaperEngine::Maths::randomFloat (m_rng, minValue->getFloat (), maxValue->getFloat ());
-	p.initial.alpha = p.alpha;
-    };
+InitializerFunc CParticle::createAlphaRandomInitializer (const AlphaRandomInitializer& init) {
+    return [this, &init] (ParticleInstance& p) { initializeParticleAlphaRandom (p, m_rng, init); };
 }
 
 InitializerFunc CParticle::createLifetimeRandomInitializer (const LifetimeRandomInitializer& init) {
@@ -3775,6 +3780,17 @@ OperatorFunc CParticle::createAngularMovementOperator (const AngularMovementOper
     };
 }
 
+float WallpaperEngine::Render::Objects::calculateParticleAlphaFade (float life, float fadeIn, float fadeOut) {
+    // Native masks the two fade lanes independently. During an overlap the
+    // OR of their float bits can exceed one before later operators run.
+    const bool entering = life < fadeIn;
+    const bool leaving = life > fadeOut;
+    if (!entering && !leaving) return 1.0f;
+    const float in = entering ? life * particleReciprocal (fadeIn) : 0.0f;
+    const float out = leaving ? (1.0f - life) * particleReciprocal (1.0f - fadeOut) : 0.0f;
+    return std::bit_cast<float> (std::bit_cast<uint32_t> (in) | std::bit_cast<uint32_t> (out));
+}
+
 OperatorFunc CParticle::createAlphaFadeOperator (const AlphaFadeOperator& op) {
     m_hasAlphaOperators = true;
     DynamicValue* fadeInTimeValue = op.fadeInTime->value.get ();
@@ -3793,15 +3809,8 @@ OperatorFunc CParticle::createAlphaFadeOperator (const AlphaFadeOperator& op) {
 		    continue;
 		}
 
-		float life = p.getLifetimePos ();
-
-		if (life <= fadeInTime) {
-		    float fade = WallpaperEngine::Maths::fadeValue (life, 0.0f, fadeInTime, 0.0f, 1.0f);
-		    p.alpha *= fade;
-		} else if (life > fadeOutTime) {
-		    float fade = 1.0f - WallpaperEngine::Maths::fadeValue (life, fadeOutTime, 1.0f, 0.0f, 1.0f);
-		    p.alpha *= fade;
-		}
+		const float life = p.age * particleReciprocal (p.lifetime);
+		p.alpha *= calculateParticleAlphaFade (life, fadeInTime, fadeOutTime);
 	    }
 	};
 }
