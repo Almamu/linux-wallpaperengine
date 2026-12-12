@@ -364,6 +364,24 @@ TEST_CASE ("stock GGX uses native multiply-add order on cold and cached translat
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("return NV / ((NV * (1.0 - roughnessScaled))"));
 }
 
+TEST_CASE ("static drop noise rounds the X product before adding Y", "[shader][drop-seed]") {
+    const std::string fragment = R"(
+uniform float g_Time;
+vec3 n13(float p) { return fract(vec3(p) * vec3(0.1, 0.2, 0.3)); }
+float staticDrops(vec2 uv) {
+    vec2 id = floor(uv);
+    vec3 noise = n13(id.x * 107.45 + id.y * 3543.654);
+    return noise.x;
+}
+void main() { gl_FragColor = vec4(staticDrops(vec2(g_Time))); }
+)";
+    const auto shaders = compileLinked ("void main() { gl_Position = vec4(1.0); }", fragment, {});
+    const auto driver = GLSLContext::get ().toGlsl (shaders.first, shaders.second);
+    const auto active = driver.second.substr (0, driver.second.find ("#if 0"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(id.y, 3543.654052734375, id.x * 107.4499969482421875)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("(id.x * 107.4499969482421875) + (id.y * 3543.654052734375)"));
+}
+
 TEST_CASE ("shake retains native phase and displaced sample rounding", "[shader][shake-uv]") {
     const std::string vertex = R"(
 varying vec4 v_TexCoord;

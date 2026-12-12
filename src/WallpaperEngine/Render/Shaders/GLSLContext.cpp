@@ -100,6 +100,21 @@ void preserveShakeArithmetic (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// A one-bit seed change can move an entire droplet. Native staticDrops
+// rounds the X product first, then adds it to the Y product in one MAD.
+void preserveDropSeed (std::string& source) {
+    constexpr std::string_view seed = "(id.x * 107.4499969482421875) + (id.y * 3543.654052734375)";
+    const auto start = source.find (" staticDrops(");
+    if (start == std::string::npos || source.find ("vec3 n13(") == std::string::npos) return;
+    const auto at = source.find (seed, start);
+    if (at == std::string::npos || at > source.find ("\n}", start)) return;
+    source.replace (at, seed.size (),
+        "\n#ifdef GL_ARB_gpu_shader5\n"
+        "    fma(id.y, 3543.654052734375, id.x * 107.4499969482421875)\n"
+        "#else\n    " + std::string (seed) + "\n#endif\n");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 void preserveRippleArithmetic (std::string& source) {
     // Only the unmasked ripple uses a single MAD to offset the source UV.
     constexpr std::string_view ripple =
@@ -467,6 +482,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
 	fragmentCompiler.set_common_options (options);
 
         auto driverFragment = fragmentCompiler.compile ();
+        if (fragment.find ("staticDrops") != std::string::npos) {
+            preserveDropSeed (driverFragment);
+        }
         if (fragment.find ("flowPhase") != std::string::npos) {
             preserveShakeArithmetic (driverFragment);
         }
