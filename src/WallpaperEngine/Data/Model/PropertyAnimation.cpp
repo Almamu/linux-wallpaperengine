@@ -156,7 +156,7 @@ float PropertyAnimation::evaluateFrame (int channel, float frame, float fallback
 	const auto& previous = keyframes[i - 1];
 	const auto& next = keyframes[i];
 
-	if (frame > next.frame) {
+	if (frame >= next.frame) {
 	    continue;
 	}
 
@@ -178,18 +178,20 @@ float PropertyAnimation::evaluateFrame (int channel, float frame, float fallback
 	const float time1 = previous.frame + outgoing.x * span * 0.5f;
 	const float time2 = next.frame + incoming.x * span * 0.5f;
 	const float time3 = next.frame;
-	float lower = 0.0f;
-	float upper = 1.0f;
-	for (int iteration = 0; iteration < 24; iteration++) {
-	    const float parameter = (lower + upper) * 0.5f;
-	    if (cubicBezier (time0, time1, time2, time3, parameter) < frame) {
-		lower = parameter;
-	    } else {
-		upper = parameter;
-	    }
+	// The native bake divides integer frame indices before converting to
+	// float (1401a9d4f), starting every interior sample at zero. Its stopping
+	// threshold affects even the midpoint of a symmetric curve.
+	float parameter = 0.0f;
+	float step = 0.999f;
+	for (int iteration = 0; iteration < 1000; iteration++) {
+	    const float solved = cubicBezier (time0, time1, time2, time3, parameter);
+	    if (std::fabs (solved - frame) < 0.01) break;
+	    step *= 0.5f;
+	    const float updated = parameter + (solved <= frame ? step : -step);
+	    if (updated == parameter) break;
+	    parameter = updated;
 	}
 
-	const float parameter = (lower + upper) * 0.5f;
 	return cubicBezier (
 	    previous.value, previous.value + outgoing.y, next.value + incoming.y, next.value, parameter
 	);

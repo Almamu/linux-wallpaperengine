@@ -486,7 +486,7 @@ TEST_CASE ("Property animations follow authored Bezier handles") {
     REQUIRE (setting->animation != nullptr);
     CHECK (setting->evaluateFloat (0.0f) == Catch::Approx (3.0f));
     CHECK (setting->evaluateFloat (0.75f) > 2.5f);
-    CHECK (setting->evaluateFloat (1.5f) == Catch::Approx (2.0f));
+    CHECK (setting->evaluateFloat (1.5f) == Catch::Approx (2.00003672f).margin (0.000001f));
     CHECK (setting->evaluateFloat (2.25f) < 1.5f);
     CHECK (setting->evaluateFloat (3.0f) == Catch::Approx (1.0f));
     CHECK (setting->evaluateFloat (10.0f) == Catch::Approx (1.0f));
@@ -591,9 +591,22 @@ TEST_CASE ("Property curve handles depend on the segment span rather than the pl
     CHECK (animation.evaluateFloat (0, 0.125f) < 0.25f); // A single enabled handle still shapes the curve.
 }
 
+TEST_CASE ("Property opacity uses the baked keyframe curve at a thunder pulse") {
+    // Dark Leaf (3755078205), effect 176. Values read from the native shader at presentation 42.
+    PropertyAnimation opacity {
+	.channels = { { 0,
+			{ PropertyKeyframe { 0, 1, {}, { true, { 0.50333333f, 0 } } },
+			  PropertyKeyframe { 150, 0.01f, { true, { -0.50333333f, 0 } }, {} } } } },
+	.fps = 30,
+	.length = 150,
+	.mode = "single",
+	.relative = false,
+    };
+    CHECK (opacity.evaluateFloat (0, 1.3961) == Catch::Approx (0.78632891f).margin (0.0000005f));
+}
+
 TEST_CASE ("Short property rotations interpolate whole-frame curve samples") {
-    // Bunk (2134765860), Fan auto 238: the native samples at 0, pi, 2*pi
-    // produce uniform rotation even though the two-key curve has easing handles.
+    // Bunk (2134765860), Fan auto 238. The baked middle sample falls slightly short of pi.
     const auto setting = UserSettingParser::parse (JSON::parse (R"({
         "value":"0 0 0", "animation":{
             "c2":[
@@ -603,7 +616,10 @@ TEST_CASE ("Short property rotations interpolate whole-frame curve samples") {
         }
     })"), {});
     for (int tick = 0; tick < 32; ++tick) {
-        const float expected = static_cast<float> (tick % 16) / 16.0f * 6.2831855f;
+        constexpr float middle = 3.13688016f;
+        const int phase = tick % 16;
+        const float expected = phase < 8 ? middle * phase / 8.0f
+            : middle + (6.2831855f - middle) * (phase - 8) / 8.0f;
         CHECK (setting->evaluateVec3 (static_cast<float> (tick) / 32.0f).z
             == Catch::Approx (expected).margin (0.00001f));
     }
