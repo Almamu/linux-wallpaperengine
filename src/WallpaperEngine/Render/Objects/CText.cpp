@@ -927,7 +927,12 @@ void CText::updateEffectVisibility () {
 	    const auto source = binds.find (0);
 	    const bool previous = inTargetSequence ? previousFiltered : filtered;
 	    const bool filteredSource = source == binds.end () ? filtered : source->second != "previous" || previous;
-	    m_effectHost->setupSceneTexCoord (m_effectSurface, filteredSource);
+	    // The shadow effect expands its quad and filters the original glyph
+	    // surface even when no preceding pass has written to a target.
+	    const auto& overrideShader = pass->getOverride ().shaderOverride;
+	    const auto& shader = overrideShader ? *overrideShader : pass->getPass ().shader;
+	    const bool shadow = shader == "workshop/3088030303/effects/shadow";
+	    m_effectHost->setupSceneTexCoord (m_effectSurface, filteredSource || shadow);
 	}
 	if (!copy) filtered = true;
 	if (copy) {

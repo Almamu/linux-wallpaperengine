@@ -1598,6 +1598,7 @@ void CPass::setupTextureUniforms () {
 	if (!texture) continue;
 	const auto* target = dynamic_cast<const CFBO*> (texture.get ());
 	if ((m_effectFBOBindings && m_binds.contains (textureIndex) && m_binds.at (textureIndex) != "previous")
+	    || m_userTextureEntries.contains (textureIndex)
 	    || (target && target->getName ().starts_with ("_rt_compositionLayer_"))) {
 	    m_effectTextureResolutions[textureIndex] = *texture->getResolution ();
 	    this->addUniform (namestream.str (), &m_effectTextureResolutions.at (textureIndex));

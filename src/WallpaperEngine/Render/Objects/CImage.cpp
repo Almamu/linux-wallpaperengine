@@ -1,4 +1,5 @@
 #include "CImage.h"
+#include "WallpaperEngine/Render/Depth.h"
 
 #include "CRenderable.h"
 
@@ -1070,6 +1071,19 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const bool stepR
 
     const bool hasSkinWeights = !this->m_puppetBlendWeights.empty ();
     const bool ropeAdmitted = !this->m_puppetPublishedSceneBones.empty ();
+    // A 2D puppet with a virtual camera is skinned in model space. Project
+    // the canvas corner before the layer origin, as for planar particles.
+    // The setup upload, rope overrides and actual 3D scenes use their own basis.
+    const bool localPuppet = stepRope && !ropeAdmitted && !scene.camera.projection.isPerspective
+        && m_image.perspective->value->getBool () && !m_image.model->fullscreen;
+    if (localPuppet) {
+        const glm::vec2 halfCanvas (this->getScene ().getWidth () * 0.5f, this->getScene ().getHeight () * 0.5f);
+        const auto canvas = glm::translate (m_modelViewProjectionScreen, glm::vec3 (-halfCanvas, 0.0f));
+        const glm::vec2 stretch (m_pos.z - m_pos.x, m_pos.y - m_pos.w);
+        const auto centered = glm::translate (canvas, glm::vec3 (glm::vec2 (m_sceneCenter) + halfCanvas, 0.0f));
+        m_modelViewProjectionScreen = glm::scale (centered, glm::vec3 (stretch / size, 1.0f));
+        m_modelViewProjectionScreenInverse = glm::inverse (m_modelViewProjectionScreen);
+    }
     const bool mapRopeToScene = ropeAdmitted && !this->getImage ().model->fullscreen;
     glm::mat4 puppetToDraw (1.0f);
     if (mapRopeToScene) {
@@ -1120,30 +1134,56 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const bool stepR
 	if (morphColor) this->m_puppetColors.push_back ({ glm::vec4 (1, 1, 1, vertexAlpha), maskAlpha });
 	if (hasSkinWeights && !this->m_puppetSkinBones.empty ()) {
 	    const size_t vertex = index / 3;
-	    const glm::vec4 rest (position, 1.0f);
-	    glm::vec4 posed (0.0f);
-	    float totalWeight = 0.0f;
+            if (localPuppet) {
+                // Match the vertex shader's weighted rows before transforming
+                // the position. Authored weights need not sum to exactly one.
+                glm::mat4 poseMatrix (0.0f);
+                bool anyWeight = false;
+                for (const int influence : { 1, 0, 2, 3 }) {
+                    const float weight = m_puppetBlendWeights[vertex * 4 + influence];
+                    const auto bone = m_puppetBlendIndices[vertex * 4 + influence];
+                    if (weight <= 0.0f || bone >= m_puppetSkinBones.size ()) continue;
+                    for (int c = 0; c < 4; ++c)
+                        for (int r = 0; r < 3; ++r)
+                            poseMatrix[c][r] = std::fma (m_puppetSkinBones[bone][c][r], weight, poseMatrix[c][r]);
+                    anyWeight = true;
+                }
+                if (anyWeight) {
+                    const glm::vec3 local = position;
+                    for (int r = 0; r < 3; ++r) {
+                        const float xy = std::fma (local.y, poseMatrix[1][r], local.x * poseMatrix[0][r]);
+                        position[r] = std::fma (local.z, poseMatrix[2][r], xy) + poseMatrix[3][r];
+                    }
+                }
+            } else {
+                const glm::vec4 rest (position, 1.0f);
+                glm::vec4 posed (0.0f);
+                float totalWeight = 0.0f;
 
-	    for (size_t influence = 0; influence < 4; influence++) {
-		const float weight = this->m_puppetBlendWeights[vertex * 4 + influence];
-		const uint32_t bone = this->m_puppetBlendIndices[vertex * 4 + influence];
+                for (size_t influence = 0; influence < 4; influence++) {
+                    const float weight = this->m_puppetBlendWeights[vertex * 4 + influence];
+                    const uint32_t bone = this->m_puppetBlendIndices[vertex * 4 + influence];
 
-		if (weight <= 0.0f || bone >= this->m_puppetSkinBones.size ()) {
-		    continue;
-		}
+                    if (weight <= 0.0f || bone >= this->m_puppetSkinBones.size ()) {
+                        continue;
+                    }
 
-		posed += weight * (this->m_puppetSkinBones[bone] * rest);
-		totalWeight += weight;
-	    }
+                    posed += weight * (this->m_puppetSkinBones[bone] * rest);
+                    totalWeight += weight;
+                }
 
-	    if (totalWeight > 0.0f) {
-		position = glm::vec3 (posed) / totalWeight;
-	    }
+                if (totalWeight > 0.0f) {
+                    position = glm::vec3 (posed) / totalWeight;
+                }
+            }
 	}
 
 	// map the posed model-space position into the current draw basis. Stock image
 	// skinning keeps XYZ; tilted rope forces can create model-space Z displacement.
-        if (mapRopeToScene) {
+        if (localPuppet) {
+            position.y = -position.y;
+            position.z = 0.0f;
+        } else if (mapRopeToScene) {
             position = glm::vec3 (puppetToDraw * glm::vec4 (position, 1.0f));
         } else {
             const float u = 0.5f + position.x / size.x;
@@ -1522,11 +1562,10 @@ bool CImage::setupPuppetClippingPasses (
 	}
 
 	const auto sceneSize = this->getScene ().getOutputSize ();
-	const auto maskSize = plan.requiresComposition ? glm::max (glm::uvec2 (sceneSize) / 2u, glm::uvec2 (2))
-	    : glm::uvec2 (sceneSize);
+	const auto maskSize = glm::max (glm::uvec2 (sceneSize) / 2u, glm::uvec2 (2));
 	const std::string maskName = "_rt_puppetClipping_" + std::to_string (this->getId ());
 	this->m_puppetClippingFBO = this->create (
-	    maskName, plan.requiresComposition ? TextureFormat_R8 : TextureFormat_ARGB8888,
+	    maskName, TextureFormat_R8,
 	    TextureFlags_ClampUVs, 1.0f, maskSize, maskSize
 	);
 	if (plan.requiresComposition) {
@@ -1584,7 +1623,9 @@ bool CImage::setupPuppetClippingPasses (
 	    pass->setEffectTextureProjectionMatrix (
 		&this->m_effectTextureProjectionMatrix, &this->m_effectTextureProjectionMatrixInverse
 	    );
-	    pass->setBlendEquation (GL_MAX, GL_FUNC_ADD);
+	    // The filtered albedo contributes source alpha again when the
+	    // mask is blended. Raw sources and nested masks union coverage.
+	    if (plan.requiresComposition || samplesSourceTexture) pass->setBlendEquation (GL_MAX, GL_FUNC_ADD);
 	    this->m_puppetClippingRenderVars.emplace_back (std::make_unique<glm::vec4> (0.0f));
 	    pass->addUniform ("g_RenderVar0", this->m_puppetClippingRenderVars.back ().get ());
 
@@ -2682,8 +2723,7 @@ void CImage::updateSceneTargets () const {
 	this->m_compositionFBO->resize (targetSize.x, targetSize.y);
     }
     if (this->m_puppetClippingFBO != nullptr) {
-	const auto maskSize = this->m_puppetClippingIntermediateFBO
-	    ? glm::max (targetSize / 2u, glm::uvec2 (2)) : targetSize;
+	const auto maskSize = glm::max (targetSize / 2u, glm::uvec2 (2));
 	this->m_puppetClippingFBO->resize (maskSize.x, maskSize.y);
 	if (this->m_puppetClippingIntermediateFBO)
 	    this->m_puppetClippingIntermediateFBO->resize (maskSize.x, maskSize.y);
@@ -3329,12 +3369,19 @@ void CImage::updateScreenSpacePosition () {
 	// Native image draws use the same virtual camera as mixed-scene models.
 	// The quad is already centered and Y-flipped; retain its existing transforms.
 	const float fov = glm::radians (glm::clamp (camera.getFov (), 0.1f, 179.9f));
-	const float distance = 1.0f / (std::tan (fov * 0.5f) * camera.getProjection ()[1][1]);
+	const float focal = m_hasPuppetMesh ? cameraFocalLength (fov) : 1.0f / std::tan (fov * 0.5f);
+	const float distance = m_hasPuppetMesh ? focal / camera.getProjection ()[1][1]
+	    : 1.0f / (std::tan (fov * 0.5f) * camera.getProjection ()[1][1]);
 	glm::mat4 view = camera.getLookAt ();
 	view[3][2] = -distance;
 	const auto& output = this->getScene ().getOutputSize ();
-	this->m_sceneViewProjectionMatrix = glm::perspective (fov, output.x / output.y, 5.0f,
-	    glm::max (15000.0f, distance + 1000.0f)) * view;
+	auto projection = glm::perspective (fov, output.x / output.y, 5.0f,
+	    glm::max (15000.0f, distance + 1000.0f));
+	if (m_hasPuppetMesh) {
+	    projection[1][1] = focal;
+	    projection[0][0] = focal / (output.x / output.y);
+	}
+	this->m_sceneViewProjectionMatrix = projection * view;
     }
     glm::mat4 model (1.0f);
 
