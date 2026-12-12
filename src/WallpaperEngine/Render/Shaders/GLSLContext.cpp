@@ -115,6 +115,42 @@ void preserveDropSeed (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// Keep sample weight and final gain separate. Combining either factor
+// with the tap first can change the rounded opacity of a light shaft.
+void preserveGodrayCast (std::string& source) {
+    for (const int count : { 30, 50 }) {
+        const auto span = std::to_string (count - 1) + ".0";
+        const auto intensity = count == 30 ? "0.100000001490116119384765625" : "0.0599999986588954925537109375";
+        const auto tap = std::string ("albedo += (_sample * (float(i) / ") + span + "));";
+        const auto gain = std::string ("(g_Intensity * ") + intensity + ")";
+        const auto at = source.find (tap);
+        if (at == std::string::npos) continue;
+        const auto output = source.find ("out_FragColor = ", at);
+        const auto first = source.find (gain, output);
+        const auto entry = source.rfind ("void main()", at);
+        if (entry == std::string::npos || first == std::string::npos) return;
+        const auto second = source.find (gain, first + gain.size ());
+        if (second == std::string::npos) return;
+        source.replace (second, gain.size (), "lwe_RayGain");
+        source.replace (first, gain.size (), "lwe_RayGain");
+        source.insert (output,
+            "\n#ifdef GL_ARB_gpu_shader5\n"
+            "    precise\n"
+            "#endif\n"
+            "    float lwe_RayGain = " + gain + ";\n    ");
+        source.replace (at, tap.size (), "albedo += _sample * lwe_RayWeights[i];");
+        // A loop-local weight can still be reassociated into sample * i * reciprocal.
+        std::string weights = "const float lwe_RayWeights[] = float[](";
+        for (int i = 0; i < count; ++i) {
+            if (i) weights += ", ";
+            weights += std::to_string (i) + ".0 * (1.0 / " + span + ")";
+        }
+        source.insert (entry, weights + ");\n");
+        source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+        return;
+    }
+}
+
 void preserveRippleArithmetic (std::string& source) {
     // Only the unmasked ripple uses a single MAD to offset the source UV.
     constexpr std::string_view ripple =
@@ -482,6 +518,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
 	fragmentCompiler.set_common_options (options);
 
         auto driverFragment = fragmentCompiler.compile ();
+        if (fragment.find ("// Processed shader effects/godrays_cast\n") != std::string::npos) {
+            preserveGodrayCast (driverFragment);
+        }
         if (fragment.find ("staticDrops") != std::string::npos) {
             preserveDropSeed (driverFragment);
         }

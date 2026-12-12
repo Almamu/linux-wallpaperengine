@@ -364,6 +364,44 @@ TEST_CASE ("stock GGX uses native multiply-add order on cold and cached translat
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("return NV / ((NV * (1.0 - roughnessScaled))"));
 }
 
+TEST_CASE ("light shafts round gain before applying it to color and opacity", "[shader][godray-gain]") {
+    auto container = std::make_unique<Container> ();
+    container->getVFS ().add ("shaders/effects/godrays_cast.vert", "void main() { gl_Position = vec4(0.0); }");
+    container->getVFS ().add ("shaders/effects/godrays_cast.frag", R"(
+uniform float g_Intensity;
+uniform sampler2D g_Texture0;
+void main() {
+#if SAMPLES
+    const float strength = 0.06;
+    const int taps = 50;
+#else
+    const float strength = 0.1;
+    const int taps = 30;
+#endif
+    vec4 albedo = vec4(0.0);
+    for (int i = 0; i < taps; ++i) {
+        vec4 sample = texSample2D(g_Texture0, vec2(float(i)));
+        albedo += sample * (i / (taps - 1.0));
+    }
+    gl_FragColor = vec4(g_Intensity * strength * albedo.rgb, saturate(g_Intensity * strength * albedo.a));
+}
+)");
+    const AssetLocator assets (std::move (container));
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap overrides;
+    for (int samples : { 0, 1 }) {
+        const ComboMap combos { { "SAMPLES", samples } };
+        Shader shader (assets, "effects/godrays_cast", combos, overrides, textures, textures, constants);
+        const auto result = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ());
+        const auto active = result.second.substr (0, result.second.find ("#if 0"));
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("albedo += _sample * lwe_RayWeights[i]"));
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("float lwe_RayGain = (g_Intensity * "));
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("albedo.xyz * lwe_RayGain"));
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("lwe_RayGain * albedo.w"));
+    }
+}
+
 TEST_CASE ("static drop noise rounds the X product before adding Y", "[shader][drop-seed]") {
     const std::string fragment = R"(
 uniform float g_Time;
