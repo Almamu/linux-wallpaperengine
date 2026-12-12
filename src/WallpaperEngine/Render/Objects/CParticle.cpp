@@ -1917,11 +1917,68 @@ EmitterFunc CParticle::createLayerImageEmitter (const ParticleEmitter& emitter, 
     };
 }
 
-EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
+static float particleReciprocal (float value);
+static float particleRemapInverseLength (float squared);
+
+// The positive unit draw used for radius follows the Windows float cube-root
+// approximation. A different last bit can change which pixel a sprite covers.
+static float particleRadiusFraction (float value) {
+    int exponent;
+    float m = std::frexp (value, &exponent);
+    while (exponent % 3 != 0) {
+        m *= 0.5f;
+        ++exponent;
+    }
+    const float q = ((m * 0.24379f + 0.95807f) * m + 0.07892f) / (m + 0.27962f);
+    return std::ldexp ((1.5f * m / (0.5f * m / q + q * q) + q) * 0.5f, exponent / 3);
+}
+
+ParticleSphereSample WallpaperEngine::Render::Objects::sampleParticleSphere (
+    std::mt19937& rng, const ParticleEmitter& emitter, const glm::mat3& orientation, const float speedScale
+) {
+    const auto draw = [&] { return WallpaperEngine::Maths::randomFloat (rng, 0.00001f, 1.0f); };
+    const auto squared = [] (const glm::vec3& v) { return (v.x * v.x + v.z * v.z) + v.y * v.y; };
+    const auto orient = [&] (glm::vec3 v) {
+        v.y = -v.y;
+        return orientation * v;
+    };
+
+    // Both projections use the same distribution. Directions flatten it
+    // before the inner radius and sign constraints are applied.
+    const float angle = 2.0f * draw () * glm::pi<float> ();
+    const float low = -std::cos (emitter.cone * glm::pi<float> ());
+    const float axial = WallpaperEngine::Maths::randomFloat (rng, low, 1.0f);
+    const float radius = particleRadiusFraction (draw ());
+    const float radial = radius * std::sqrt (1.0f - axial * axial);
+    glm::vec3 sample = glm::vec3 (radius * axial, std::sin (angle) * radial, std::cos (angle) * radial)
+        * emitter.directions;
+    const float length = std::sqrt (squared (sample));
+    if (length > 0.0f) sample *= particleReciprocal (length);
+    for (int axis = 0; axis < 3; ++axis) {
+        if (emitter.sign[axis] != 0) sample[axis] = std::copysign (sample[axis], static_cast<float> (emitter.sign[axis]));
+    }
+    const float distance = emitter.distanceMin.x + (emitter.distanceMax.x - emitter.distanceMin.x) * length;
+    const glm::vec3 offset = orient (sample * distance);
+
+    // Even a stationary point source consumes the fallback and speed words.
+    glm::vec3 direction = offset;
+    if (squared (direction) < 0.0001f) {
+        for (int axis = 0; axis < 3; ++axis) direction[axis] = (2.0f * draw () - 1.0f) * emitter.directions[axis];
+        direction = orient (direction);
+    }
+    const float minimum = emitter.speedMin * speedScale;
+    const float speed = minimum + (emitter.speedMax * speedScale - minimum) * draw ();
+    const float norm = squared (direction);
+    const glm::vec3 velocity = speed != 0.0f && norm > 0.0f
+        ? (direction * particleRemapInverseLength (norm)) * speed : glm::vec3 (0.0f);
+    return { offset, velocity };
+}
+
+EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& definition) {
+    ParticleEmitter emitter = definition;
     includeControlPoint (emitter.controlPoint);
-    // Only an omitted radius uses the projection-specific default.
-    const float maxRadius = emitter.defaultDistanceMax && getScene ().getScene ().camera.projection.isPerspective
-	? 1.0f : emitter.distanceMax.x;
+    if (emitter.defaultDistanceMax && getScene ().getScene ().camera.projection.isPerspective)
+        emitter.distanceMax.x = 1.0f;
     DynamicValue* countOverride = getInstanceOverride ().count->value.get ();
     DynamicValue* speedOverride = getInstanceOverride ().speed->value.get ();
 
@@ -1934,7 +1991,7 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
     bool limitOnePerFrame = (emitter.flags & 2) != 0;
     bool randomPeriodicEmission = (emitter.flags & 4) != 0;
 
-    return [this, emitter, maxRadius, transformedEmitterOrigin, controlPointIndex, countOverride, speedOverride, limitOnePerFrame,
+    return [this, emitter, transformedEmitterOrigin, controlPointIndex, countOverride, speedOverride, limitOnePerFrame,
 	    randomPeriodicEmission, emissionTimer = 0.0f, delayTimer = emitter.delay, durationTimer = 0.0f,
 	    periodicTimer = 0.0f, emittedThisPeriod = 0u,
 	    remaining
@@ -2032,83 +2089,14 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 		auto& p = particles[count];
                 p.remapSlot = slot;
                 p.nativeSlotState = usesNativeParticleSlots ();
-	    // Spawn at random position on ellipsoid surface
-	    glm::vec3 randomPos;
-
-	    // Orthographic particles (flags & 4 == 0): use 2D disk distribution in X/Y plane
-	    // Perspective particles (flags & 4 != 0): use 3D spherical shell distribution
-	    if (!getScene ().getScene ().camera.projection.isPerspective && (m_particle.flags & 4) == 0) {
-		// 2D disk distribution with random Z offset
-		float angle = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, glm::two_pi<float> ());
-		float minRadius = emitter.distanceMin.x;
-
-		// Use sqrt for uniform area distribution in annulus
-		float minRadiusSq = minRadius * minRadius;
-		float maxRadiusSq = maxRadius * maxRadius;
-		float radiusXY = std::sqrt (WallpaperEngine::Maths::randomFloat (m_rng, minRadiusSq, maxRadiusSq));
-
-		randomPos = glm::vec3 (
-		    radiusXY * std::cos (angle), radiusXY * std::sin (angle),
-		    WallpaperEngine::Maths::randomFloat (m_rng, -maxRadius, maxRadius)
-		);
-
-		randomPos *= emitter.directions;
-	    } else {
-		// 3D spherical shell distribution
-		float theta = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, glm::two_pi<float> ());
-		float cosTheta = WallpaperEngine::Maths::randomFloat (m_rng, -1.0f, 1.0f);
-		float sinTheta = std::sqrt (1.0f - cosTheta * cosTheta);
-
-		randomPos = glm::vec3 (sinTheta * std::cos (theta), sinTheta * std::sin (theta), cosTheta);
-
-		// Use cubic root for uniform volume distribution
-		float minRadius = emitter.distanceMin.x;
-		float minRadiusCubed = minRadius * minRadius * minRadius;
-		float maxRadiusCubed = maxRadius * maxRadius * maxRadius;
-		float radius = std::cbrt (WallpaperEngine::Maths::randomFloat (m_rng, minRadiusCubed, maxRadiusCubed));
-
-		randomPos *= radius;
-		randomPos *= emitter.directions;
-	    }
-
-	    // Apply sign property to force positive/negative values per axis
-	    // 0 = both, 1 = positive only, -1 = negative only
-	    for (int i = 0; i < 3; i++) {
-		if (emitter.sign[i] == 1) {
-		    randomPos[i] = std::abs (randomPos[i]); // Force positive
-		} else if (emitter.sign[i] == -1) {
-		    randomPos[i] = -std::abs (randomPos[i]); // Force negative
-		}
-		// If sign[i] == 0, leave as-is (both positive and negative possible)
-	    }
-	    if (controlPointIndex >= 0 && controlPointIndex < static_cast<int> (m_controlPoints.size ())
-		&& ((m_particle.flags & 1) != 0 || controlPointIndex != 0)) {
-		randomPos = m_controlPoints[controlPointIndex].orientation * randomPos;
-	    }
-	    p.position = spawnOrigin + randomPos;
-	    p.previousPosition = p.position;
-
-	    // Set velocity only if emitter specifies speed (otherwise use initializers)
-	    if (emitter.speedMax > 0.0f || emitter.speedMin != 0.0f) {
-		// Velocity pointing outward from ellipsoid (randomPos already includes directions scaling)
-		glm::vec3 direction = randomPos;
-		if (glm::dot (direction, direction) < 0.0001f) {
-		    direction = WallpaperEngine::Maths::randomVec3 (m_rng, glm::vec3 (-1.0f), glm::vec3 (1.0f))
-			* emitter.directions;
-		    direction.y = -direction.y;
-		    if (controlPointIndex >= 0 && controlPointIndex < static_cast<int> (m_controlPoints.size ())
-			&& ((m_particle.flags & 1) != 0 || controlPointIndex != 0)) {
-			direction = m_controlPoints[controlPointIndex].orientation * direction;
-		    }
-		}
-		if (glm::dot (direction, direction) > 0.0f) direction = glm::normalize (direction);
-		float speed = WallpaperEngine::Maths::randomFloat (m_rng, emitter.speedMin, emitter.speedMax);
-		const float speedMultiplier = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
-		p.velocity = direction * speed * speedMultiplier;
-	    } else {
-		// No emitter speed specified, velocity will be set by initializers
-		p.velocity = glm::vec3 (0.0f);
-	    }
+                const glm::mat3 orientation = controlPointIndex >= 0 && controlPointIndex < static_cast<int> (m_controlPoints.size ())
+                    && ((m_particle.flags & 1) != 0 || controlPointIndex != 0)
+                    ? m_controlPoints[controlPointIndex].orientation : glm::mat3 (1.0f);
+                const float speedScale = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
+                const auto sample = sampleParticleSphere (m_rng, emitter, orientation, speedScale);
+                p.position = spawnOrigin + sample.offset;
+                p.previousPosition = p.position;
+                p.velocity = sample.velocity;
 
 	    p.acceleration = glm::vec3 (0.0f);
 	    p.rotation = glm::vec3 (0.0f);
@@ -3366,7 +3354,7 @@ OperatorFunc CParticle::createCollisionSphereOperator (const CollisionSphereOper
     };
 }
 
-static float particleBoidsReciprocal (const float value) {
+static float particleReciprocal (const float value) {
 #if defined(__SSE__)
     return _mm_cvtss_f32 (_mm_rcp_ss (_mm_set_ss (value)));
 #else
@@ -3558,12 +3546,12 @@ OperatorFunc CParticle::createBoidsOperator (const BoidsOperator& op) {
             for (uint32_t lane = 0; lane < 4; ++lane) {
                 const auto& particle = particles[base + lane];
                 const float neighborInverse = neighborCount[lane] != 0
-                    ? particleBoidsReciprocal (float (neighborCount[lane])) : 0.0f;
+                    ? particleReciprocal (float (neighborCount[lane])) : 0.0f;
                 glm::vec3 delta (0.0f);
                 if (neighborCount[lane] != 0) delta = (velocity[lane] * neighborInverse - particle.velocity)
                     * alignmentFactor;
                 if (separationCount[lane] != 0) delta += separation[lane]
-                    * (particleBoidsReciprocal (float (separationCount[lane])) * separationFactor);
+                    * (particleReciprocal (float (separationCount[lane])) * separationFactor);
                 if (neighborCount[lane] != 0) delta += (position[lane] * neighborInverse - particle.position)
                     * cohesionFactor;
                 result[lane] = particle.velocity + delta;

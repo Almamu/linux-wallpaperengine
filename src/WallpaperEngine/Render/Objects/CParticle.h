@@ -35,6 +35,15 @@ struct ParticleLayerImageSample {
     const std::vector<uint8_t>& rgba, glm::uvec2 extent, glm::uvec2 sourceExtent
 );
 
+struct ParticleSphereSample {
+    glm::vec3 offset;
+    glm::vec3 velocity;
+};
+
+[[nodiscard]] ParticleSphereSample sampleParticleSphere (
+    std::mt19937& rng, const ParticleEmitter& emitter, const glm::mat3& orientation, float speedScale
+);
+
 constexpr uint32_t DEFAULT_MAX_PARTICLES = 1000;
 
 [[nodiscard]] float advanceParticleRenderTime (

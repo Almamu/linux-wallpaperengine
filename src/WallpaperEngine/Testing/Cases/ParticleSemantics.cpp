@@ -44,6 +44,40 @@ TEST_CASE ("particle fractions use the high 24 bits of each scene draw", "[parti
     CHECK (velocity.z == float (3499211612u >> 8) * 0x1p-24f);
 }
 
+TEST_CASE ("sphere births preserve the random stream before initializers", "[particle][sphere-sampling]") {
+    using WallpaperEngine::Render::Objects::sampleParticleSphere;
+    WallpaperEngine::Data::Model::ParticleEmitter emitter {};
+    emitter.directions = glm::vec3 (1.0f);
+    emitter.distanceMax = glm::vec3 (1.0f);
+    std::mt19937 rng (5489);
+
+    SECTION ("stationary spheres still sample speed") {
+        const auto birth = sampleParticleSphere (rng, emitter, glm::mat3 (1.0f), 1.0f);
+        CHECK (rng () == 545404204u); // Fifth MT19937 word.
+        CHECK (birth.offset.x == Catch::Approx (-0.70539f).margin (0.0004f));
+        CHECK (birth.offset.y == Catch::Approx (0.60824f).margin (0.0004f));
+        CHECK (birth.offset.z == Catch::Approx (0.26197f).margin (0.0004f));
+        CHECK (birth.velocity == glm::vec3 (0.0f));
+    }
+    SECTION ("point sources use three more draws in XYZ order") {
+        emitter.distanceMax = glm::vec3 (0.0f);
+        emitter.speedMin = emitter.speedMax = 2.0f;
+        const auto birth = sampleParticleSphere (rng, emitter, glm::mat3 (1.0f), 1.5f);
+        CHECK (rng () == 949333985u); // Eighth MT19937 word.
+        CHECK (birth.offset == glm::vec3 (0.0f));
+        CHECK (glm::length (birth.velocity) == Catch::Approx (3.0f).margin (0.001f));
+        CHECK (birth.velocity.x / birth.velocity.z == Catch::Approx (0.67002046f / 0.93773603f));
+        CHECK (birth.velocity.y / birth.velocity.z == Catch::Approx (0.74600893f / 0.93773603f));
+    }
+    SECTION ("sign constraints precede the Y reflection") {
+        emitter.sign = glm::ivec3 (1, 1, -1);
+        const auto birth = sampleParticleSphere (rng, emitter, glm::mat3 (1.0f), 1.0f);
+        CHECK (birth.offset.x > 0.0f);
+        CHECK (birth.offset.y < 0.0f);
+        CHECK (birth.offset.z < 0.0f);
+    }
+}
+
 TEST_CASE ("particle lifetime floors the final scaled sample", "[particle][lifetime]") {
     using WallpaperEngine::Render::Objects::calculateParticleLifetime;
     const struct { float minimum, maximum, exponent, fraction, multiplier, expected; } cases[] = {
@@ -6569,9 +6603,9 @@ TEST_CASE ("sphere emitter distances distinguish null from omission", "[particle
         "emitter":[
             {"name":"sphererandom","distancemin":null,"distancemax":null,"directions":null},
             {"name":"sphererandom"},
-            {"name":"sphererandom","distancemin":0.25,"distancemax":4.25},
+            {"name":"sphererandom","distancemin":0.25,"distancemax":4.25,"sign":"0 0 1"},
             {"name":"sphererandom","distancemax":0},
-            {"name":"sphererandom","distancemax":[2,4,8]},
+            {"name":"sphererandom","distancemax":[2,4,8],"sign":[1,-1,0]},
             {"name":"boxrandom"},
             {"name":"boxrandom","distancemax":null},
             {"name":"layerimage"}
@@ -6594,10 +6628,12 @@ TEST_CASE ("sphere emitter distances distinguish null from omission", "[particle
     CHECK (emitters[1].defaultDistanceMax);
     CHECK (emitters[2].distanceMin == glm::vec3 (0.25f));
     CHECK (emitters[2].distanceMax == glm::vec3 (4.25f));
+    CHECK (emitters[2].sign == glm::ivec3 (0, 0, 1));
     CHECK_FALSE (emitters[2].defaultDistanceMax);
     CHECK (emitters[3].distanceMax == glm::vec3 (0.0f));
     CHECK_FALSE (emitters[3].defaultDistanceMax);
     CHECK (emitters[4].distanceMax == glm::vec3 (2.0f, 4.0f, 8.0f));
+    CHECK (emitters[4].sign == glm::ivec3 (1, -1, 0));
     CHECK (emitters[5].distanceMax.x == 256.0f);
     CHECK (emitters[5].defaultDistanceMax);
     CHECK (emitters[6].distanceMax == glm::vec3 (0.0f));

@@ -1012,6 +1012,9 @@ ParticleEmitter ObjectParser::parseParticleEmitter (const JSON& it) {
 	if (fieldIt == it.end ()) {
 	    return defaultValue;
 	}
+	if (fieldIt->is_string ()) {
+	    return glm::ivec3 (glm::sign (it.optional (fieldName, glm::vec3 (defaultValue))));
+	}
 	if (fieldIt->is_array () && fieldIt->size () >= 3) {
 	    return glm::ivec3 ((*fieldIt)[0].get<int> (), (*fieldIt)[1].get<int> (), (*fieldIt)[2].get<int> ());
 	}
