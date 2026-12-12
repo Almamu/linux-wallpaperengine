@@ -1637,6 +1637,29 @@ void main() {
     }
 }
 
+TEST_CASE ("orthographic particle projection preserves native dot products across cached variants", "[shader][particle]") {
+    const auto assets = shaderAssets ("");
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap overrides;
+    const std::string source = "uniform mat4 g_ModelViewProjectionMatrix;\n"
+        "void main() { vec3 position = vec3(1.0);\n"
+        "gl_Position = mul(vec4(position, 1.0), g_ModelViewProjectionMatrix); }\n";
+    for (const auto* name : { "genericparticle", "custom" }) {
+        for (const int ortho : { 0, 1, 0 }) {
+            CAPTURE (name, ortho);
+            const ComboMap combos { { "SCENE_ORTHO", ortho } };
+            ShaderUnit vertex (GLSLContext::UnitType_Vertex, name, source, *assets, constants, textures, textures,
+                combos, overrides);
+            const bool projected = ortho && std::string_view (name) == "genericparticle";
+            const auto& result = vertex.compile ();
+            CHECK ((result.find ("dot(rows[3], corner)") != std::string::npos) == projected);
+            CHECK ((result.find ("mul(vec4(position, 1.0), g_ModelViewProjectionMatrix)") != std::string::npos)
+                == !projected);
+        }
+    }
+}
+
 TEST_CASE ("stock model ambient blend follows the orthographic model basis", "[shader][model-ambient]") {
     const std::string blend = "mix(g_LightSkylightColor, g_LightAmbientColor, dot(normal, vec3(0, 1, 0)) * 0.5 + 0.5)";
     const std::string inlineBlend = "void main() { gl_Position = vec4(" + blend + ", 1.0); }\n";

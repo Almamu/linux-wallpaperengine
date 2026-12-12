@@ -218,6 +218,15 @@ void ShaderUnit::preprocess () {
     this->preprocessIncludes ();
     if (m_type == GLSLContext::UnitType_Vertex && m_file == "genericparticle"
 	&& m_combos.contains ("SCENE_ORTHO") && m_combos.at ("SCENE_ORTHO") == 1) {
+	// The native geometry shader projects expanded corners with four DP4s.
+	// A column sum can displace an entire row of filtered shaft texels.
+	constexpr std::string_view clip = "gl_Position = mul(vec4(position, 1.0), g_ModelViewProjectionMatrix);";
+	if (const auto pos = m_preprocessed.find (clip); pos != std::string::npos)
+	    m_preprocessed.replace (pos, clip.size (),
+		"mat4 rows = transpose(g_ModelViewProjectionMatrix);\n"
+		"vec4 corner = vec4(position, 1.0);\n"
+		"gl_Position = vec4(dot(rows[0], corner), dot(rows[1], corner), "
+		"dot(rows[2], corner), dot(rows[3], corner));");
 	// Reflecting both eye and velocity into the 2D simulation basis reverses
 	// their cross product. Restore the native trail's texture U direction.
 	constexpr std::string_view right = "right = cross(eyeDirection, localVelocity);";
