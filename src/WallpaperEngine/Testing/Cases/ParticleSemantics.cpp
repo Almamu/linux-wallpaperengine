@@ -203,20 +203,21 @@ TEST_CASE ("particle size scales endpoints before interpolation", "[particle][si
     CHECK (calculateParticleSizeFactor (2, 6, 2, .5f, 2) == 6.0f);
 }
 
+static float reciprocalEstimate (float value) {
+#if defined(__SSE__)
+    return _mm_cvtss_f32 (_mm_rcp_ss (_mm_set_ss (value)));
+#else
+    return 1.0f / value;
+#endif
+}
+
 TEST_CASE ("particle size and alpha changes use two reciprocal estimates", "[particle][sizechange][alphachange]") {
     using WallpaperEngine::Render::Objects::calculateParticleChangeMultiplier;
-    const auto reciprocal = [] (float value) {
-#if defined(__SSE__)
-        return _mm_cvtss_f32 (_mm_rcp_ss (_mm_set_ss (value)));
-#else
-        return 1.0f / value;
-#endif
-    };
     // Ember sprite 2 at picture 15. Reciprocal estimates vary across CPUs.
     ParticleInstance p;
     p.age = 3.0094833374023438f;
     p.lifetime = 3.2666735649108887f;
-    const float t = (p.age * reciprocal (p.lifetime) - .5f) * reciprocal (.5f);
+    const float t = (p.age * reciprocalEstimate (p.lifetime) - .5f) * reciprocalEstimate (.5f);
     const float size = 8.18359088897705f;
     CHECK (size * calculateParticleChangeMultiplier (p, .5f, 1, .73f, 0)
            == Catch::Approx (size * (.73f - t * .73f)).margin (2e-6f));
@@ -745,16 +746,26 @@ TEST_CASE ("attraction deletion preserves omitted defaults and explicit zero or 
 }
 
 TEST_CASE ("attraction caps the signed step before lifetime weight", "[particle][attraction]") {
+    const float direction = 40.0f * reciprocalEstimate (40.0f);
+    const float uncapped = 125.0f * (1.0f - 40.0f * reciprocalEstimate (100.0f));
     CHECK (calculateControlPointAttraction ({40, 0, 0}, 5000, 100, .05f, true, .5f).x
-           == Catch::Approx (20.0f));
+           == Catch::Approx (direction * 20.0f));
     CHECK (calculateControlPointAttraction ({40, 0, 0}, 5000, 100, .05f, false, .5f).x
-           == Catch::Approx (75.0f));
+           == Catch::Approx (direction * uncapped));
     CHECK (calculateControlPointAttraction ({40, 0, 0}, -5000, 100, .05f, true, .5f).x
-           == Catch::Approx (-75.0f));
+           == Catch::Approx (-direction * uncapped));
     CHECK (calculateControlPointAttraction ({40, 0, 0}, 5000, 100, .05f, true, 0) == glm::vec3 (0));
     CHECK (calculateControlPointAttraction ({40, 0, 0}, 5000, 100, 0) == glm::vec3 (0));
     CHECK (calculateControlPointAttraction ({.0001f, 0, 0}, 100, 1, .05f).x
-           == Catch::Approx (.0001f).margin (.00000001f));
+           == (.0001f * reciprocalEstimate (.0001f)) * .0001f);
+}
+
+TEST_CASE ("dust repulsion normalizes the direction before scaling the push", "[particle][attraction]") {
+    // Xayah's dust uses a negative force and a 32-unit cursor radius.
+    const float push = (-1024.0f * 0.034f) * (1.0f - 5.0f * reciprocalEstimate (32));
+    const auto velocity = calculateControlPointAttraction ({3, 4, 0}, -1024, 32, 0.034f);
+    CHECK (velocity.x == (3.0f * reciprocalEstimate (5)) * push);
+    CHECK (velocity.y == (4.0f * reciprocalEstimate (5)) * push);
 }
 
 TEST_CASE ("position oscillation preserves native defaults and lifetime blending", "[particle][oscillateposition]") {
@@ -1511,13 +1522,15 @@ TEST_CASE ("event-follow children carry local particles with the parent particle
 }
 
 TEST_CASE ("control point attraction fades through the full authored radius", "[particle]") {
-    // At three quarters of the radius, force must still act at one quarter strength.
+    // The native operator normalizes direction and radius with separate SIMD estimates.
+    const float far = 750 * reciprocalEstimate (750) * (20 * (1 - 750 * reciprocalEstimate (1000)));
+    const float near = 250 * reciprocalEstimate (250) * (20 * (1 - 250 * reciprocalEstimate (1000)));
     CHECK (calculateControlPointAttraction ({ 750.0f, 0.0f, 0.0f }, 200.0f, 1000.0f, 0.1f).x
-	   == Catch::Approx (5.0f));
+	   == Catch::Approx (far));
     CHECK (calculateControlPointAttraction ({ 250.0f, 0.0f, 0.0f }, 200.0f, 1000.0f, 0.1f).x
-	   == Catch::Approx (15.0f));
+	   == Catch::Approx (near));
     CHECK (calculateControlPointAttraction ({ 0.0f, 0.0f, 750.0f }, -200.0f, 1000.0f, 0.1f).z
-	   == Catch::Approx (-5.0f));
+	   == Catch::Approx (-far));
     CHECK (calculateControlPointAttraction ({ 1000.0f, 0.0f, 0.0f }, 200.0f, 1000.0f, 0.1f)
 	   == glm::vec3 (0.0f));
     CHECK (calculateControlPointAttraction (glm::vec3 (0.0f), 200.0f, 1000.0f, 0.1f) == glm::vec3 (0.0f));

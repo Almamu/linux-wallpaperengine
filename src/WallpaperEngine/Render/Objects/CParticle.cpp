@@ -162,23 +162,28 @@ float WallpaperEngine::Render::Objects::calculateRopeTrailVisualValue (
     return currentValue * (fadeAlongTrail ? std::clamp (trailPosition, 0.0f, 1.0f) : 1.0f);
 }
 
+static float particleReciprocal (float value);
+
 glm::vec3 WallpaperEngine::Render::Objects::calculateControlPointAttraction (
     const glm::vec3& toCenter, const float strength, const float radius, const float deltaTime,
     const bool limitToDistance, const float lifetimeWeight
 ) {
-    const float distance = glm::length (toCenter);
+    // Native opcodes 10/32 sum Z, Y, X and use RCPPS for both radius and distance.
+    const float distance = std::sqrt (
+        (toCenter.z * toCenter.z + toCenter.y * toCenter.y) + toCenter.x * toCenter.x
+    );
     if (distance <= std::numeric_limits<float>::min () || distance >= radius) {
 	return glm::vec3 (0.0f);
     }
     // The native controlpointattract operator fades linearly over the complete
     // threshold radius. A constant force in half that radius makes flocks turn
     // abruptly and changes the shape of magic vortices.
-    const float falloff = 1.0f - distance / radius;
+    const float falloff = 1.0f - distance * particleReciprocal (radius);
     float magnitude = strength * deltaTime * falloff;
     // Native flags default to 2: cap positive attraction before lifetime blending.
     // Negative strength remains an uncapped repulsion.
     if (limitToDistance) magnitude = std::min (magnitude, distance);
-    return toCenter * (magnitude * lifetimeWeight / distance);
+    return (toCenter * particleReciprocal (distance)) * (magnitude * lifetimeWeight);
 }
 
 glm::vec3 WallpaperEngine::Render::Objects::resolveParticleControlPoint (
@@ -1929,7 +1934,6 @@ EmitterFunc CParticle::createLayerImageEmitter (const ParticleEmitter& emitter, 
     };
 }
 
-static float particleReciprocal (float value);
 static float particleRemapInverseLength (float squared);
 
 // The positive unit draw used for radius follows the Windows float cube-root
