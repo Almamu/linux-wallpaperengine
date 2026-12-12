@@ -33,7 +33,7 @@ TEST_CASE ("Fluid dye inherits the current scene color format", "[fluid][fbo][fo
 
 TEST_CASE ("Explicit effect target formats keep their storage independent of HDR", "[fluid][fbo][format]") {
     for (const auto backbuffer : { TextureFormat_ARGB8888, TextureFormat_RGBA16161616f }) {
-	for (const auto format : { "rgba16161616f", "rgba16f" }) {
+	for (const auto format : { "rgba16161616f", "rgba16f", "rgb161616f" }) {
 	    CHECK (FBOProvider::resolveTargetFormat (format, backbuffer) == TextureFormat_RGBA16161616f);
 	}
 	CHECK (FBOProvider::resolveTargetFormat ("rgba8888", backbuffer) == TextureFormat_ARGB8888);

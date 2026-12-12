@@ -68,7 +68,7 @@ TextureFormat FBOProvider::resolveTargetFormat (const std::string_view format, c
     if (format == "rg1616f") return TextureFormat_RG1616f;
     if (format == "r16f") return TextureFormat_R16f;
     if (format == "rgba_backbuffer") return backbufferFormat;
-    return (format == "rgba16161616f" || format == "rgba16f")
+    return (format == "rgba16161616f" || format == "rgba16f" || format == "rgb161616f")
 	? TextureFormat_RGBA16161616f : TextureFormat_ARGB8888;
 }
 
