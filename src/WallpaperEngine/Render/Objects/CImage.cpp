@@ -530,6 +530,7 @@ CImage::~CImage () {
 
     this->m_passes.clear ();
     this->m_directColorBlendPass.reset ();
+    this->m_directOverbrightPass.reset ();
     delete this->m_puppetAlbedoCopyPass;
     delete this->m_puppetOverlayPass;
     for (auto* pass : this->m_puppetClippingPasses) {
@@ -2228,29 +2229,34 @@ void CImage::setupDirectColorBlend () {
     }
 
     const auto target = scene.getFBO ();
-    // Linear dodge against black produces the source's premultiplied RGB.
-    // Add that contribution to the real target without reading its color.
+    // Stock uses source-alpha addition for linear dodge. Premultiplying in the
+    // shader rounds fractional tints differently on a normalized scene target.
+    // Keep the black backdrop for overbright inputs that would clamp before blending.
     const auto provider = std::make_shared<FBOProvider> (nullptr);
     const auto black = provider->create (
 	"_rt_FullFrameBuffer", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0f, { 1, 1 }, { 1, 1 }
     );
     black->clear (glm::vec4 (0.0f));
-    auto pass = std::make_unique<CPass> (
-	*this, provider, material, std::nullopt, std::nullopt, std::nullopt, ComboMap { { "BLENDMODE", 31 } }, true
-    );
-    try {
+    const auto makePass = [&] (bool overbright) {
+	auto pass = std::make_unique<CPass> (
+	    *this, provider, material, std::nullopt, std::nullopt, std::nullopt,
+	    ComboMap { { "BLENDMODE", overbright ? 31 : 0 } }, true
+	);
 	pass->initialize ();
+	pass->setPosition (this->getSceneSpacePosition ());
+	pass->setModelViewProjectionMatrix (&this->m_modelViewProjectionScreen);
+	pass->setInput (this->m_texture);
+	pass->setDestination (target);
+	pass->setBlendingMode (overbright ? BlendingMode_PremultipliedAdditive : BlendingMode_Additive);
+	return pass;
+    };
+    try {
+	this->m_directOverbrightPass = makePass (true);
+	this->m_directColorBlendPass = makePass (false);
     } catch (const std::exception& error) {
+	this->m_directOverbrightPass.reset ();
 	sLog.error ("Using staged linear dodge on object ", this->getId (), ": ", error.what ());
-	return;
     }
-
-    pass->setPosition (this->getSceneSpacePosition ());
-    pass->setModelViewProjectionMatrix (&this->m_modelViewProjectionScreen);
-    pass->setInput (this->m_texture);
-    pass->setDestination (target);
-    pass->setBlendingMode (BlendingMode_PremultipliedAdditive);
-    this->m_directColorBlendPass = std::move (pass);
 }
 
 void CImage::renderDirectColorBlend (const CTexture& source) {
@@ -2269,8 +2275,12 @@ void CImage::renderDirectColorBlend (const CTexture& source) {
 	glBindBuffer (GL_ARRAY_BUFFER, this->m_directColorBlendTexcoord);
 	glBufferData (GL_ARRAY_BUFFER, sizeof (texcoords), texcoords.data (), GL_STATIC_DRAW);
 	this->m_directColorBlendPass->setTexCoord (this->m_directColorBlendTexcoord);
+	this->m_directOverbrightPass->setTexCoord (this->m_directColorBlendTexcoord);
     }
-    this->m_directColorBlendPass->render ();
+    const auto& color = this->getColor4 ();
+    const bool overbright = color.a * this->m_resolvedAlpha > 1.0f
+	|| glm::any (glm::greaterThan (glm::vec3 (color), glm::vec3 (1.0f)));
+    (overbright ? this->m_directOverbrightPass : this->m_directColorBlendPass)->render ();
 }
 
 void CImage::updateEffectVisibility () {

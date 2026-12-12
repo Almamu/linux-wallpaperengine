@@ -335,6 +335,7 @@ private:
 
     std::vector<Effects::CPass*> m_passes = {};
     std::unique_ptr<Effects::CPass> m_directColorBlendPass;
+    std::unique_ptr<Effects::CPass> m_directOverbrightPass;
     std::unordered_set<Effects::CPass*> m_copyPasses;
     std::vector<Effects::EffectSwapCommand> m_swapCommands;
     std::vector<Effects::CPass*> m_activePasses = {};
