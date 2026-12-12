@@ -364,6 +364,53 @@ TEST_CASE ("stock GGX uses native multiply-add order on cold and cached translat
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("return NV / ((NV * (1.0 - roughnessScaled))"));
 }
 
+TEST_CASE ("the 24-step depth pass preserves its projected UV and interpolation", "[shader][depth-parallax]") {
+    auto container = std::make_unique<Container> ();
+    container->getVFS ().add ("shaders/effects/depthparallax.vert", R"(
+varying vec4 v_TexCoord;
+void main() { gl_Position = vec4(0.0); v_TexCoord = vec4(0.5); }
+)");
+    container->getVFS ().add ("shaders/effects/depthparallax.frag", R"(
+varying vec4 v_TexCoord;
+uniform float g_Sensitivity;
+uniform vec2 g_Scale;
+vec2 ParallaxMapping(vec2 texCoords, vec2 viewDir) {
+#if QUALITY == 1
+    float numLayers = 24.0;
+#else
+    float numLayers = 64.0;
+#endif
+    vec2 P = viewDir * g_Scale * 0.1;
+    vec2 deltaTexCoords = P / numLayers;
+    vec2 currentTexCoords = texCoords;
+    currentTexCoords -= deltaTexCoords;
+    vec2 prevTexCoords = currentTexCoords + deltaTexCoords;
+    float weight = g_Sensitivity;
+    vec2 finalTexCoords = prevTexCoords * weight + currentTexCoords * (1.0 - weight);
+    return finalTexCoords;
+}
+void main() {
+    float ctrlSign = step(0.0, g_Sensitivity);
+    vec2 coords = mix(v_TexCoord.xy, (v_TexCoord.xy - vec2(0.5)) / (1.0 + g_Sensitivity * 0.2) + vec2(0.5), ctrlSign);
+    gl_FragColor = vec4(ParallaxMapping(coords, v_TexCoord.zw), 0.0, 1.0);
+}
+)");
+    const AssetLocator assets (std::move (container));
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap overrides;
+    for (int quality : { 1, 2 }) {
+        const ComboMap combos { { "QUALITY", quality } };
+        Shader shader (assets, "effects/depthparallax", combos, overrides, textures, textures, constants);
+        const auto result = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ());
+        const auto active = result.second.substr (0, result.second.find ("#if 0"));
+        CHECK ((active.find ("precise vec2 finalTexCoords = fma(") != std::string::npos) == (quality == 1));
+        CHECK ((active.find ("currentTexCoords = fma(-viewDir * g_Scale") != std::string::npos) == (quality == 1));
+        CHECK ((active.find ("ctrlSign > 0.0 ? fma(") != std::string::npos) == (quality == 1));
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("currentTexCoords -= deltaTexCoords;"));
+    }
+}
+
 TEST_CASE ("foliage keeps the stock phase and multiply-add order together", "[shader][foliage]") {
     auto container = std::make_unique<Container> ();
     container->getVFS ().add ("shaders/effects/foliagesway.vert", "void main() { gl_Position = vec4(0.0); }");

@@ -209,6 +209,36 @@ vec2 lwe_FoliageAdd(vec2 motion, vec2 axis, vec2 uv) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// The 24-step depth shader uses one MAD per displacement and adds the
+// weighted previous sample last. Keep the final interpolation precise so
+// the driver cannot reassociate the projection and ray steps.
+void preserveDepthProjection (std::string& source) {
+    constexpr std::string_view step = "currentTexCoords -= deltaTexCoords;";
+    constexpr std::string_view back = "vec2 prevTexCoords = currentTexCoords + deltaTexCoords;";
+    constexpr std::string_view blend = "vec2 finalTexCoords = (prevTexCoords * weight) + (currentTexCoords * (1.0 - weight));";
+    constexpr std::string_view project = "mix(v_TexCoord.xy, ((v_TexCoord.xy - vec2(0.5)) / vec2(1.0 + (g_Sensitivity * 0.20000000298023223876953125))) + vec2(0.5), vec2(ctrlSign))";
+    const auto start = source.find ("vec2 ParallaxMapping(vec2 texCoords, vec2 viewDir)");
+    const auto layers = source.find ("float numLayers = 24.0;", start);
+    const auto scale = source.find ("vec2 P = (viewDir * g_Scale) * 0.100000001490116119384765625;", layers);
+    const auto delta = source.find ("vec2 deltaTexCoords = P / vec2(numLayers);", scale);
+    const auto move = source.find (step, delta);
+    const auto prev = source.find (back, move);
+    const auto result = source.find (blend, prev);
+    const auto sign = source.find ("float ctrlSign = step(0.0, g_Sensitivity);", result);
+    const auto uv = source.find (project, sign);
+    if (uv == std::string::npos) return;
+
+    auto replace = [&] (size_t pos, std::string_view original, const char* replacement) {
+        source.replace (pos, original.size (), std::string ("\n#ifdef GL_ARB_gpu_shader5\n    ") + replacement
+            + "\n#else\n    " + std::string (original) + "\n#endif\n");
+    };
+    replace (uv, project, "ctrlSign > 0.0 ? fma(v_TexCoord.xy - vec2(0.5), vec2(1.0 / fma(g_Sensitivity, 0.2, 1.0)), vec2(0.5)) : v_TexCoord.xy");
+    replace (result, blend, "precise vec2 finalTexCoords = fma(prevTexCoords, vec2(weight), currentTexCoords * (1.0 - weight));");
+    replace (prev, back, "vec2 prevTexCoords = fma(viewDir * g_Scale, vec2(0.004166666883975267), currentTexCoords);");
+    replace (move, step, "currentTexCoords = fma(-viewDir * g_Scale, vec2(0.004166666883975267), currentTexCoords);");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 void preserveRippleArithmetic (std::string& source) {
     // Only the unmasked ripple uses a single MAD to offset the source UV.
     constexpr std::string_view ripple =
@@ -576,6 +606,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
 	fragmentCompiler.set_common_options (options);
 
         auto driverFragment = fragmentCompiler.compile ();
+        if (fragment.find ("// Processed shader effects/depthparallax\n") != std::string::npos) {
+            preserveDepthProjection (driverFragment);
+        }
         if (fragment.find ("// Processed shader effects/godrays_cast\n") != std::string::npos) {
             preserveGodrayCast (driverFragment);
         }
