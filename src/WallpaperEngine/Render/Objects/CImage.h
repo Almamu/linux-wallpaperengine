@@ -195,7 +195,7 @@ private:
 	const glm::vec3& origin, const glm::vec2& size, const glm::vec3& scale, float sceneWidth, float sceneHeight
     );
     void uploadGeometryBuffers (const glm::vec2& size);
-    void updateEffectSceneMatrix (const glm::vec2& origin);
+    void updateEffectSceneMatrix (const ResolvedTransform& transform);
     void ensureTargetQuad ();
     [[nodiscard]] bool shouldRenderFinalPass (bool isLastPass) const;
     void updateFinalPassVisibility (bool force = false);

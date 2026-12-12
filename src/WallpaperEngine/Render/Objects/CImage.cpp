@@ -2836,7 +2836,7 @@ void CImage::render () {
     // fullscreen/autosize/locked layers are excluded from parallax inside
     const auto transform = this->updateGeometryBuffers ();
     this->updateScreenSpacePosition (transform);
-    this->updateEffectSceneMatrix (transform.origin);
+    this->updateEffectSceneMatrix (transform);
 
 #if !NDEBUG
     std::string str = "Image ";
@@ -3293,18 +3293,20 @@ glm::vec4 CImage::projectEffectOrigin (
     return glm::translate (canvas, glm::vec3 (origin.x, -origin.y, 0.0f))[3];
 }
 
-void CImage::updateEffectSceneMatrix (const glm::vec2& origin) {
+void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
     if (this->m_size.x == 0.0f || this->m_size.y == 0.0f) return;
-    this->m_effectSceneModel = glm::translate (this->m_sceneModelMatrix, this->m_sceneCenter);
-    this->m_effectSceneModel = glm::scale (this->m_effectSceneModel, glm::vec3 (
-	(this->m_pos.z - this->m_pos.x) / this->m_size.x,
-	(this->m_pos.w - this->m_pos.y) / this->m_size.y, 1.0f));
-    this->m_effectSceneProjection = this->m_sceneViewProjectionMatrix * this->m_effectSceneModel;
-    if (!m_hasPuppetMesh && !m_image.model->fullscreen && !m_image.perspective->value->getBool ()
-        && !getScene ().getScene ().camera.projection.isPerspective && !m_image.parent
-        && glm::mat3 (m_sceneModelMatrix) == glm::mat3 (1.0f) && m_image.alignment == "center") {
+    const bool canvasQuad = !m_hasPuppetMesh && !m_image.model->fullscreen && !m_image.perspective->value->getBool ()
+        && !getScene ().getScene ().camera.projection.isPerspective && !getScene ().isRenderingToComposition ()
+        && glm::mat3 (m_sceneModelMatrix) == glm::mat3 (1.0f) && m_image.alignment == "center";
+    // A child inherits its resolved scale before its corners are baked. Recovering
+    // the scale from rounded edge positions can change the rasterized coverage.
+    const glm::vec2 scale = canvasQuad ? glm::vec2 (transform.scale.x, -transform.scale.y)
+        : glm::vec2 (m_pos.z - m_pos.x, m_pos.w - m_pos.y) / m_size;
+    m_effectSceneModel = glm::scale (glm::translate (m_sceneModelMatrix, m_sceneCenter), glm::vec3 (scale, 1.0f));
+    m_effectSceneProjection = m_sceneViewProjectionMatrix * m_effectSceneModel;
+    if (canvasQuad) {
         m_effectSceneProjection[3] = projectEffectOrigin (
-            m_modelViewProjectionScreen, { getScene ().getWidth (), getScene ().getHeight () }, origin
+            m_modelViewProjectionScreen, { getScene ().getWidth (), getScene ().getHeight () }, transform.origin
         );
     }
     this->m_effectSceneProjectionInverse = glm::inverse (this->m_effectSceneProjection);
