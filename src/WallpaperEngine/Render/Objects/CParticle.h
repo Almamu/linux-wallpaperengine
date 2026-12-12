@@ -85,6 +85,7 @@ constexpr uint32_t DEFAULT_MAX_PARTICLES = 1000;
     glm::vec2 distances, glm::vec2 speeds, float centerForce, glm::vec4 ring,
     float rawDt, float forceDt, float lifetimeWeight
 );
+[[nodiscard]] glm::vec3 unprojectParticleCursor (const glm::vec2& mouse, float width, float height);
 [[nodiscard]] glm::vec3 resolveParticleControlPoint (
     const glm::vec3& offset, const glm::mat4& worldToLocal, bool worldSpace
 );

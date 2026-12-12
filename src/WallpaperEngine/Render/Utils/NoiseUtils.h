@@ -42,7 +42,7 @@ inline float simplexNoise1D (float x) {
 	const float gradient = static_cast<float> (1 + (hash & 7)) * ((hash & 8) ? -1.0f : 1.0f);
 	const float weight = 1.0f - position * position;
 	const float squared = weight * weight;
-	return squared * squared * gradient * position;
+	return squared * squared * (gradient * position);
     };
     return 0.395f * (corner (t, cell) + corner (t - 1.0f, cell + 1));
 }

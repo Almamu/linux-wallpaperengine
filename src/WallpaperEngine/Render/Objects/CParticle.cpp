@@ -186,6 +186,16 @@ glm::vec3 WallpaperEngine::Render::Objects::calculateControlPointAttraction (
     return (toCenter * particleReciprocal (distance)) * (magnitude * lifetimeWeight);
 }
 
+glm::vec3 WallpaperEngine::Render::Objects::unprojectParticleCursor (
+    const glm::vec2& mouse, const float width, const float height
+) {
+    // The 2D camera spans 4000 depth units. This affects the float inverse
+    // even on the middle plane, where the cursor control points lie.
+    const auto canvas = glm::orthoLH_ZO (0.0f, width, 0.0f, height, -2000.0f, 2000.0f);
+    const auto point = glm::inverse (canvas) * glm::vec4 (mouse * 2.0f - 1.0f, 0.5f, 1.0f);
+    return glm::vec3 (glm::vec2 (point) / point.w, 0.0f);
+}
+
 glm::vec3 WallpaperEngine::Render::Objects::resolveParticleControlPoint (
     const glm::vec3& offset, const glm::mat4& worldToLocal, const bool worldSpace
 ) {
@@ -1092,8 +1102,8 @@ void CParticle::updateControlPoints (const float frameTime, const bool refreshOn
 		* glm::vec4 (mouse->x * 2.0f - 1.0f, mouse->y * 2.0f - 1.0f, 0.0f, 1.0f);
 	    mouseWorld = glm::vec3 (glm::vec2 (unprojected) / unprojected.w, 0.0f);
 	} else {
-	    mouseWorld = { mouse->x * getScene ().getCamera ().getWidth (),
-		mouse->y * getScene ().getCamera ().getHeight (), 0.0f };
+	    const auto& camera = getScene ().getCamera ();
+	    mouseWorld = unprojectParticleCursor (*mouse, camera.getWidth (), camera.getHeight ());
 	}
     }
     const glm::mat4 parentToLocal = m_particleParent

@@ -151,6 +151,28 @@ void preserveGodrayCast (std::string& source) {
     }
 }
 
+// A one-bit change in the vertical noise coordinate can cross a filtered
+// texel boundary for every pixel covered by a pulse mask.
+void preservePulseNoise (std::string& source) {
+    constexpr std::string_view original =
+        "vec2(g_Time, g_Time * 0.333000004291534423828125) * g_NoiseSpeed";
+    const auto offset = source.find (original);
+    if (offset == std::string::npos) return;
+    const auto entry = source.rfind ("void main()", offset);
+    if (entry == std::string::npos) return;
+    source.replace (offset, original.size (), "lwe_PulseNoiseUV()");
+    source.insert (entry, R"(vec2 lwe_PulseNoiseUV() {
+#ifdef GL_ARB_gpu_shader5
+    precise float u = g_Time * g_NoiseSpeed;
+#else
+    float u = g_Time * g_NoiseSpeed;
+#endif
+    return vec2(u, u * 0.333);
+}
+)");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // The stock foliage shader fuses the phase, sums the four harmonics in
 // order, then fuses the UV offset. Changing only the last step shifts other texels.
 void preserveFoliageArithmetic (std::string& source) {
@@ -614,6 +636,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         }
         if (fragment.find ("staticDrops") != std::string::npos) {
             preserveDropSeed (driverFragment);
+        }
+        if (fragment.find ("// Processed shader effects/pulse\n") != std::string::npos) {
+            preservePulseNoise (driverFragment);
         }
         if (fragment.find ("// Processed shader effects/foliagesway\n") != std::string::npos) {
             preserveFoliageArithmetic (driverFragment);

@@ -336,6 +336,18 @@ TEST_CASE ("turbulent velocity uses the native scalar time field", "[particle][n
         CAPTURE (sample.point);
         CHECK (simplexNoise1D (sample.point) == Catch::Approx (sample.expected).margin (0.000002f));
     }
+    // These coordinates distinguish applying the gradient before or after the falloff.
+    CHECK (simplexNoise1D (0x1.79b74cp+4f) == -0x1.4bac18p-2f);
+    CHECK (simplexNoise1D (0x1.bec828p+5f) == 0x1.99b2c2p-2f);
+    CHECK (simplexNoise1D (0x1.c98c60p+5f) == 0x1.6d3af8p-2f);
+}
+
+TEST_CASE ("orthographic mouse control points use the inverse canvas", "[particle][controlpoint]") {
+    using WallpaperEngine::Render::Objects::unprojectParticleCursor;
+    const glm::vec2 center (0.5f);
+    CHECK (unprojectParticleCursor (center, 1920, 1080).y == std::nextafter (540.0f, 541.0f));
+    CHECK (unprojectParticleCursor (center, 1280, 720).y == std::nextafter (360.0f, 359.0f));
+    CHECK (unprojectParticleCursor ({ 0.25f, 0.75f }, 1024, 512) == glm::vec3 (256, 384, 0));
 }
 
 TEST_CASE ("turbulence simplex preserves native corner hashing and rank ties", "[particle][noise]") {

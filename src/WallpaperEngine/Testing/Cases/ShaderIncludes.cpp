@@ -411,6 +411,28 @@ void main() {
     }
 }
 
+TEST_CASE ("pulse scales the clock before computing vertical noise motion", "[shader][pulse]") {
+    auto container = std::make_unique<Container> ();
+    container->getVFS ().add ("shaders/effects/pulse.vert", "void main() { gl_Position = vec4(0.0); }");
+    container->getVFS ().add ("shaders/effects/pulse.frag", R"(
+uniform float g_Time;
+uniform float g_NoiseSpeed;
+uniform sampler2D g_Texture1;
+void main() {
+    gl_FragColor = texSample2D(g_Texture1, vec2(g_Time, g_Time * 0.333) * g_NoiseSpeed);
+}
+)");
+    const AssetLocator assets (std::move (container));
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap combos;
+    Shader shader (assets, "effects/pulse", combos, combos, textures, textures, constants);
+    const auto result = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ());
+    const auto active = result.second.substr (0, result.second.find ("#if 0"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("precise float u = g_Time * g_NoiseSpeed;"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("texture(g_Texture1, lwe_PulseNoiseUV())"));
+}
+
 TEST_CASE ("foliage keeps the stock phase and multiply-add order together", "[shader][foliage]") {
     auto container = std::make_unique<Container> ();
     container->getVFS ().add ("shaders/effects/foliagesway.vert", "void main() { gl_Position = vec4(0.0); }");
