@@ -493,7 +493,7 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	&& (source->getFlags () & (TextureFlags_Video | TextureFlags_Volume)) == 0) {
 	const auto& header = source->getHeader ();
 	if (header.textureWidth != 0 && header.textureHeight != 0) {
-	    // Raw sources and final effect targets retain the authored storage extent.
+	    // Raw sources retain the authored storage extent.
 	    this->m_sceneTexcoordInset = imageQuadInset / glm::vec2 (header.textureWidth, header.textureHeight);
 	    glGenBuffers (1, &this->m_texcoordScene);
 	}
@@ -3123,11 +3123,11 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     uploadIfChanged (this->m_texcoordCopy, texcoordCopy, this->m_cachedTexcoordCopy);
     if (sceneQuad) {
 	const bool samplesSource = this->m_finalPassRouting->samplesSourceTexture;
-	// Only a CTexture can allocate m_texcoordScene. For direct compiled JPEG and
-	// PNG draws, its resolution stores the authored base mip at every quality.
+	// Compiled PNGs use the decoded base mip for both direct and effect quads.
+	// The TEX header can describe a larger padded allocation.
 	const auto& source = static_cast<const CTexture&> (*this->m_texture);
 	const auto format = source.getHeader ().freeImageFormat;
-	const glm::vec2 inset = samplesSource && (format == FIF_JPEG || format == FIF_PNG)
+	const glm::vec2 inset = format == FIF_PNG || (samplesSource && format == FIF_JPEG)
 	    ? imageQuadInset / glm::vec2 (*source.getResolution ()) : m_sceneTexcoordInset;
 	const glm::vec2 upper = samplesSource ? glm::vec2 (width, height) : glm::vec2 (1.0f);
 	const auto texcoordScene = imageQuadTexcoords (inset.x, inset.y, upper.x - inset.x, upper.y - inset.y);
