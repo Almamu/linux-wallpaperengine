@@ -411,6 +411,33 @@ void main() {
     }
 }
 
+TEST_CASE ("light shaft opacity follows the rounded noise and smoothstep inputs", "[shader][ray-opacity]") {
+    auto container = std::make_unique<Container> ();
+    container->getVFS ().add ("shaders/effects/godrays_downsample2.vert", "void main() { gl_Position = vec4(0.0); }");
+    container->getVFS ().add ("shaders/effects/godrays_downsample2.frag", R"(
+uniform sampler2D g_Texture0;
+uniform float g_NoiseAmount;
+uniform float g_NoiseSmoothness;
+void main() {
+    vec4 sample = texSample2D(g_Texture0, vec2(0.5));
+    float noiseSample = sample.x;
+    noiseSample = mix(sample.a, sample.a * noiseSample, g_NoiseAmount);
+    gl_FragColor = sample;
+    gl_FragColor.a *= smoothstep(0.5 - g_NoiseSmoothness, 0.5 + g_NoiseSmoothness, noiseSample);
+}
+)");
+    const AssetLocator assets (std::move (container));
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap combos;
+    Shader shader (assets, "effects/godrays_downsample2", combos, combos, textures, textures, constants);
+    const auto result = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ());
+    const auto active = result.second.substr (0, result.second.find ("#if 0"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(_sample.w, noiseSample, -_sample.w)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(u, -2.0, 3.0)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("out_FragColor.w *= smoothstep("));
+}
+
 TEST_CASE ("pulse scales the clock before computing vertical noise motion", "[shader][pulse]") {
     auto container = std::make_unique<Container> ();
     container->getVFS ().add ("shaders/effects/pulse.vert", "void main() { gl_Position = vec4(0.0); }");

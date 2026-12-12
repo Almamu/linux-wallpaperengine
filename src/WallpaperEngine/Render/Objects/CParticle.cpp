@@ -4679,6 +4679,21 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     m_viewUp = glm::vec3 (0.0f, 1.0f, 0.0f);
     m_viewRight = glm::vec3 (1.0f, 0.0f, 0.0f);
 
+    // For planar sprites the native emitter transforms its Y axis back
+    // into local space with the transposed basis. Even a small residual
+    // roll can affect which subpixel a corner lands on.
+    if (!is3D && !worldSpace && !reflection && !m_particleParent && !m_particle.parent && !m_particle.attachment
+        && !trail && !m_useRopeRenderer && m_modelMatrix[0].z == 0.0f && m_modelMatrix[1].z == 0.0f
+        && m_modelMatrix[2].z > 0.0f) {
+        const glm::vec2 x (m_modelMatrix[0]);
+        const glm::vec2 y (m_modelMatrix[1]);
+        const glm::vec3 up (-glm::dot (x, y), -glm::dot (y, y), 0.0f);
+        if (up.y < 0.0f) {
+            m_orientationUp = glm::normalize (up);
+            m_orientationRight = glm::normalize (glm::cross (glm::vec3 (0.0f, 0.0f, m_modelMatrix[2].z), up));
+        }
+    }
+
     if (is3D) {
 	// Sprite corners are expanded in particle-local space. Express the camera's
 	// basis there while preserving the layer's in-plane roll and authored size.

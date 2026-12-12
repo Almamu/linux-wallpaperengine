@@ -124,6 +124,32 @@ void preserveDropSeed (std::string& source) {
     }
 }
 
+// Keep the subtract and multiply-add order used before ray opacity is
+// quantized. An alpha rounding difference reaches many later ray samples.
+void preserveRayNoise (std::string& source) {
+    constexpr std::string_view blend = "noiseSample = mix(_sample.w, _sample.w * noiseSample, g_NoiseAmount);";
+    constexpr std::string_view curve = "out_FragColor.w *= smoothstep(0.5 - g_NoiseSmoothness, 0.5 + g_NoiseSmoothness, noiseSample);";
+    const auto at = source.find (blend);
+    const auto end = source.find (curve, at);
+    if (end == std::string::npos) return;
+    source.replace (end, curve.size (), R"(
+#ifdef GL_ARB_gpu_shader5
+    precise float negativeLow = g_NoiseSmoothness - 0.5;
+    precise float invRange = 1.0 / (negativeLow + (g_NoiseSmoothness + 0.5));
+    precise float u = clamp(invRange * (negativeLow + noiseSample), 0.0, 1.0);
+    precise float curve = (u * u) * fma(u, -2.0, 3.0);
+    out_FragColor.w *= curve;
+#else
+    )" + std::string (curve) + "\n#endif\n");
+    source.replace (at, blend.size (), R"(
+#ifdef GL_ARB_gpu_shader5
+    precise float noiseDiff = fma(_sample.w, noiseSample, -_sample.w);
+    noiseSample = fma(g_NoiseAmount, noiseDiff, _sample.w);
+#else
+    )" + std::string (blend) + "\n#endif\n");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // Keep sample weight and final gain separate. Combining either factor
 // with the tap first can change the rounded opacity of a light shaft.
 void preserveGodrayCast (std::string& source) {
@@ -639,6 +665,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         auto driverFragment = fragmentCompiler.compile ();
         if (fragment.find ("// Processed shader effects/depthparallax\n") != std::string::npos) {
             preserveDepthProjection (driverFragment);
+        }
+        if (fragment.find ("// Processed shader effects/godrays_downsample2\n") != std::string::npos) {
+            preserveRayNoise (driverFragment);
         }
         if (fragment.find ("// Processed shader effects/godrays_cast\n") != std::string::npos) {
             preserveGodrayCast (driverFragment);
