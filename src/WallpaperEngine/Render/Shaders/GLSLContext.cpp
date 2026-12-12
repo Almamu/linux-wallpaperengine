@@ -58,6 +58,48 @@ void preserveGgxArithmetic (std::string& source, bool model) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// Stock shake squares amplitude before scaling and uses MAD for phase,
+// wave remapping and the final texture offset. Keep GLSL 330 as the fallback.
+void preserveShakeArithmetic (std::string& source) {
+    constexpr std::string_view displacement = "vec2 texCoordOffset = flowMask * ((offset * g_Amp) * g_Amp);";
+    constexpr std::string_view sample = "texture(g_Texture0, texCoordOffset + v_TexCoord.xy)";
+    const auto at = source.find (displacement);
+    if (at == std::string::npos) return;
+    const auto read = source.find (sample, at);
+    const auto entry = source.rfind ("void main()", at);
+    if (read == std::string::npos || entry == std::string::npos) return;
+    source.replace (read, sample.size (), "texture(g_Texture0, lwe_ShakeUV)");
+    source.replace (at, displacement.size (),
+        "\n#ifdef GL_ARB_gpu_shader5\n"
+        "    float lwe_ShakeScale = offset * (g_Amp * g_Amp);\n"
+        "    vec2 texCoordOffset = flowMask * lwe_ShakeScale;\n"
+        "    vec2 lwe_ShakeUV = lwe_ShakeAdd(flowMask, lwe_ShakeScale, v_TexCoord.xy);\n"
+        "#else\n    " + std::string (displacement) + "\n"
+        "    vec2 lwe_ShakeUV = texCoordOffset + v_TexCoord.xy;\n"
+        "#endif");
+    constexpr std::string_view wave = "offset = (offset * 0.4979999959468841552734375) + 0.5;";
+    if (const auto pos = source.find (wave); pos != std::string::npos)
+        source.replace (pos, wave.size (),
+            "\n#ifdef GL_ARB_gpu_shader5\n"
+            "    offset = fma(offset, 0.4979999959468841552734375, 0.5);\n"
+            "#else\n    " + std::string (wave) + "\n#endif\n");
+    constexpr std::string_view phase = "float time = (g_Speed * g_Time) + flowPhase;";
+    if (const auto pos = source.find (phase); pos != std::string::npos)
+        source.replace (pos, phase.size (),
+            "\n#ifdef GL_ARB_gpu_shader5\n"
+            "    float time = fma(g_Speed, g_Time, flowPhase);\n"
+            "#else\n    " + std::string (phase) + "\n#endif\n");
+    // Keep precise local. Applying it in main also changes upstream rounding.
+    source.insert (entry,
+        "#ifdef GL_ARB_gpu_shader5\n"
+        "vec2 lwe_ShakeAdd(vec2 flow, float factor, vec2 uv) {\n"
+        "    precise vec2 result = fma(flow, vec2(factor), uv);\n"
+        "    return result;\n"
+        "}\n"
+        "#endif\n");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 void preserveRippleArithmetic (std::string& source) {
     // Only the unmasked ripple uses a single MAD to offset the source UV.
     constexpr std::string_view ripple =
@@ -425,6 +467,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
 	fragmentCompiler.set_common_options (options);
 
         auto driverFragment = fragmentCompiler.compile ();
+        if (fragment.find ("flowPhase") != std::string::npos) {
+            preserveShakeArithmetic (driverFragment);
+        }
         if (fragment.find ("// begin of include from file common_pbr_2.h") != std::string::npos) {
             preserveGgxArithmetic (driverFragment, vertex.find ("lwe_MulRows(") != std::string::npos);
         }

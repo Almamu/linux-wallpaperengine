@@ -364,6 +364,38 @@ TEST_CASE ("stock GGX uses native multiply-add order on cold and cached translat
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("return NV / ((NV * (1.0 - roughnessScaled))"));
 }
 
+TEST_CASE ("shake retains native phase and displaced sample rounding", "[shader][shake-uv]") {
+    const std::string vertex = R"(
+varying vec4 v_TexCoord;
+void main() { gl_Position = vec4(0.0); v_TexCoord = vec4(0.5); }
+)";
+    const std::string fragment = R"(
+varying vec4 v_TexCoord;
+uniform sampler2D g_Texture0;
+uniform float g_Speed;
+uniform float g_Time;
+uniform float g_Amp;
+void main() {
+    float flowPhase = v_TexCoord.z;
+    vec2 flowMask = v_TexCoord.zw;
+    float time = g_Speed * g_Time + flowPhase;
+    float offset = sin(time);
+    offset = offset * 0.498 + 0.5;
+    vec2 texCoordOffset = offset * g_Amp * g_Amp * flowMask;
+    gl_FragColor = texSample2D(g_Texture0, texCoordOffset + v_TexCoord.xy);
+}
+)";
+    const auto sources = compileLinked (vertex, fragment, {});
+    const auto translated = GLSLContext::get ().toGlsl (sources.first, sources.second);
+    const auto active = translated.second.substr (0, translated.second.find ("#if 0"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(g_Speed, g_Time, flowPhase)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("offset = fma(offset,"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("offset * (g_Amp * g_Amp)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("precise vec2 result = fma(flow, vec2(factor), uv)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("texture(g_Texture0, lwe_ShakeUV)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("((offset * g_Amp) * g_Amp)"));
+}
+
 TEST_CASE ("only unmasked water ripples use the direct UV multiply-add", "[shader][ripple-uv]") {
     const std::string vertex = R"(
 varying vec4 v_TexCoordRipple;
