@@ -156,6 +156,10 @@ public:
     static constexpr float CAMERA_FADE_DURATION = 0.5f;
 
     [[nodiscard]] static float calculateParallaxSmoothingAlpha (float delay, float deltaTime);
+    [[nodiscard]] static glm::vec2 advanceParallaxCursor (
+	const glm::vec2& cursor, const glm::vec2& extent, const glm::vec2& pointer,
+	float influence, float delay, float deltaTime
+    );
     [[nodiscard]] static glm::vec2 calculateShaderParallaxPosition (const glm::vec2& displacement);
     /** Recover the elapsed time for this scene rather than the application loop. Wayland outputs
      * can present independently, so a slower monitor may skip several global render iterations. */
@@ -200,7 +204,7 @@ public:
     const glm::vec2* getMousePosition () const;
     const glm::vec2* getMousePositionLast () const;
     const glm::vec2* getMousePositionNormalized () const;
-    const glm::vec2* getParallaxDisplacement () const;
+    [[nodiscard]] glm::vec2 getCameraParallaxCursor () const;
     const glm::vec2* getParallaxPosition () const;
 
     [[nodiscard]] const std::vector<CObject*>& getObjectsByRenderOrder () const;
@@ -411,6 +415,8 @@ private:
     glm::vec2 m_mousePosition = {};
     glm::vec2 m_mousePositionLast = {};
     glm::vec2 m_mousePositionNormalized = {};
+    // Camera and shader cursors use canvas pixels in orthographic scenes and
+    // centered, normalized displacements in perspective scenes.
     glm::vec2 m_cameraParallaxDisplacement = {};
     glm::vec2 m_parallaxDisplacement = {};
     /** Parallax position fed to shaders via g_ParallaxPosition, 0.5,0.5 = centered */

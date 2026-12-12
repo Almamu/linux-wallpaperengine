@@ -164,7 +164,7 @@ CScene::CScene (
         const glm::vec2 extent (width, height);
         constexpr float initialOffset = 2.0f;
         this->m_parallaxDisplacement = extent * 0.5f + initialOffset;
-        this->m_cameraParallaxDisplacement = initialOffset / (extent * PARALLAX_TRANSLATION_SPAN);
+        this->m_cameraParallaxDisplacement = this->m_parallaxDisplacement;
     }
 
     if (isPerspective) {
@@ -1060,23 +1060,22 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	&& !this->getContext ().getApp ().getContext ().settings.mouse.disableparallax) {
 	const float influence = this->getScene ().camera.parallax.mouseInfluence->value->getFloat ();
 	const float delay = this->getScene ().camera.parallax.delay->value->getFloat ();
-	const float alpha = calculateParallaxSmoothingAlpha (delay, this->getDeltaTime ());
-
-	this->m_cameraParallaxDisplacement = glm::mix (
-	    this->m_cameraParallaxDisplacement, centeredCameraMouse * influence, alpha
-	);
-
-	// Keep the shader cursor in canvas units while smoothing. Its input is
-	// the framed scene UV, independent of cropped-axis camera travel.
+	const float delta = this->getDeltaTime ();
 	const glm::vec2 extent (m_camera->getWidth (), m_camera->getHeight ());
 	if (m_camera->isOrthogonal () && extent.x > 0.0f && extent.y > 0.0f) {
+	    // Camera travel is output-relative on cropped axes. Shaders use the framed UV.
+	    const glm::vec2 cameraPointer = glm::vec2 (0.5f) + centeredCameraMouse * PARALLAX_TRANSLATION_SPAN;
+	    m_cameraParallaxDisplacement = advanceParallaxCursor (
+		m_cameraParallaxDisplacement, extent, cameraPointer, influence, delay, delta
+	    );
 	    const glm::vec2 pointer (m_mousePosition.x, 1.0f - m_mousePosition.y);
-	    const glm::vec2 target = (extent * 0.5f) * (1.0f - influence)
-	        + (extent * glm::clamp (pointer, 0.0f, 1.0f)) * influence;
-	    if (delay <= 0.0f) m_parallaxDisplacement = target;
-	    else m_parallaxDisplacement += (target - m_parallaxDisplacement) * alpha;
+	    m_parallaxDisplacement = advanceParallaxCursor (
+		m_parallaxDisplacement, extent, glm::clamp (pointer, 0.0f, 1.0f), influence, delay, delta
+	    );
 	    m_parallaxPosition = glm::clamp (m_parallaxDisplacement / extent, 0.0f, 1.0f);
 	} else {
+	    const float alpha = calculateParallaxSmoothingAlpha (delay, delta);
+	    m_cameraParallaxDisplacement = glm::mix (m_cameraParallaxDisplacement, centeredCameraMouse * influence, alpha);
 	    const glm::vec2 centeredMouse (m_mousePosition.x * 2.0f - 1.0f, 1.0f - m_mousePosition.y * 2.0f);
 	    m_parallaxDisplacement = glm::mix (m_parallaxDisplacement, centeredMouse * influence, alpha);
 	    m_parallaxPosition = calculateShaderParallaxPosition (m_parallaxDisplacement);
@@ -1470,6 +1469,17 @@ float CScene::calculateParallaxSmoothingAlpha (const float delay, const float de
     }
 
     return glm::clamp ((1.0f - delay / PARALLAX_DELAY_LIMIT) * PARALLAX_DELAY_RATE * deltaTime, 0.0f, 1.0f);
+}
+
+glm::vec2 CScene::advanceParallaxCursor (
+    const glm::vec2& cursor, const glm::vec2& extent, const glm::vec2& pointer,
+    const float influence, const float delay, const float deltaTime
+) {
+    // Converting the smoothed cursor back from normalized coordinates can move
+    // a composition layer across a texture-filter rounding boundary.
+    const glm::vec2 target = (extent * 0.5f) * (1.0f - influence) + (extent * pointer) * influence;
+    if (delay <= 0.0f) return target;
+    return cursor + (target - cursor) * calculateParallaxSmoothingAlpha (delay, deltaTime);
 }
 
 glm::vec2 CScene::calculateShaderParallaxPosition (const glm::vec2& displacement) {
@@ -2444,7 +2454,10 @@ const glm::vec2* CScene::getMousePositionLast () const { return &this->m_mousePo
 
 const glm::vec2* CScene::getMousePositionNormalized () const { return &this->m_mousePositionNormalized; }
 
-const glm::vec2* CScene::getParallaxDisplacement () const { return &this->m_cameraParallaxDisplacement; }
+glm::vec2 CScene::getCameraParallaxCursor () const {
+    if (m_camera->isOrthogonal ()) return m_cameraParallaxDisplacement;
+    return glm::vec2 (getWidth (), getHeight ()) * calculateShaderParallaxPosition (m_cameraParallaxDisplacement);
+}
 
 const glm::vec2* CScene::getParallaxPosition () const { return &this->m_parallaxPosition; }
 

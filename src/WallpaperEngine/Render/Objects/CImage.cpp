@@ -57,7 +57,7 @@ std::array<GLfloat, 12> imageQuadTexcoords (float left, float bottom, float righ
 }
 
 // Scene images and intermediate effect targets share the (0,1)-(1,0) UV edge.
-// Select the same corners for positions and UVs, leaving copy quads alone.
+// Composition input copies use that edge too. Keep positions and UVs paired.
 template <size_t N>
 std::array<GLfloat, N> sceneQuadTriangles (const std::array<GLfloat, N>& vertices) {
     constexpr size_t stride = N / 6;
@@ -485,11 +485,13 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     glBindBuffer (GL_ARRAY_BUFFER, this->m_texcoordPass);
     glBufferData (GL_ARRAY_BUFFER, sizeof (texcoordPass), texcoordPass, GL_STATIC_DRAW);
 
-    // The native image flags select an inset only for ordinary scene quads.
-    // Preserve the existing UV conventions for atlas frames and movie textures.
+    // TEXS0003 applies the ordinary scene inset in atlas UVs before its frame
+    // transform. Legacy animation quads retain their own UV convention.
     const auto* source = dynamic_cast<const CTexture*> (this->m_texture.get ());
     if (!image.model->fullscreen && !image.model->passthrough && !image.model->solidlayer && !this->m_hasPuppetMesh
-	&& source != nullptr && !source->isAnimated () && source->getSpritesheetFrames () == 0
+	&& source != nullptr
+	&& ((!source->isAnimated () && source->getSpritesheetFrames () == 0)
+	    || source->getHeader ().animatedVersion == Data::Assets::AnimatedVersion_TEXS0003)
 	&& (source->getFlags () & (TextureFlags_Video | TextureFlags_Volume)) == 0) {
 	const auto& header = source->getHeader ();
 	if (header.textureWidth != 0 && header.textureHeight != 0) {
@@ -2196,7 +2198,7 @@ void CImage::setupDirectColorBlend () {
 	|| this->m_image.perspective->value->getBool () || model.nopadding || model.instanced || this->m_hasPuppetMesh
 	|| model.puppet.has_value () || model.puppetMesh.has_value () || !this->m_image.effects.empty ()
 	|| this->m_material.passes.size () != 1 || this->m_material.passes.front () == nullptr
-	|| this->m_passes.size () != 2 || this->isCompositionLayer () || source == nullptr
+	|| this->m_passes.size () != 2 || this->isCompositionLayer () || source == nullptr || source->isAnimated ()
 	|| std::ranges::find (dependencies, this->m_image.id) != dependencies.end ()) {
 	return;
     }
@@ -2441,7 +2443,7 @@ void CImage::setupPasses () {
 	    const bool samplesSourceTexture = isFirstPass && this->m_puppetAlbedoFBO == nullptr;
 	    // Native honors nopadding on the direct source quad only.
 	    const bool inset = this->m_texcoordScene != GL_NONE
-		&& (!samplesSourceTexture || !this->m_image.model->nopadding);
+		&& (samplesSourceTexture ? !this->m_image.model->nopadding : !this->m_texture->isAnimated ());
 	    this->m_finalPassRouting = FinalPassRouting {
 		.pass = pass,
 		.offscreenTarget = drawTo,
@@ -2542,15 +2544,13 @@ void CImage::updateFinalPassVisibility (const bool force) {
     const glm::mat4* projection;
     const glm::mat4* inverseProjection;
     const auto& model = *this->getImage ().model;
+    // A composition's scene-space quad uses the same UV diagonal as its input copy.
+    if (model.passthrough && (model.fullscreen || isCompositionLayer ())) {
+	ensureTargetQuad ();
+	pass->setTexCoord (m_texcoordTarget);
+    }
     if (model.fullscreen && (model.passthrough || route.samplesSourceTexture)) {
-	// Fullscreen post-processing keeps the same UV diagonal as intermediate effects.
-	if (model.passthrough) {
-	    ensureTargetQuad ();
-	    pass->setPosition (m_targetSpacePosition);
-	    pass->setTexCoord (m_texcoordTarget);
-	} else {
-	    pass->setPosition (this->getPassSpacePosition ());
-	}
+	pass->setPosition (model.passthrough ? m_targetSpacePosition : this->getPassSpacePosition ());
 	projection = &this->m_modelViewProjectionPass;
 	inverseProjection = &this->m_modelViewProjectionPassInverse;
     } else {
@@ -3141,7 +3141,9 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
 
     const bool sceneQuad = m_finalPassDrawsToScene && m_texcoordScene != GL_NONE
         && m_finalPassRouting->sceneTexcoord == m_texcoordScene;
-    uploadIfChanged (m_sceneSpacePosition, sceneQuad ? sceneQuadTriangles (sceneSpacePosition) : sceneSpacePosition,
+    const bool composition = m_image.model->passthrough && isCompositionLayer ();
+    uploadIfChanged (m_sceneSpacePosition,
+        (sceneQuad || composition) ? sceneQuadTriangles (sceneSpacePosition) : sceneSpacePosition,
         m_cachedSceneSpacePosition);
     const glm::vec2 half = size * 0.5f;
     const std::array<GLfloat, 18> effectSpacePosition = {
@@ -3150,8 +3152,10 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     };
     uploadIfChanged (m_effectSpacePosition, sceneQuad ? sceneQuadTriangles (effectSpacePosition) : effectSpacePosition,
         m_cachedEffectSpacePosition);
-    uploadIfChanged (this->m_copySpacePosition, copySpacePosition, this->m_cachedCopySpacePosition);
-    uploadIfChanged (this->m_texcoordCopy, texcoordCopy, this->m_cachedTexcoordCopy);
+    uploadIfChanged (m_copySpacePosition, composition ? sceneQuadTriangles (copySpacePosition) : copySpacePosition,
+        m_cachedCopySpacePosition);
+    uploadIfChanged (m_texcoordCopy, composition ? sceneQuadTriangles (texcoordCopy) : texcoordCopy,
+        m_cachedTexcoordCopy);
     if (sceneQuad) {
 	const bool samplesSource = this->m_finalPassRouting->samplesSourceTexture;
 	// Compiled PNGs and JPEGs use the decoded base mip for both direct and effect quads.
@@ -3649,8 +3653,7 @@ std::optional<glm::vec3> CImage::cursorLocalPosition (const glm::vec3& worldPosi
 	const glm::vec2 depth = getImage ().parallaxDepth->value->getVec2 ();
 	const glm::vec2 offset = calculateParallaxOffset (
 	    glm::vec2 (getObject ().origin->evaluateVec3 (getScene ().getElapsedTime ())), depth,
-	    { getScene ().getWidth (), getScene ().getHeight () }, *getScene ().getParallaxDisplacement (),
-	    parallax.amount->value->getFloat ()
+	    getScene ().getCameraParallaxCursor (), parallax.amount->value->getFloat ()
 	);
 	// Undo the scene-space translation before applying the parent/local inverse.
 	hitPosition -= glm::vec3 (offset.x, -offset.y, 0.0f);

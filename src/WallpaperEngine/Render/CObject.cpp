@@ -98,13 +98,11 @@ std::optional<size_t> CObject::getBoneIndex (const std::string&) const { return 
 std::optional<glm::mat4> CObject::getBoneTransform (const size_t) const { return std::nullopt; }
 
 glm::vec2 CObject::calculateParallaxOffset (
-    const glm::vec2& rootOrigin, const glm::vec2& depth, const glm::vec2& canvasSize, const glm::vec2& displacement,
-    const float amount
+    const glm::vec2& rootOrigin, const glm::vec2& depth, const glm::vec2& cursor, const float amount
 ) {
     // The native renderer subtracts the influenced cursor in canvas coordinates
     // from the root layer's origin, not from the canvas center. Omitting the
     // origin term makes off-center backgrounds expose clear color (Gojo).
-    const glm::vec2 cursor = canvasSize * (glm::vec2 (0.5f) + displacement * CScene::PARALLAX_TRANSLATION_SPAN);
     return (rootOrigin - cursor) * depth * amount * glm::vec2 (1.0f, -1.0f);
 }
 
@@ -153,8 +151,7 @@ glm::vec2 CObject::resolveParallaxOffset () const {
     // puppet/window layer in 3487328036). Explicit 0,0 is the authored pin value.
     return calculateParallaxOffset (
 	glm::vec2 (current->origin->evaluateVec3 (this->m_scene.getElapsedTime ())), depth,
-	{ this->m_scene.getWidth (), this->m_scene.getHeight () }, *this->m_scene.getParallaxDisplacement (),
-	parallax.amount->value->getFloat ()
+	this->m_scene.getCameraParallaxCursor (), parallax.amount->value->getFloat ()
     );
 }
 

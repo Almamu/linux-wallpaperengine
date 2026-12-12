@@ -46,8 +46,7 @@ public:
      * root-most layer supplies both origin and depth for its entire subtree. */
     [[nodiscard]] glm::vec2 resolveParallaxOffset () const;
     [[nodiscard]] static glm::vec2 calculateParallaxOffset (
-	const glm::vec2& rootOrigin, const glm::vec2& depth, const glm::vec2& canvasSize, const glm::vec2& displacement,
-	float amount
+	const glm::vec2& rootOrigin, const glm::vec2& depth, const glm::vec2& cursor, float amount
     );
 
     /** true when no ancestor in the parent chain is hidden — a hidden container hides its

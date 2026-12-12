@@ -263,6 +263,19 @@ TEST_CASE ("Wallpaper Engine camera parallax delay response") {
     CHECK (CScene::calculateParallaxSmoothingAlpha (3.0f, 1.0f / 60.0f) == 0.0f);
 }
 
+TEST_CASE ("Camera parallax retains canvas precision during the opening movement") {
+    // 3755078205 frame 11. A normalized update puts X two float steps below the
+    // native cursor and produces a one-step shift of both projected corners.
+    const glm::vec2 extent (3840.0f, 2160.0f);
+    glm::vec2 cursor = extent * 0.5f + 2.0f;
+    cursor = CScene::advanceParallaxCursor (cursor, extent, glm::vec2 (0.5f), 0.25f, 2.0f, 0.0001f);
+    for (int i = 0; i < 10; ++i) {
+	cursor = CScene::advanceParallaxCursor (cursor, extent, glm::vec2 (0.5f), 0.25f, 2.0f, 0.034f);
+    }
+    CHECK (cursor == glm::vec2 (1920.6005859375f, 1080.6005859375f));
+    CHECK (CScene::advanceParallaxCursor (cursor, extent, { 0, 1 }, 0.5f, 0, 0) == glm::vec2 (960, 1620));
+}
+
 TEST_CASE ("Off-center parallax layers use their root origin relative to the canvas cursor") {
     using WallpaperEngine::Render::CObject;
     // 3100265648's left background has only 14.89 authored pixels of left
@@ -271,25 +284,25 @@ TEST_CASE ("Off-center parallax layers use their root origin relative to the can
     const glm::vec2 canvas (1920.0f, 1080.0f);
     const glm::vec2 backgroundOrigin (525.98431f, 541.46173f);
     const glm::vec2 offset
-	= CObject::calculateParallaxOffset (backgroundOrigin, glm::vec2 (1.0f), canvas, { -0.5f, 0.0f }, 0.11f);
+	= CObject::calculateParallaxOffset (backgroundOrigin, glm::vec2 (1.0f), { 480, 540 }, 0.11f);
     CHECK (offset.x == Catch::Approx (5.058274f));
     CHECK (offset.y == Catch::Approx (-0.160791f));
     CHECK (backgroundOrigin.x - 1010.0f * 1.07103f * 0.5f + offset.x < 0.0f);
 
     const glm::vec2 centered
-	= CObject::calculateParallaxOffset (canvas * 0.5f, { 0.5f, 0.5f }, canvas, { -0.5f, 0.5f }, 0.1f);
+	= CObject::calculateParallaxOffset (canvas * 0.5f, { 0.5f, 0.5f }, { 480, 810 }, 0.1f);
     CHECK (centered.x == Catch::Approx (24.0f));
     CHECK (centered.y == Catch::Approx (13.5f));
     CHECK (
-	CObject::calculateParallaxOffset (backgroundOrigin, glm::vec2 (0), canvas, { -0.5f, 0.5f }, 0.11f)
+	CObject::calculateParallaxOffset (backgroundOrigin, glm::vec2 (0), { 480, 810 }, 0.11f)
 	== glm::vec2 (0)
     );
     CHECK (
-	CObject::calculateParallaxOffset (backgroundOrigin, glm::vec2 (1), canvas, { -0.5f, 0.5f }, 0.0f)
+	CObject::calculateParallaxOffset (backgroundOrigin, glm::vec2 (1), { 480, 810 }, 0.0f)
 	== glm::vec2 (0)
     );
     // Signed per-axis depths remain supported; origin and cursor share canvas units.
-    const glm::vec2 opposite = CObject::calculateParallaxOffset ({ 480, 810 }, { -1, 2 }, canvas, { 0, 0 }, 0.1f);
+    const glm::vec2 opposite = CObject::calculateParallaxOffset ({ 480, 810 }, { -1, 2 }, canvas * 0.5f, 0.1f);
     CHECK (opposite == glm::vec2 (48, -54));
 }
 
