@@ -485,14 +485,14 @@ public:
         if (m_sceneTexCoord != 0) glDeleteBuffers (1, &m_sceneTexCoord);
     }
 
-    void setupSceneTexCoord (const glm::vec2 surface, bool multipass) {
+    void setupSceneTexCoord (const glm::vec2 surface, bool filtered) {
         // Keep raw glyph coverage pixel-aligned. Sample just inside the
         // filtered surface when compositing a chain of passes.
         // Intermediate passes and the projected scene copy use the entire texture.
-        const glm::vec2 inset = multipass ? 0.15f / surface : glm::vec2 (0.0f);
+        const glm::vec2 inset = filtered ? 0.15f / surface : glm::vec2 (0.0f);
         const float u0 = inset.x, v0 = inset.y, u1 = 1.0f - u0, v1 = 1.0f - v0;
         const float uv[] = { u0,v1, u0,v0, u1,v0, u0,v1, u1,v0, u1,v1 };
-        glGenBuffers (1, &m_sceneTexCoord);
+        if (m_sceneTexCoord == 0) glGenBuffers (1, &m_sceneTexCoord);
         glBindBuffer (GL_ARRAY_BUFFER, m_sceneTexCoord);
         glBufferData (GL_ARRAY_BUFFER, sizeof (uv), uv, GL_STATIC_DRAW);
     }
@@ -680,10 +680,13 @@ void CText::setupEffectChain () {
     }
     m_effectHost->setTexture (m_fboA);
 
-    // Local passes and copy commands use an untransformed NDC quad.
-    constexpr GLfloat passPosition[]
-	= { -1.0, 1.0, 0.0f, -1.0, -1.0, 0.0f, 1.0, 1.0, 0.0f, 1.0, 1.0, 0.0f, -1.0, -1.0, 0.0f, 1.0, -1.0, 0.0f };
-    constexpr GLfloat passTexcoord[] = { 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+    // Split the local quad from top left to bottom right. The other diagonal
+    // can round the interpolated UV differently in the first pass of a blur.
+    constexpr GLfloat passPosition[] = {
+        -1.0f, 1.0f, 0.0f, 1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 0.0f,
+        -1.0f, 1.0f, 0.0f, -1.0f, -1.0f, 0.0f, 1.0f, -1.0f, 0.0f,
+    };
+    constexpr GLfloat passTexcoord[] = { 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f };
 
     glGenBuffers (1, &m_ndcPosition);
     glBindBuffer (GL_ARRAY_BUFFER, m_ndcPosition);
@@ -700,8 +703,6 @@ void CText::setupEffectChain () {
 	    -hx, -hy, 0.0f, -hx, hy, 0.0f, hx, hy, 0.0f,
 	    -hx, -hy, 0.0f, hx, hy, 0.0f, hx, -hy, 0.0f,
 	};
-	m_effectHost->setupSceneTexCoord (surface,
-            m_text.effects.size () > 1 || m_text.effects.front ()->effect->passes.size () > 1);
 	glGenBuffers (1, &m_sceneEffectPosition);
 	glBindBuffer (GL_ARRAY_BUFFER, m_sceneEffectPosition);
 	glBufferData (GL_ARRAY_BUFFER, sizeof (scenePosition), scenePosition, GL_STATIC_DRAW);
@@ -891,6 +892,8 @@ void CText::updateEffectVisibility () {
     std::shared_ptr<const FBOProvider> effectProvider;
     std::shared_ptr<const TextureProvider> effectInput;
     bool inTargetSequence = false;
+    bool filtered = false;
+    bool previousFiltered = false;
     for (auto* pass : m_activeEffectPasses) {
 	if (effectProvider != pass->getFBOProvider ()) {
 	    effectProvider = pass->getFBOProvider ();
@@ -905,6 +908,7 @@ void CText::updateEffectVisibility () {
 	    if (const auto target = effectProvider->find (targetName)) {
 		if (!copy && !inTargetSequence) {
 		    effectInput = asInput;
+		    previousFiltered = filtered;
 		    inTargetSequence = true;
 		}
 		drawTo = target;
@@ -917,6 +921,16 @@ void CText::updateEffectVisibility () {
 	pass->setInput (asInput);
 	pass->setPreviousInput (inTargetSequence ? effectInput : nullptr);
 
+	// A named scratch draw can leave the original glyphs bound to texture 0.
+	// Follow the active input, including "previous", instead of counting passes.
+	if (pass == m_activeEffectPasses.back ()) {
+	    const auto& binds = pass->getBinds ();
+	    const auto source = binds.find (0);
+	    const bool previous = inTargetSequence ? previousFiltered : filtered;
+	    const bool filteredSource = source == binds.end () ? filtered : source->second != "previous" || previous;
+	    m_effectHost->setupSceneTexCoord (m_effectSurface, filteredSource);
+	}
+	if (!copy) filtered = true;
 	if (copy) {
 	    drawTo = previousDrawTo;
 	} else if (writesToTarget) {
