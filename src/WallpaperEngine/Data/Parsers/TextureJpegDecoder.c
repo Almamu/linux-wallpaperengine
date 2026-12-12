@@ -26,15 +26,20 @@ static int decode (struct Decoder* decoder, const unsigned char* bytes, int size
     j_decompress_ptr jpeg = &decoder->jpeg;
     jpeg_create_decompress (jpeg);
     jpeg_mem_src (jpeg, bytes, (unsigned long) size);
-    // Retain only marker presence. Metadata-bearing images use the legacy path.
+    // Retain only marker presence for the baseline JFIF check.
     jpeg_save_markers (jpeg, JPEG_APP0 + 1, 1);
     jpeg_save_markers (jpeg, JPEG_APP0 + 2, 1);
-    if (jpeg_read_header (jpeg, TRUE) != JPEG_HEADER_OK || !jpeg->is_baseline || !jpeg->saw_JFIF_marker
-	|| jpeg->data_precision != 8 || jpeg->jpeg_color_space != JCS_YCbCr || jpeg->num_components != 3
-	|| jpeg->saw_Adobe_marker || jpeg->marker_list) return 0;
+    if (jpeg_read_header (jpeg, TRUE) != JPEG_HEADER_OK || jpeg->data_precision != 8
+	|| jpeg->jpeg_color_space != JCS_YCbCr || jpeg->num_components != 3) return 0;
 
     const jpeg_component_info* components = jpeg->comp_info;
-    if (components[0].h_samp_factor != 2 || components[0].v_samp_factor != 2
+    const int baseline420 = jpeg->is_baseline && jpeg->saw_JFIF_marker && !jpeg->saw_Adobe_marker
+	&& !jpeg->marker_list && components[0].h_samp_factor == 2 && components[0].v_samp_factor == 2;
+    // Compiled Adobe YCbCr textures can carry EXIF and ICC markers. With
+    // full-resolution chroma the IJG color conversion still affects rounding.
+    const int progressive444 = jpeg->progressive_mode && jpeg->saw_Adobe_marker && jpeg->Adobe_transform == 1
+	&& components[0].h_samp_factor == 1 && components[0].v_samp_factor == 1;
+    if ((!baseline420 && !progressive444)
 	|| components[1].h_samp_factor != 1 || components[1].v_samp_factor != 1
 	|| components[2].h_samp_factor != 1 || components[2].v_samp_factor != 1) return 0;
 
