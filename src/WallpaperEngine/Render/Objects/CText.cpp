@@ -1,5 +1,6 @@
 #include "CText.h"
 
+#include <cmath>
 #include <filesystem>
 #include <vector>
 
@@ -54,6 +55,74 @@ void main() {
     FragColor = vec4(uColor.rgb, uColor.a * coverage);
 }
 )glsl";
+
+struct TextTransform {
+    glm::vec3 origin;
+    glm::vec3 scale;
+    float angle;
+};
+
+glm::vec2 rotateVec2 (const glm::vec2& value, float angle) {
+    const float cosAngle = std::cos (angle);
+    const float sinAngle = std::sin (angle);
+    return { value.x * cosAngle - value.y * sinAngle, value.x * sinAngle + value.y * cosAngle };
+}
+
+TextTransform localTransformFor (const WallpaperEngine::Data::Model::Object& object) {
+    using namespace WallpaperEngine::Data::Model;
+    glm::vec3 origin = object.origin->value->getVec3 ();
+    glm::vec3 scale = glm::vec3 (1.0f);
+    float angle = 0.0f;
+
+    if (object.is<Image> ()) {
+	const auto* image = object.as<Image> ();
+	scale = image->scale->value->getVec3 ();
+	angle = image->angles->value->getVec3 ().z;
+    } else if (object.is<Text> ()) {
+	const auto* text = object.as<Text> ();
+	scale = text->scale->value->getVec3 ();
+    } else {
+	scale = object.groupScale->value->getVec3 ();
+	angle = object.groupAngles->value->getVec3 ().z;
+    }
+
+    return { origin, scale, angle };
+}
+
+TextTransform resolveTextTransform (
+    const WallpaperEngine::Render::Wallpapers::CScene& scene, const WallpaperEngine::Data::Model::Object& object
+) {
+    using namespace WallpaperEngine::Data::Model;
+    constexpr int kMaxParentDepth = 32;
+    const Object* chain[kMaxParentDepth + 1];
+    int count = 0;
+    const Object* current = &object;
+    chain[count++] = current;
+
+    while (current->parent.has_value ()) {
+	if (count > kMaxParentDepth) {
+	    break;
+	}
+	const auto* parentObject = scene.getObject (current->parent.value ());
+	if (parentObject == nullptr) {
+	    break;
+	}
+	current = &parentObject->getObject ();
+	chain[count++] = current;
+    }
+
+    TextTransform resolved = localTransformFor (*chain[count - 1]);
+    for (int i = count - 2; i >= 0; --i) {
+	TextTransform local = localTransformFor (*chain[i]);
+	const glm::vec2 offset
+	    = rotateVec2 ({ local.origin.x * resolved.scale.x, local.origin.y * resolved.scale.y }, resolved.angle);
+	local.origin.x = resolved.origin.x + offset.x;
+	local.origin.y = resolved.origin.y + offset.y;
+	local.origin.z = resolved.origin.z + local.origin.z * resolved.scale.z;
+	resolved = { local.origin, local.scale * resolved.scale, local.angle + resolved.angle };
+    }
+    return resolved;
+}
 
 GLuint compileShader (GLenum type, const char* source) {
     GLuint shader = glCreateShader (type);
@@ -404,8 +473,9 @@ void CText::render () {
 
     const glm::vec4 color = m_text.color->value->getVec4 ();
     const float alpha = m_text.alpha->value->getFloat ();
-    const glm::vec3 scale = m_text.scale->value->getVec3 ();
-    const glm::vec3 origin = m_text.origin->value->getVec3 ();
+    const TextTransform transform = resolveTextTransform (this->getScene (), m_text);
+    const glm::vec3 scale = transform.scale;
+    const glm::vec3 origin = transform.origin;
 
     // WE uses a Y-down coordinate system (origin at top-left, y increases downward).
     // The final FBO is presented to screen with vflip=true on Wayland/GLFW, which maps
@@ -422,6 +492,9 @@ void CText::render () {
     };
 
     glm::mat4 model = glm::translate (glm::mat4 (1.0f), gl_origin);
+    if (transform.angle != 0.0f) {
+	model = glm::rotate (model, -transform.angle, glm::vec3 (0.0f, 0.0f, 1.0f));
+    }
     model = glm::scale (model, scale);
 
     const glm::mat4 mvp = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt () * model;
