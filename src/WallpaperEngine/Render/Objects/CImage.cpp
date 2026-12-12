@@ -2834,8 +2834,9 @@ void CImage::render () {
 
     // Always update screen transform (handles rotation + parallax dynamically);
     // fullscreen/autosize/locked layers are excluded from parallax inside
-    this->updateScreenSpacePosition ();
-    this->updateEffectSceneMatrix ();
+    const auto transform = this->updateGeometryBuffers ();
+    this->updateScreenSpacePosition (transform);
+    this->updateEffectSceneMatrix (transform.origin);
 
 #if !NDEBUG
     std::string str = "Image ";
@@ -3283,22 +3284,36 @@ CImage::ResolvedTransform CImage::updateGeometryBuffers () {
     return transform;
 }
 
-void CImage::updateEffectSceneMatrix () {
+glm::vec4 CImage::projectEffectOrigin (
+    const glm::mat4& screen, const glm::vec2& canvasSize, const glm::vec2& origin
+) {
+    // Keep the two native translations separate. Centering the origin first
+    // rounds the clip coordinates differently on moving effect quads.
+    const auto canvas = glm::translate (screen, glm::vec3 (-canvasSize.x * 0.5f, canvasSize.y * 0.5f, 0.0f));
+    return glm::translate (canvas, glm::vec3 (origin.x, -origin.y, 0.0f))[3];
+}
+
+void CImage::updateEffectSceneMatrix (const glm::vec2& origin) {
     if (this->m_size.x == 0.0f || this->m_size.y == 0.0f) return;
     this->m_effectSceneModel = glm::translate (this->m_sceneModelMatrix, this->m_sceneCenter);
     this->m_effectSceneModel = glm::scale (this->m_effectSceneModel, glm::vec3 (
 	(this->m_pos.z - this->m_pos.x) / this->m_size.x,
 	(this->m_pos.w - this->m_pos.y) / this->m_size.y, 1.0f));
     this->m_effectSceneProjection = this->m_sceneViewProjectionMatrix * this->m_effectSceneModel;
+    if (!m_hasPuppetMesh && !m_image.model->fullscreen && !m_image.perspective->value->getBool ()
+        && !getScene ().getScene ().camera.projection.isPerspective && !m_image.parent
+        && glm::mat3 (m_sceneModelMatrix) == glm::mat3 (1.0f) && m_image.alignment == "center") {
+        m_effectSceneProjection[3] = projectEffectOrigin (
+            m_modelViewProjectionScreen, { getScene ().getWidth (), getScene ().getHeight () }, origin
+        );
+    }
     this->m_effectSceneProjectionInverse = glm::inverse (this->m_effectSceneProjection);
     this->m_framebufferReadProjection = glm::scale (
 	this->m_effectSceneProjection, glm::vec3 (this->m_size * glm::vec2 (0.5f, -0.5f), 1.0f)
     );
 }
 
-void CImage::updateScreenSpacePosition () {
-    const ResolvedTransform transform = this->updateGeometryBuffers ();
-
+void CImage::updateScreenSpacePosition (const ResolvedTransform& transform) {
     // 3D scenes: the world matrix carries the full transform chain and the camera provides
     // a real perspective view; 2D-only concerns (scene-center rotation, mouse parallax)
     // do not apply

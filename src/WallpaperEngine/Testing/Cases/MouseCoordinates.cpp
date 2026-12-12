@@ -21,6 +21,23 @@ using WallpaperEngine::Render::Camera;
 using WallpaperEngine::Render::Objects::CImage;
 using WallpaperEngine::Render::Wallpapers::CScene;
 
+TEST_CASE ("orthographic effect quads project the canvas corner before their origin", "[parallax][regression]") {
+    // Captured native translations for the moving background and terrain.
+    // A one-bit change in clip Y can move an edge to the next rasterizer subpixel.
+    glm::mat4 screen (1.0f);
+    screen[0].x = 1.0f / 1920.0f;
+    screen[1].y = 1.0f / 1080.0f;
+    const glm::vec2 canvas (3840, 2160);
+    screen[3] = { -0.00613927143f, 0.000707635481f, 0.0f, 1.0f };
+    const auto bg = CImage::projectEffectOrigin (screen, canvas, { 1901.37390f, 1079.82629f });
+    CHECK (bg.x == -0.01584029197692871f);
+    CHECK (bg.y == 0.0008684992790222168f);
+    screen[3] = { -0.00503689703f, 0.0851616189f, 0.0f, 1.0f };
+    const auto terrain = CImage::projectEffectOrigin (screen, canvas, { 1927.57983f, 209.83423f });
+    CHECK (terrain.x == -0.0010890960693359375f);
+    CHECK (terrain.y == 0.8908706307411194f);
+}
+
 TEST_CASE ("perspective cursor hits tiny rotated image planes", "[mouse][regression]") {
     const glm::mat4 view = glm::lookAt (glm::vec3 (10, 0, 0), glm::vec3 (0), glm::vec3 (0, 1, 0));
     const glm::mat4 world = glm::translate (glm::mat4 (1), glm::vec3 (1, .1f, 0))

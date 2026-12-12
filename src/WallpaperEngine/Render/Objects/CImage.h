@@ -93,6 +93,9 @@ public:
      *  Their LIGHTING path uses model and view-projection separately instead of the MVP. */
     [[nodiscard]] static PerspectiveSceneMatrices
     calculatePerspectiveSceneMatrices (const glm::mat4& world, const glm::mat4& viewProjection);
+    [[nodiscard]] static glm::vec4 projectEffectOrigin (
+        const glm::mat4& screen, const glm::vec2& canvasSize, const glm::vec2& origin
+    );
 
     [[nodiscard]] bool hasPuppetMorphAlpha () const { return m_puppetVertexColor != GL_NONE; }
     [[nodiscard]] GLuint getSceneSpacePosition () const;
@@ -130,8 +133,6 @@ protected:
     void setupPasses ();
     void updateEffectVisibility ();
 
-    void updateScreenSpacePosition ();
-
     struct ResolvedTransform {
 	glm::vec3 origin;
 	glm::vec3 scale;
@@ -140,6 +141,7 @@ protected:
 	glm::vec3 angles;
     };
 
+    void updateScreenSpacePosition (const ResolvedTransform& transform);
     [[nodiscard]] ResolvedTransform resolveTransform (const WallpaperEngine::Data::Model::Object& object) const;
 
     /**
@@ -193,7 +195,7 @@ private:
 	const glm::vec3& origin, const glm::vec2& size, const glm::vec3& scale, float sceneWidth, float sceneHeight
     );
     void uploadGeometryBuffers (const glm::vec2& size);
-    void updateEffectSceneMatrix ();
+    void updateEffectSceneMatrix (const glm::vec2& origin);
     void ensureTargetQuad ();
     [[nodiscard]] bool shouldRenderFinalPass (bool isLastPass) const;
     void updateFinalPassVisibility (bool force = false);
