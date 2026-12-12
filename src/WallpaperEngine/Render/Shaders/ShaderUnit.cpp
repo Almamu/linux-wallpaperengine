@@ -199,13 +199,21 @@ void ShaderUnit::preprocess () {
 	if (this->m_file == "generic4" && shaderSourceHash (this->m_content) == 0x4d97cefa4a7973e3ULL) {
 	    constexpr std::string_view clip = "gl_Position = mul(worldPos, g_ViewProjectionMatrix);";
 	    if (const auto pos = m_preprocessed.find (clip); pos != std::string::npos) {
+		// The native vertex shader uses four DP4s per transform. A matrix
+		// multiply can round differently and move a vertex one subpixel.
 		m_preprocessed.replace (pos, clip.size (),
 		    "mat4 rasterModel = g_ModelMatrix;\n"
 		    "mat4 rasterVP = g_ViewProjectionMatrix;\n"
 		    "rasterModel[3].xyz += lwe_CanvasOffset;\n"
 		    "rasterVP[3] -= g_ViewProjectionMatrix * vec4(lwe_CanvasOffset, 0.0);\n"
-		    "gl_Position = rasterVP * (rasterModel * vec4(localPos, 1.0));");
-		m_preprocessed.insert (0, "uniform vec3 lwe_CanvasOffset;\n");
+		    "vec4 rasterWorld = lwe_MulRows(rasterModel, vec4(localPos, 1.0));\n"
+		    "gl_Position = lwe_MulRows(rasterVP, rasterWorld);");
+		m_preprocessed.insert (0,
+		    "uniform vec3 lwe_CanvasOffset;\n"
+		    "vec4 lwe_MulRows(mat4 m, vec4 v) {\n"
+		    "    mat4 rows = transpose(m);\n"
+		    "    return vec4(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v), dot(rows[3], v));\n"
+		    "}\n");
 	    }
 	}
 	// The orthographic model basis reflects authored Y. Evaluate the stock
