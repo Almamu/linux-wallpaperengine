@@ -81,6 +81,16 @@ class ImageQuadUV(unittest.TestCase):
             self.assertLess(frame.getpixel((160, 90))[0], 8)
             self.assertGreater(frame.crop((128, 58, 192, 122)).getextrema()[0][1], 235)
 
+            # A fullscreen post-process draws its last effect directly on the scene.
+            (root / 'models/probe.json').write_text(json.dumps({
+                'material': 'materials/base.json', 'fullscreen': True, 'passthrough': True}))
+            (root / 'effects/probe.json').write_text(json.dumps({
+                'passes': [{'material': 'materials/target.json'}]}))
+            (root / 'frame.png').unlink()
+            frame, _ = render_scene(self, root, scene)
+            self.assertLess(frame.getpixel((160, 90))[0], 8)
+            self.assertGreater(frame.getextrema()[0][1], 235)
+
     def test_last_visible_effect_samples_the_scene_quad_after_each_toggle(self):
         from PIL import ImageChops
 

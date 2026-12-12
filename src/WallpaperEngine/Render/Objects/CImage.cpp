@@ -2543,8 +2543,14 @@ void CImage::updateFinalPassVisibility (const bool force) {
     const glm::mat4* inverseProjection;
     const auto& model = *this->getImage ().model;
     if (model.fullscreen && (model.passthrough || route.samplesSourceTexture)) {
-	// Direct fullscreen materials and passthrough passes receive clip-space vertices.
-	pass->setPosition (this->getPassSpacePosition ());
+	// Fullscreen post-processing keeps the same UV diagonal as intermediate effects.
+	if (model.passthrough) {
+	    ensureTargetQuad ();
+	    pass->setPosition (m_targetSpacePosition);
+	    pass->setTexCoord (m_texcoordTarget);
+	} else {
+	    pass->setPosition (this->getPassSpacePosition ());
+	}
 	projection = &this->m_modelViewProjectionPass;
 	inverseProjection = &this->m_modelViewProjectionPassInverse;
     } else {
