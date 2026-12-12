@@ -765,7 +765,7 @@ void parseAnimations (
 		for (int component = 0; component < 3; component++) {
 		    eulerRotation[component] = readValue<float> (data, offset, sectionEnd);
 		}
-		frame.rotation = glm::normalize (glm::quat (eulerRotation));
+		frame.rotation = glm::quat (eulerRotation);
 		for (int component = 0; component < 3; component++) {
 		    frame.scale[component] = readValue<float> (data, offset, sectionEnd);
 		}
@@ -794,7 +794,7 @@ void parseAnimations (
 		    for (int component = 0; component < 3; ++component) {
 			eulerRotation[component] = readValue<float> (data, offset, sectionEnd);
 		    }
-		    frame.rotation = glm::normalize (glm::quat (eulerRotation));
+		    frame.rotation = glm::quat (eulerRotation);
 		    for (int component = 0; component < 3; ++component) {
 			frame.scale[component] = readValue<float> (data, offset, sectionEnd);
 		    }

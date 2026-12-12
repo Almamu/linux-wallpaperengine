@@ -4905,10 +4905,12 @@ void CParticle::updateParticleRenderVars () {
 	if (frame.width1 > 0.0f && frame.height1 > 0.0f && resolution.x > 0.0f && resolution.y > 0.0f) {
 	    // TEXS axes are pixels in the stored atlas, independent of the GIF canvas
 	    // and the logical atlas padding used by ComputeSpriteFrame's row wrap.
-	    m_renderVar1 = glm::vec4 (
-		frame.width1 / resolution.x, frame.height1 / resolution.y,
-		static_cast<float> (m_spritesheetFrames), frame.height1 / frame.width1
-	    );
+	    // The aspect uses the rounded UV extents, as in the grid path below.
+	    // Dividing the original pixels directly can shift a sprite by a subpixel.
+	    const float frameWidth = frame.width1 / resolution.x;
+	    const float frameHeight = frame.height1 / resolution.y;
+	    const float textureRatio = (resolution.y * frameHeight) / (resolution.x * frameWidth);
+	    m_renderVar1 = glm::vec4 (frameWidth, frameHeight, static_cast<float> (m_spritesheetFrames), textureRatio);
 	    return;
 	}
     }

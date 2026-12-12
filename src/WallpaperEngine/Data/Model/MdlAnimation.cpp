@@ -1,11 +1,15 @@
 #include "MdlAnimation.h"
 
 #include "WallpaperEngine/Render/Utils/NoiseUtils.h"
+#include "WallpaperEngine/Render/Utils/NormalMatrix.h"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <limits>
+#if defined(__SSE__)
+#include <xmmintrin.h>
+#endif
 
 #include <glm/gtc/matrix_transform.hpp>
 #define GLM_ENABLE_EXPERIMENTAL
@@ -33,7 +37,7 @@ glm::mat4 poseMatrix (const MdlBoneFrame& pose) {
     return glm::scale (matrix, pose.scale);
 }
 
-MdlBoneFrame matrixPose (const glm::mat4& matrix) {
+MdlBoneFrame matrixPose (const glm::mat4& matrix, const bool forLayer = false) {
     MdlBoneFrame pose;
     pose.translation = glm::vec3 (matrix[3]);
     pose.scale = {
@@ -52,16 +56,37 @@ MdlBoneFrame matrixPose (const glm::mat4& matrix) {
 	pose.scale.x = -pose.scale.x;
 	rotation[0] = -rotation[0];
     }
-    pose.rotation = glm::normalize (glm::quat_cast (rotation));
+    // Keyed layers use the estimated axes for both the initial pose and the
+    // additive reference (140214eb0). Do not distort unkeyed or collapsed axes.
+    if (forLayer && std::abs (pose.scale.x) > 1e-8f && pose.scale.y > 1e-8f && pose.scale.z > 1e-8f) {
+	rotation = WallpaperEngine::Render::Utils::calculateNormalModelMatrix (matrix);
+	if (pose.scale.x < 0.0f) rotation[0] = -rotation[0];
+	pose.rotation = glm::quat_cast (rotation);
+    } else {
+	pose.rotation = glm::normalize (glm::quat_cast (rotation));
+    }
     return pose;
+}
+
+// The packed pose mixer uses one Newton step on the hardware estimate
+// and keeps that result for the next layer (1401f8df1 and 1401f9f9d).
+glm::quat blendRotation (const glm::quat& from, const glm::quat& to, const float weight) {
+    const glm::quat q = from * (1.0f - weight) + (glm::dot (from, to) < 0.0f ? -to : to) * weight;
+    const float squared = (q.z * q.z + q.y * q.y) + (q.x * q.x + q.w * q.w);
+    if (squared == 0.0f) return glm::quat (1.0f, 0.0f, 0.0f, 0.0f);
+#if defined(__SSE__)
+    const float inverse = _mm_cvtss_f32 (_mm_rsqrt_ss (_mm_set_ss (squared)));
+    return q * ((3.0f - inverse * inverse * squared) * (0.5f * inverse));
+#else
+    return q / std::sqrt (squared);
+#endif
 }
 
 MdlBoneFrame blendPose (const MdlBoneFrame& from, const MdlBoneFrame& to, const float weight) {
     // Native uses shortest-hemisphere nlerp for adjacent poses and partial replacement layers.
-    const auto toRotation = glm::dot (from.rotation, to.rotation) < 0.0f ? -to.rotation : to.rotation;
     return {
 	.translation = glm::mix (from.translation, to.translation, weight),
-	.rotation = glm::normalize (from.rotation * (1.0f - weight) + toRotation * weight),
+	.rotation = blendRotation (from.rotation, to.rotation, weight),
 	.scale = glm::mix (from.scale, to.scale, weight),
     };
 }
@@ -135,10 +160,8 @@ void composeLayer (
     const float weight = std::clamp (layer.weight, 0.0f, 1.0f);
     if (layer.additive) {
 	pose.translation += (sampled.translation - reference.translation) * weight;
-	const glm::quat delta = glm::normalize (glm::inverse (reference.rotation) * sampled.rotation);
-	pose.rotation = glm::normalize (
-	    pose.rotation * glm::slerp (glm::quat (1.0f, 0.0f, 0.0f, 0.0f), delta, weight)
-	);
+	const glm::quat delta = glm::conjugate (reference.rotation) * sampled.rotation;
+	pose.rotation *= blendRotation (glm::quat (1.0f, 0.0f, 0.0f, 0.0f), delta, weight);
 	pose.scale += (sampled.scale - reference.scale) * weight;
     } else {
 	pose = blendPose (pose, sampled, weight);
@@ -154,17 +177,23 @@ MdlBoneFrame sampleControl (
     const MdlAnimationData& data, const std::vector<MdlActiveAnimation>& layers, const size_t index
 ) {
     const auto& control = data.controls[index];
-    const auto reference = matrixPose (control.referenceWorld.value_or (control.bindWorld));
-    auto value = reference;
+    const auto matrix = control.referenceWorld.value_or (control.bindWorld);
+    std::optional<MdlBoneFrame> reference;
+    MdlBoneFrame value;
     for (const auto& layer : layers) {
 	if (!layer.animation || layer.weight <= 0.0f || index >= layer.animation->controlFrames.size ())
 	    continue;
 	if (index < layer.animation->controlFlags.size () && (layer.animation->controlFlags[index] & 1))
 	    continue;
 	const auto& frames = layer.animation->controlFrames[index];
-	if (!frames.empty ()) composeLayer (value, reference, samplePose (layer, frames), layer);
+	if (frames.empty ()) continue;
+	if (!reference) {
+	    reference = matrixPose (matrix, true);
+	    value = *reference;
+	}
+	composeLayer (value, *reference, samplePose (layer, frames), layer);
     }
-    return value;
+    return reference ? value : matrixPose (matrix);
 }
 
 /** Validated rope ownership, prepared before any persistent state changes. */
@@ -1048,7 +1077,7 @@ MdlPose MdlAnimationEvaluator::evaluate (
 	std::optional<MdlBoneFrame> reference;
 	std::optional<MdlBoneFrame> local;
 	const auto referencePose = [&] () -> const MdlBoneFrame& {
-	    if (!reference) reference = matrixPose (skeletonBone.referenceLocal.value_or (skeletonBone.bindLocal));
+	    if (!reference) reference = matrixPose (skeletonBone.referenceLocal.value_or (skeletonBone.bindLocal), true);
 	    return *reference;
 	};
 
@@ -1072,7 +1101,6 @@ MdlPose MdlAnimationEvaluator::evaluate (
 		// A full replacement needs neither the reference decomposition nor a
 		// second blend whose result is already the sample.
 		local = sampled;
-		local->rotation = glm::normalize (local->rotation);
 	    } else {
 		if (!local) local = referencePose ();
 		// Every partial/additive layer uses the same reference and separate T/R/S.
@@ -1082,7 +1110,9 @@ MdlPose MdlAnimationEvaluator::evaluate (
 
 	const auto parent = animationData.bones[bone].parent;
 	const glm::mat4 parentWorld = parent >= 0 ? pose.worldBones[parent] : glm::mat4 (1.0f);
-	glm::mat4 localMatrix = poseMatrix (local ? *local : referencePose ());
+	glm::mat4 localMatrix = poseMatrix (
+	    local ? *local : matrixPose (skeletonBone.referenceLocal.value_or (skeletonBone.bindLocal))
+	);
 	if (simulate && skeletonBone.spring && !springAfterDependencies) {
 	    localMatrix *= stepSpring (
 		*skeletonBone.spring, *physics, physics->state.bones[bone], physics->state.previousWorld[bone],

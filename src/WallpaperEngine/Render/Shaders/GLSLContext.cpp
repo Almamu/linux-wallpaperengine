@@ -508,6 +508,35 @@ void preserveFlareArithmetic (std::string& source) {
         || !replace ("f0 += (f0 * (((sin(_noise(param_3) * 16.0) * 0.100000001490116119384765625) + (dist * 0.100000001490116119384765625)) + 0.800000011920928955078125));",
                      "f0 = fma(f0, fma(sin(_noise(param_3) * 16.0), 0.1, dist * 0.1) + 0.8, f0);")) return;
 
+    // The aspect multiply contracts with the horizontal offset, and the
+    // radial interpolation uses uv * length(uv) - uv in a single MAD. Rounding
+    // either product first moves samples across the noise and color boundaries.
+    const auto saved = adjusted;
+    if (!replace ("uv.x *= (g_Texture0Resolution.x / g_Texture0Resolution.y);", "")
+        || !replace ("uv += (u_OffSet + rotateVec2(param, param_1));",
+                     "precise vec2 offset = u_OffSet + rotateVec2(param, param_1);\n"
+                     "    uv = fma(uv, vec2(g_Texture0Resolution.x / g_Texture0Resolution.y, 1.0), offset);")
+        || !replace ("vec2 uvd = uv * length(uv);",
+                     "float radiusUV = length(uv);\n"
+                     "    vec2 uvd = uv * radiusUV;\n"
+                     "    vec2 rayR = fma(pos, vec2(0.8), uvd);\n"
+                     "    vec2 rayG = fma(pos, vec2(0.85), uvd);\n"
+                     "    vec2 rayB = fma(uv, vec2(radiusUV), pos * 0.9);\n"
+                     "    vec2 radialDelta = fma(uv, vec2(radiusUV), -uv);")
+        || !replace ("1.0 + (32.0 * pow(length(uvd + (pos * 0.800000011920928955078125)), 2.0))", "fma(32.0, dot(rayR, rayR), 1.0)")
+        || !replace ("1.0 + (32.0 * pow(length(uvd + (pos * 0.85000002384185791015625)), 2.0))", "fma(32.0, dot(rayG, rayG), 1.0)")
+        || !replace ("1.0 + (32.0 * pow(length(uvd + (pos * 0.89999997615814208984375)), 2.0))", "fma(32.0, dot(rayB, rayB), 1.0)")
+        // Preserve the rounded FP32 mix weight without propagating 'precise'
+        // into the earlier multiply-adds that produce the flare color.
+        || !replace ("return mix(color, vec3(w, 0.0, 0.0) * factor, vec3(w * factor2));",
+                     "float weight = w * factor2;\n"
+                     "    return mix(color, vec3(w, 0.0, 0.0) * factor, vec3(sign(weight) * abs(weight)));")
+        || !replace ("mix(uv, uvd, vec2(-0.5))", "fma(radialDelta, vec2(-0.5), uv)")
+        || !replace ("mix(uv, uvd, vec2(-0.4000000059604644775390625))", "fma(radialDelta, vec2(-0.4), uv)")
+        || !replace ("mix(uv, uvd, vec2(-0.5))", "fma(radialDelta, vec2(-0.5), uv)")) {
+        adjusted = saved;
+    }
+
     source.insert (start, "#ifdef GL_ARB_gpu_shader5\n" + adjusted + "\n#else\n");
     source.append ("\n#endif\n");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
@@ -820,7 +849,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
     const bool gaussian = fragment.find ("// Processed shader workshop/2798319181/effects/gaussian\n") != std::string::npos;
     if (gaussian) cacheKey.append ("gaussian-v1:");
     const bool lensFlare = fragment.find ("// Processed shader workshop/2487531853/effects/lens_flare_sun\n") != std::string::npos;
-    if (lensFlare) cacheKey.append ("flare-v1:");
+    if (lensFlare) cacheKey.append ("flare-v2:");
     if (flipVertexY) cacheKey.append ("model-y:");
     cacheKey.append (std::to_string (vertex.size ())).push_back (':');
     cacheKey.append (vertex);

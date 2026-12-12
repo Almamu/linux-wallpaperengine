@@ -646,6 +646,51 @@ TEST_CASE ("MDL nonadditive layers blend rotations along the shortest quaternion
     }
 }
 
+TEST_CASE ("MDL additive layers linearly weight the local rotation delta", "[mdl][animation][additive-rotation]") {
+    MdlAnimationData data;
+    data.bones.resize (1);
+    const MdlAnimationClip base { .boneFrames = {{ {
+	.rotation = glm::angleAxis (glm::radians (90.0f), glm::vec3 (1, 0, 0)),
+    } }} };
+    const MdlAnimationClip overlay { .boneFrames = {{ {
+	.rotation = -glm::angleAxis (glm::radians (120.0f), glm::vec3 (0, 0, 1)),
+    } }} };
+    const auto pose = MdlAnimationEvaluator::evaluate (data, {
+	{ .animation = &base }, { .animation = &overlay, .weight = 0.25f, .additive = true },
+    });
+
+    // The quarter-weight shortest-hemisphere blend has w:z = 7:sqrt(3).
+    // Applying the base rotation afterward takes the Y component into Z.
+    constexpr float margin = 0.002f; // Allow for approximate quaternion normalization.
+    const auto& axis = pose.worldBones[0][0];
+    CHECK (axis.x == Catch::Approx (23.0f / 26.0f).margin (margin));
+    CHECK (axis.y == Catch::Approx (0.0f).margin (margin));
+    CHECK (axis.z == Catch::Approx (7.0f * std::sqrt (3.0f) / 26.0f).margin (margin));
+}
+
+TEST_CASE ("MDL additive reference axes are estimated only for keyed bones", "[mdl][additive-rotation]") {
+    MdlAnimationData data;
+    data.bones.resize (1);
+    auto& bind = data.bones[0].bindLocal;
+    bind[0] = glm::vec4 (0, 1, 0, 0);
+    bind[1] = glm::vec4 (-1, 0, 0, 0);
+    const MdlAnimationClip clip { .boneFrames = {{ {
+	.rotation = glm::angleAxis (glm::radians (90.0f), glm::vec3 (0, 0, 1)),
+    } }} };
+
+    const auto rest = MdlAnimationEvaluator::evaluate (data, {}).worldBones[0][0];
+    CHECK (rest.x == Catch::Approx (0.0f).margin (1e-6f));
+    CHECK (rest.y == Catch::Approx (1.0f).margin (1e-6f));
+
+    // Native first additive layer with the same quarter-turn as the bind.
+    // The estimated reference is both the initial pose and the delta origin.
+    const auto keyed = MdlAnimationEvaluator::evaluate (data, {
+	{ .animation = &clip, .weight = 0.25f, .additive = true },
+    }).worldBones[0][0];
+    CHECK (keyed.x == Catch::Approx (0.00232583f).margin (1e-6f));
+    CHECK (keyed.y == Catch::Approx (0.99830830f).margin (1e-6f));
+}
+
 TEST_CASE ("MDL animation evaluator interpolates and composes parent bones") {
     const auto animationData = MdlAnimationParser::parse (makeAnimatedModelSections (), "synthetic.mdl");
     const std::vector<MdlActiveAnimation> active {
