@@ -55,10 +55,11 @@ layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aUV;
 uniform mat4 uMVP;
 out vec2 vUV;
-out vec2 vPosition;
+uniform mat4 uSceneMVP;
+out vec3 vScreenCoord;
 void main() {
     vUV = aUV;
-    vPosition = aPos;
+    vScreenCoord = (uSceneMVP * vec4(aPos, 0.0, 1.0)).xyw;
     gl_Position = uMVP * vec4(aPos, 0.0, 1.0);
 }
 )glsl";
@@ -119,16 +120,14 @@ void main() {
 const char* kFragmentShaderRGBA = R"glsl(
 #version 330 core
 in vec2 vUV;
-in vec2 vPosition;
+in vec3 vScreenCoord;
 uniform sampler2D uTexture;
 uniform vec4 uColor;
 uniform bool uCopyBackground;
-uniform mat4 uSceneMVP;
 out vec4 FragColor;
 void main() {
     if (uCopyBackground) {
-        vec4 projected = uSceneMVP * vec4(vPosition, 0.0, 1.0);
-        FragColor = vec4(texture(uTexture, projected.xy / projected.w * 0.5 + 0.5).rgb, 0.0);
+        FragColor = vec4(texture(uTexture, vScreenCoord.xy / vScreenCoord.z * 0.5 + 0.5).rgb, 0.0);
     } else {
         FragColor = texture(uTexture, vUV) * uColor;
     }

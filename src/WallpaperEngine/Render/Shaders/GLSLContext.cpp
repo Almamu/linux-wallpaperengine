@@ -175,9 +175,10 @@ void preserveRainGradients (std::string& source) {
                      "float back = fma(-1.0, 1.0, st.y) * (1.0 / fma(phase, 0.9, -0.5));\n"
                      "    float width2 = smoothstep(0.0, 1.0, back);\n    float r = sqrt(width2);")
         || !replace ("float trail = s(param_10, param_11, param_12);",
-                     "float across = fma(-r, 0.23, cd) / fma(-r, 0.23, width2 * 0.15);\n"
+                     "float across = fma(-r, 0.23, cd) / fma(width2, 0.15, -(r * 0.23));\n"
                      "    float trail = smoothstep(0.0, 1.0, across);")
         || !replace ("trail *= ((trail_front * r) * r);", "trail *= trail_front * width2;")
+        || !replace ("s(param_24, param_25, param_26)", "smoothstep(param_24, param_25, param_26)")
         || !replace ("vec2 vignette_uv = flipped_uv - vec2(0.5);",
                      "vec2 vignette_uv = vec2(uv.x - 0.5, 0.5 - uv.y);")
         || !replace ("1.0 - (dot(vignette_uv, vignette_uv) * u_vignetteStrength)",
@@ -384,6 +385,42 @@ void preserveDepthProjection (std::string& source) {
     replace (prev, back, "vec2 prevTexCoords = fma(viewDir * g_Scale, vec2(0.004166666883975267), currentTexCoords);");
     replace (move, step, "currentTexCoords = fma(-viewDir * g_Scale, vec2(0.004166666883975267), currentTexCoords);");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
+// Refractive trails normalize the right axis once. The original cross product
+// rounds the first product before the MAD, and refraction offsets the projected
+// half-coordinate before adding the texture center.
+void preserveTrailRefraction (std::string& vertex, std::string& fragment) {
+    constexpr std::string_view cross = "right = cross(localVelocity, eyeDirection);\n    right = normalize(right);";
+    constexpr std::string_view normalize = "right = normalize(right);\n    up = normalize(up);";
+    constexpr std::string_view offset =
+        "screenRefractionOffset = (v_ScreenTangents.xy * normal.x) + (v_ScreenTangents.zw * normal.y);";
+    constexpr std::string_view uv =
+        "vec2 refractTexCoord = (((v_ScreenCoord.xy / vec2(v_ScreenCoord.z)) * vec2(0.5)) + vec2(0.5)) + screenRefractionOffset;";
+    const auto axis = vertex.find (cross, vertex.find ("void ComputeParticleTrailTangents("));
+    const auto screen = vertex.find (normalize, vertex.find ("void ComputeScreenRefractionTangents("));
+    const auto shift = fragment.find (offset);
+    const auto sample = fragment.find (uv);
+    if (axis == std::string::npos || screen == std::string::npos || screen <= axis
+        || shift == std::string::npos || sample == std::string::npos || sample <= shift) return;
+
+    auto replace = [] (std::string& source, size_t pos, std::string_view original, const char* replacement) {
+        source.replace (pos, original.size (), std::string ("\n#ifdef GL_ARB_gpu_shader5\n    ") + replacement
+            + "\n#else\n    " + std::string (original) + "\n#endif\n");
+    };
+    replace (vertex, screen, normalize, "up = normalize(up);");
+    replace (vertex, axis, cross,
+        "precise vec3 product = eyeDirection.zxy * localVelocity.yzx;\n"
+        "    right = -fma(eyeDirection.yzx, localVelocity.zxy, -product);\n"
+        "    right = normalize(right);");
+    replace (fragment, sample, uv,
+        "precise vec2 moved = fma(v_ScreenCoord.xy / vec2(v_ScreenCoord.z), vec2(0.5), screenRefractionOffset);\n"
+        "    precise vec2 refractTexCoord = moved + vec2(0.5);");
+    replace (fragment, shift, offset,
+        "screenRefractionOffset = fma(v_ScreenTangents.zw, vec2(normal.y), v_ScreenTangents.xy * normal.x);");
+    constexpr auto extension = "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n";
+    vertex.insert (vertex.find ('\n') + 1, extension);
+    fragment.insert (fragment.find ('\n') + 1, extension);
 }
 
 void preserveRippleArithmetic (std::string& source) {
@@ -786,7 +823,11 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         if (fragment.find ("v_TexCoordRipple") != std::string::npos) {
             preserveRippleArithmetic (driverFragment);
         }
-        result = { vertexCompiler.compile () + "#if 0\n" + vertex + "\n#endif",
+        auto driverVertex = vertexCompiler.compile ();
+        if (vertex.find ("// Processed shader genericparticle\n") != std::string::npos) {
+            preserveTrailRefraction (driverVertex, driverFragment);
+        }
+        result = { driverVertex + "#if 0\n" + vertex + "\n#endif",
                    driverFragment + "#if 0\n" + fragment + "\n#endif" };
 
         ShaderDiskCache::get ().store ("glsl", cacheKey, result);

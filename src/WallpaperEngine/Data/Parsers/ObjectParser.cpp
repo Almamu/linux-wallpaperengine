@@ -1213,7 +1213,7 @@ ParticleInitializerUniquePtr ObjectParser::parseParticleInitializer (const JSON&
 	    const auto value = it.optional (key);
 	    if (value && value->is_string ()) {
 		return Builders::UserSettingBuilder::fromValue (
-		    particleColorFromString (value->get<std::string> ()) * (1.0f / 255.0f));
+		    particleColorFromString (value->get<std::string> ()) / 255.0f);
 	    }
 	    return it.color (key, properties, defaultValue);
 	};

@@ -203,6 +203,16 @@ TEST_CASE ("particle size scales endpoints before interpolation", "[particle][si
     CHECK (calculateParticleSizeFactor (2, 6, 2, .5f, 2) == 6.0f);
 }
 
+TEST_CASE ("angular velocity scales endpoints before sampling each axis", "[particle][angularvelocityrandom]") {
+    using WallpaperEngine::Render::Objects::sampleParticleAngularVelocity;
+    // Dark Leaf emitter 209, picture 208. Scaling the interpolated value instead gives 0.58081603.
+    std::mt19937 rng (123456789);
+    rng.discard (103481 + 14);
+    const auto spin = sampleParticleAngularVelocity (rng, {0, 0, -1}, {0, 0, 1}, 1.0f, 1.92f);
+    CHECK (spin == glm::vec3 (0.0f, 0.0f, 0.5808159112930298f));
+    CHECK (rng () == 2989841745u);
+}
+
 static float reciprocalEstimate (float value) {
 #if defined(__SSE__)
     return _mm_cvtss_f32 (_mm_rcp_ss (_mm_set_ss (value)));
@@ -244,6 +254,20 @@ TEST_CASE ("particle canvas projects parallax before the emitter origin", "[part
         const auto previous = glm::translate (centered, glm::vec3 (-extent.x / 2, extent.y / 2, 0.0f));
         CHECK (calculateParticleCanvasProjection (centered, extent, glm::vec2 (1), glm::vec2 (0)) == previous);
     }
+}
+
+TEST_CASE ("sphere azimuth preserves the native cosine before normalization", "[particle][sphere-sampling]") {
+    using WallpaperEngine::Render::Objects::sampleParticleSphere;
+    WallpaperEngine::Data::Model::ParticleEmitter emitter {};
+    emitter.directions = glm::vec3 (1.0f);
+    emitter.distanceMax = glm::vec3 (1.0f);
+    std::mt19937 rng (166);
+    const auto birth = sampleParticleSphere (rng, emitter, glm::mat3 (1.0f), 1.0f);
+    // At 1.8707937 radians the native cosine is one ULP closer to zero than glibc's.
+    constexpr float length = .9387514591217041f;
+    constexpr float z = -.20923162996768951f;
+    CHECK (birth.offset.z == (z * reciprocalEstimate (length)) * length);
+    CHECK (rng () == 3287308881u);
 }
 
 TEST_CASE ("particle size and alpha changes use two reciprocal estimates", "[particle][sizechange][alphachange]") {

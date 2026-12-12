@@ -64,6 +64,18 @@ TEST_CASE ("legacy particle color is byte normalized once with legacy precedence
     }
 }
 
+TEST_CASE ("particle color endpoints normalize each component before interpolation", "[particle][color][parser]") {
+    const auto object = parseParticle (JSON::parse (R"({"initializer":[
+        {"name":"colorrandom","min":"3 7 13","max":"111 159 255"}]})"));
+    const auto* particle = object->as<Particle> ();
+    REQUIRE (particle != nullptr);
+    REQUIRE (particle->initializers.size () == 1);
+    const auto* initializer = particle->initializers[0]->as<ColorRandomInitializer> ();
+    REQUIRE (initializer != nullptr);
+    CHECK (initializer->min->value->getVec3 () == glm::vec3 (3.0f / 255, 7.0f / 255, 13.0f / 255));
+    CHECK (initializer->max->value->getVec3 () == glm::vec3 (111.0f / 255, 159.0f / 255, 1.0f));
+}
+
 TEST_CASE ("normalized particle color keeps property and script bindings", "[particle][color][parser]") {
     Project project {};
     project.properties["tint"] = std::make_shared<PropertyColor> (PropertyData {"tint", "Tint"}, "0.2 0.4 0.6");

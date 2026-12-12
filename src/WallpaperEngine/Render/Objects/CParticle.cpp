@@ -10,6 +10,7 @@
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Maths.h"
 #include "WallpaperEngine/Render/Utils/NoiseUtils.h"
+#include "WallpaperEngine/Render/Utils/Rotation.h"
 
 #include <GL/glew.h>
 #include <algorithm>
@@ -2005,8 +2006,9 @@ ParticleSphereSample WallpaperEngine::Render::Objects::sampleParticleSphere (
     const float axial = WallpaperEngine::Maths::randomFloat (rng, low, 1.0f);
     const float radius = particleRadiusFraction (draw ());
     const float radial = radius * std::sqrt (1.0f - axial * axial);
-    glm::vec3 sample = glm::vec3 (radius * axial, std::sin (angle) * radial, std::cos (angle) * radial)
-        * emitter.directions;
+    // Native sphere azimuth uses the same scalar sine and cosine as layer rotations.
+    const auto [sine, cosine] = rotationSinCos (angle);
+    glm::vec3 sample = glm::vec3 (radius * axial, sine * radial, cosine * radial) * emitter.directions;
     const float length = std::sqrt (squared (sample));
     if (length > 0.0f) sample *= particleReciprocal (length);
     for (int axis = 0; axis < 3; ++axis) {
@@ -2899,6 +2901,21 @@ InitializerFunc CParticle::createRotationRandomInitializer (const RotationRandom
     };
 }
 
+glm::vec3 WallpaperEngine::Render::Objects::sampleParticleAngularVelocity (
+    std::mt19937& rng, glm::vec3 minimum, glm::vec3 maximum, const float exponent, const float speedScale
+) {
+    // Native updater 10 scales both endpoints before birth opcode 12 samples the range.
+    minimum *= speedScale;
+    maximum *= speedScale;
+    glm::vec3 result;
+    for (int axis = 0; axis < 3; ++axis) {
+	float t = WallpaperEngine::Maths::randomFloat (rng, 0.0f, 1.0f);
+	if (exponent != 1.0f) t = std::pow (t, exponent);
+	result[axis] = minimum[axis] + t * (maximum[axis] - minimum[axis]);
+    }
+    return result;
+}
+
 InitializerFunc CParticle::createAngularVelocityRandomInitializer (const AngularVelocityRandomInitializer& init) {
     m_hasAngularVelocity = true;
     DynamicValue* minValue = init.min->value.get ();
@@ -2907,23 +2924,10 @@ InitializerFunc CParticle::createAngularVelocityRandomInitializer (const Angular
     DynamicValue* speedOverride = getInstanceOverride ().speed->value.get ();
 
     return [this, minValue, maxValue, exponentValue, speedOverride] (ParticleInstance& p) {
-	glm::vec3 minVec = minValue->getVec3 ();
-	glm::vec3 maxVec = maxValue->getVec3 ();
-	float exponent = exponentValue->getFloat ();
-
-	// Apply exponent bias to random distribution
-	// exponent = 1: uniform distribution
-	// exponent -> 0: bias towards max
-	// exponent >= 2: bias towards min
-	glm::vec3 result;
-	for (int i = 0; i < 3; i++) {
-	    float t = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f);
-	    t = std::pow (t, exponent);
-	    result[i] = minVec[i] + t * (maxVec[i] - minVec[i]);
-	}
-
 	const float speedMultiplier = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
-	p.angularVelocity += result * speedMultiplier;
+	p.angularVelocity += sampleParticleAngularVelocity (
+	    m_rng, minValue->getVec3 (), maxValue->getVec3 (), exponentValue->getFloat (), speedMultiplier
+	);
     };
 }
 
