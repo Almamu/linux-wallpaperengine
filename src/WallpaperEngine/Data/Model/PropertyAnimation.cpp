@@ -126,13 +126,55 @@ std::vector<PropertyAnimation::Event> PropertyAnimation::takeEvents (const doubl
     return result;
 }
 
+bool PropertyAnimation::automaticMirror () const {
+    return mode == "mirror" && playing && fps > 0.0f && length > 0.0f
+	&& rate == 1.0f && anchorTime == 0.0 && anchorFrame == 0.0;
+}
+
+void PropertyAnimation::advanceCurveClock (const double time) {
+    if (timelineParent != nullptr) {
+	timelineParent->advanceCurveClock (time);
+	return;
+    }
+    // Linked properties and multiple names may share this clock in one tick.
+    if (!automaticMirror () || time <= mirrorCursor.time) return;
+
+    // Native advances a float seconds cursor, reflecting the overshoot at
+    // either end. Folding the absolute frame instead changes blend rounding.
+    const float duration = length / fps;
+    const float delta = static_cast<float> (time - mirrorCursor.time);
+    mirrorCursor.time = time;
+    if (delta >= duration) {
+	// A late registration or long gap can span several turnarounds.
+	mirrorCursor.reverse = std::fmod (elapsedFrame (time), 2.0 * length) >= length;
+	mirrorCursor.seconds = frameAt (time) / fps;
+	return;
+    }
+    mirrorCursor.seconds += mirrorCursor.reverse ? -delta : delta;
+    if (mirrorCursor.reverse && mirrorCursor.seconds <= 0.0f) {
+	mirrorCursor.seconds = -std::fmod (mirrorCursor.seconds, duration);
+	mirrorCursor.reverse = false;
+    } else if (!mirrorCursor.reverse && mirrorCursor.seconds >= duration) {
+	mirrorCursor.seconds = duration - std::fmod (mirrorCursor.seconds, duration);
+	mirrorCursor.reverse = true;
+    }
+}
+
 float PropertyAnimation::evaluateChannel (int channel, double time, float fallback) const {
     // The native property sampler blends whole-frame curve samples. Evaluating
     // the Bezier directly at fractional frames changes short authored loops.
-    const float frame = frameAt (time);
-    const float lower = std::floor (frame);
+    const auto& clock = playbackClock ();
+    float lower, blend;
+    if (clock.mirrorCursor.time == time && clock.automaticMirror ()) {
+	const float interval = 1.0f / clock.fps;
+	lower = std::floor (clock.mirrorCursor.seconds / interval);
+	blend = std::fmod (clock.mirrorCursor.seconds, interval) / interval;
+    } else {
+	const float frame = frameAt (time);
+	lower = std::floor (frame);
+	blend = frame - lower;
+    }
     const float value = evaluateFrame (channel, lower, fallback);
-    const float blend = frame - lower;
     return blend == 0.0f ? value
 	: value * (1.0f - blend) + evaluateFrame (channel, lower + 1.0f, fallback) * blend;
 }

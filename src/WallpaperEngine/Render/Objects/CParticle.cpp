@@ -4638,11 +4638,6 @@ void CParticle::setupParticleUniforms (Effects::CPass& pass) {
     pass.addUniform ("g_EyePosition", &m_eyePosition);
     pass.addUniform ("g_RenderVar0", &m_renderVar0);
     pass.addUniform ("g_RenderVar1", &m_renderVar1);
-
-    // REFRACT: set g_RefractAmount (shader default 0.05, may not be applied by CPass's parameter system)
-    if (m_hasRefract) {
-	pass.addUniform ("g_RefractAmount", &m_refractAmount);
-    }
 }
 
 void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendererIndex) {

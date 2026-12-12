@@ -55,6 +55,15 @@ struct PropertyAnimation {
 	return timelineParent != nullptr ? timelineParent->playbackClock () : *this;
     }
 
+    // Only the live curve sampler accumulates seconds. Scripts and marker
+    // crossings retain their unfolded timeline, including seeks and rate changes.
+    struct {
+	double time = 0.0;
+	float seconds = 0.0f;
+	bool reverse = false;
+    } mirrorCursor {};
+    void advanceCurveClock (double time);
+
     [[nodiscard]] double elapsedFrame (double time) const;
     [[nodiscard]] float frameAt (double time) const;
     [[nodiscard]] bool isPlaying (double time) const;
@@ -86,6 +95,7 @@ struct PropertyAnimation {
     [[nodiscard]] glm::vec3 evaluateVec3 (const glm::vec3& base, double time) const;
 
 private:
+    [[nodiscard]] bool automaticMirror () const;
     [[nodiscard]] float evaluateFrame (int channel, float frame, float fallback) const;
 };
 } // namespace WallpaperEngine::Data::Model

@@ -603,6 +603,24 @@ TEST_CASE ("Property opacity uses the baked keyframe curve at a thunder pulse") 
 	.relative = false,
     };
     CHECK (opacity.evaluateFloat (0, 1.3961) == Catch::Approx (0.78632891f).margin (0.0000005f));
+
+    // Same native shader on consecutive mirror cycles at the recorded tick cadence.
+    opacity.mode = "mirror";
+    PropertyAnimation linked = opacity;
+    linked.timelineParent = &opacity;
+    double time = 0.0;
+    for (int n = 1; n <= 549; ++n) {
+	const float dt = n == 1 ? 0.0001f : n <= 16 ? 0.034f : n <= 30 ? 0.035f
+	    : (n - 1) % 30 < 20 ? 0.033f : 0.034f;
+	time += dt;
+	linked.advanceCurveClock (time);
+	opacity.advanceCurveClock (time);
+	if (n == 249) CHECK (opacity.evaluateFloat (0, time) == 0.7119140625f);
+    }
+    CHECK (opacity.evaluateFloat (0, time) == 0.7119125723838806f);
+    CHECK (linked.evaluateFloat (0, time) == opacity.evaluateFloat (0, time));
+    linked.setFrame (0.0f, time);
+    CHECK (opacity.evaluateFloat (0, time) == 1.0f);
 }
 
 TEST_CASE ("Short property rotations interpolate whole-frame curve samples") {

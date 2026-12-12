@@ -597,7 +597,6 @@ private:
 
     // Material shader constants
     float m_overbright { 1.0f };
-    float m_refractAmount { 0.05f }; // Default from shader annotation
 
     // Renderer configuration
     bool m_useTrailRenderer { false };

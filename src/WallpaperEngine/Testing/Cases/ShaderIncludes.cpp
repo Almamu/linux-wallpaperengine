@@ -1934,7 +1934,7 @@ TEST_CASE ("orthographic particle projection preserves native dot products acros
     }
 }
 
-TEST_CASE ("refractive trail tangents reflect both off-diagonal entries only in 2D", "[shader][particle]") {
+TEST_CASE ("refractive sprites and trails reflect both off-diagonal entries only in 2D", "[shader][particle]") {
     const auto assets = shaderAssets ("");
     const ShaderConstantMap constants;
     const TextureMap textures;
@@ -1947,7 +1947,7 @@ TEST_CASE ("refractive trail tangents reflect both off-diagonal entries only in 
             ShaderUnit vertex (GLSLContext::UnitType_Vertex, name, source, *assets, constants, textures, textures,
                 combos, overrides);
             const auto& result = vertex.compile ();
-            const auto flip = result.find ("#if TRAILRENDERER && REFRACT\n\tv_ScreenTangents.yz = -v_ScreenTangents.yz;");
+            const auto flip = result.find ("#if REFRACT\n\tv_ScreenTangents.yz = -v_ScreenTangents.yz;");
             CHECK ((flip != std::string::npos) == (ortho && std::string_view (name) == "genericparticle"));
         }
     }

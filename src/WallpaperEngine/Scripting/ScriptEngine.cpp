@@ -1300,6 +1300,7 @@ void ScriptEngine::tick () {
     for (auto* object : animatedObjects) object->prepareAnimationEvents ();
     for (auto* object : animatedObjects) {
 	for (const auto& [name, animation] : object->getAnimations ()) {
+	    animation->advanceCurveClock (m_scene.getElapsedTime ());
 	    for (const auto& event : animation->takeEvents (m_scene.getElapsedTime ())) {
 		std::string scope;
 		for (const auto& [propertyName, property] : object->getProperties ()) {
