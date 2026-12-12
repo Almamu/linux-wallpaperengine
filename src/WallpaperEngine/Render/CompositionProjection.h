@@ -13,15 +13,16 @@ struct CompositionProjection {
 };
 
 /**
- * Project one authored 2D quad into the scene, then invert its screen-space
- * basis. Child draws retain their scene depth and their subpixel coordinates.
+ * Use the projected center and half axes directly. Reconstructing them from
+ * rounded corners can change the texture sample on a large composition.
+ * Keep depth unchanged when projecting children into the group.
  */
 inline std::optional<CompositionProjection> compositionProjection (
-    glm::vec2 lowerLeft, glm::vec2 lowerRight, glm::vec2 upperLeft
+    const glm::mat4& clipFromLayer, glm::vec2 size
 ) {
-    const glm::vec2 x = (lowerRight - lowerLeft) * 0.5f;
-    const glm::vec2 y = (upperLeft - lowerLeft) * 0.5f;
-    const glm::vec2 center = lowerLeft + x + y;
+    const glm::vec2 x = glm::vec2 (clipFromLayer[0]) * (0.5f * size.x);
+    const glm::vec2 y = glm::vec2 (clipFromLayer[1]) * (-0.5f * size.y);
+    const glm::vec2 center = clipFromLayer[3];
     const float determinant = x.x * y.y - y.x * x.y;
     if (!std::isfinite (determinant) || !std::isfinite (center.x) || !std::isfinite (center.y)
         || std::abs (determinant) < 1e-10f) {

@@ -2511,20 +2511,23 @@ const glm::mat4* CScene::getCompositionRenderProjection (const CFBO& target) con
 
 void CScene::copyCompositionBackground (const CFBO& source, const CFBO& target, const glm::mat4& sceneFromGroup) {
     if (m_compositionCopyProgram == GL_NONE) {
+        // The native quad interpolates scene coordinates across this diagonal
+        // and converts to UVs per fragment. A single triangle rounds differently.
         constexpr auto vertex = R"(#version 330
 uniform mat4 sceneFromGroup;
-out vec2 uv;
+out vec2 scenePosition;
 void main() {
-    const vec2 position[3] = vec2[](vec2(-1,-1), vec2(3,-1), vec2(-1,3));
+    const vec2 position[6] = vec2[](vec2(-1,-1), vec2(-1,1), vec2(1,-1),
+                                  vec2(1,-1), vec2(-1,1), vec2(1,1));
     gl_Position = vec4(position[gl_VertexID], 0.0, 1.0);
-    uv = (sceneFromGroup * gl_Position).xy * 0.5 + 0.5;
+    scenePosition = (sceneFromGroup * gl_Position).xy;
 }
 )";
         constexpr auto fragment = R"(#version 330
 uniform sampler2D sourceColor;
-in vec2 uv;
+in vec2 scenePosition;
 out vec4 color;
-void main() { color = texture(sourceColor, uv); }
+void main() { color = texture(sourceColor, scenePosition * 0.5 + 0.5); }
 )";
         m_compositionCopyProgram = getContext ().getShaderProgramCache ().createProgram (vertex, fragment);
     }
@@ -2542,7 +2545,7 @@ void main() { color = texture(sourceColor, uv); }
     glUniformMatrix4fv (glGetUniformLocation (m_compositionCopyProgram, "sceneFromGroup"), 1, GL_FALSE,
         glm::value_ptr (sceneFromGroup));
     glBindVertexArray (this->m_vaoBuffer);
-    glDrawArrays (GL_TRIANGLES, 0, 3);
+    glDrawArrays (GL_TRIANGLES, 0, 6);
 }
 
 bool CScene::isRenderingToComposition () const { return this->m_compositionRenderTarget != nullptr; }

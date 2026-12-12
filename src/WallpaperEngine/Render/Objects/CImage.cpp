@@ -46,6 +46,12 @@ const glm::vec4 neutralCompositeColor (1.0f);
 const glm::mat3 identityNormal (1.0f);
 constexpr float imageQuadInset = 0.15f;
 
+glm::mat4 compositionCanvasTransform (const Render::Wallpapers::CScene& scene, glm::vec2 parallax) {
+    return glm::scale (glm::translate (glm::mat4 (1.0f),
+        { -scene.getWidth () * 0.5f + parallax.x, scene.getHeight () * 0.5f + parallax.y, 0.0f }),
+        { 1.0f, -1.0f, 1.0f });
+}
+
 bool usesLegacyAnimationUvs (const Render::TextureProvider& texture) {
     const auto* compiled = dynamic_cast<const Render::CTexture*> (&texture);
     if (compiled == nullptr || !compiled->isAnimated ()) return false;
@@ -3361,10 +3367,7 @@ void CImage::updateScreenSpacePosition () {
         && !m_image.perspective->value->getBool () && bakedSpan.x != 0.0f && bakedSpan.y != 0.0f) {
         // The ordinary quad already bakes the resolved XY scale and translation.
         // Recover local vertices before applying the full authored hierarchy.
-        const glm::vec2 parallax = this->resolveParallaxOffset ();
-        const auto authoringToRender = glm::scale (glm::translate (glm::mat4 (1.0f),
-            { -scene.getWidth () * 0.5f + parallax.x, scene.getHeight () * 0.5f + parallax.y, 0.0f }),
-            { 1.0f, -1.0f, 1.0f });
+        const auto authoringToRender = compositionCanvasTransform (scene, resolveParallaxOffset ());
         const glm::vec2 compensation = m_size * glm::vec2 (1.0f, -1.0f) / bakedSpan;
         const auto localFromBaked = glm::translate (glm::scale (glm::mat4 (1.0f),
             glm::vec3 (compensation, 1.0f)), -m_sceneCenter);
@@ -3454,16 +3457,13 @@ std::optional<CompositionProjection> CImage::prepareCompositionCapture (bool sce
         return std::nullopt;
     }
 
-    m_localCompositionCapture = true;
-    updateScreenSpacePosition ();
-    const auto& projection = m_modelViewProjectionScreen;
-    const auto corner = [&projection] (float x, float y) {
-        const glm::vec4 clip = projection * glm::vec4 (x, y, 0.0f, 1.0f);
-        return glm::vec2 (clip) / clip.w;
-    };
-    const auto capture = compositionProjection (
-        corner (m_pos.x, m_pos.w), corner (m_pos.z, m_pos.w), corner (m_pos.x, m_pos.y)
-    );
+    // Project the authored quad before baking its scale and translation into
+    // the presentation vertices. This path is strictly orthographic.
+    updateGeometryBuffers ();
+    const auto& camera = scene.getCamera ();
+    const auto clipFromCanvas = camera.getProjection () * camera.getLookAt ()
+        * compositionCanvasTransform (scene, resolveParallaxOffset ());
+    const auto capture = compositionProjection (clipFromCanvas * resolveLayerModelMatrix (), m_size);
     m_localCompositionCapture = capture.has_value ();
     return capture;
 }
