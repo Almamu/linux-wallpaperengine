@@ -44,6 +44,10 @@ struct ParticleSphereSample {
     std::mt19937& rng, const ParticleEmitter& emitter, const glm::mat3& orientation, float speedScale
 );
 
+[[nodiscard]] glm::vec3 sampleParticleTurbulentVelocity (
+    std::mt19937& rng, const TurbulentVelocityRandomInitializer& init, float ownerTime, float rate, float speedScale
+);
+
 constexpr uint32_t DEFAULT_MAX_PARTICLES = 1000;
 
 [[nodiscard]] float advanceParticleRenderTime (
@@ -254,6 +258,10 @@ struct ControlPointData {
 
 glm::vec3 particleInstanceColor (const UserSetting& color, double time, bool initialized);
 
+float calculateParticleSizeFactor (float minimum, float maximum, float exponent, float fraction, float scale);
+float calculateParticleChangeMultiplier (
+    const ParticleInstance& particle, float startTime, float endTime, float startValue, float endValue
+);
 float calculateParticleAlphaFade (float life, float fadeIn, float fadeOut);
 
 void initializeParticleAlphaRandom (

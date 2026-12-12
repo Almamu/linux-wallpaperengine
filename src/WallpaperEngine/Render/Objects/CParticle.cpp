@@ -2734,6 +2734,16 @@ InitializerFunc CParticle::createColorRandomInitializer (const ColorRandomInitia
     };
 }
 
+float WallpaperEngine::Render::Objects::calculateParticleSizeFactor (
+    float minimum, float maximum, float exponent, float fraction, float scale
+) {
+    // Native scales each endpoint before forming the random range.
+    const float low = minimum * scale;
+    const float high = maximum * scale;
+    if (exponent != 1.0f) fraction = std::pow (fraction, exponent);
+    return low + fraction * (high - low);
+}
+
 InitializerFunc CParticle::createSizeRandomInitializer (const SizeRandomInitializer& init) {
     const bool perspective = getScene ().getScene ().camera.projection.isPerspective;
     DynamicValue* minValue = init.min ? init.min->value.get () : nullptr;
@@ -2742,16 +2752,12 @@ InitializerFunc CParticle::createSizeRandomInitializer (const SizeRandomInitiali
     DynamicValue* sizeOverride = getInstanceOverride ().size->value.get ();
 
     return [this, minValue, maxValue, exponentValue, sizeOverride, perspective] (ParticleInstance& p) {
-	float t = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f);
-	float exponent = exponentValue->getFloat ();
+	const float t = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f);
 	const float min = minValue ? minValue->getFloat () : (perspective ? 0.001f : 5.0f);
 	const float max = maxValue ? maxValue->getFloat () : (perspective ? 1.0f : 50.0f);
-
-	// Apply exponent for non-linear distribution
-	float adjustedT = std::pow (t, exponent);
 	const float sizeMultiplier = (m_particle.flags & 128) != 0 ? 1.0f : sizeOverride->getFloat ();
 	// Each initializer multiplies the retained half-size, starting at .5.
-	p.size *= (min + adjustedT * (max - min)) * sizeMultiplier;
+	p.size *= calculateParticleSizeFactor (min, max, exponentValue->getFloat (), t, sizeMultiplier);
 	p.initial.size = p.size;
     };
 }
@@ -2906,33 +2912,28 @@ InitializerFunc CParticle::createPositionOffsetRandomInitializer (const Position
     };
 }
 
-InitializerFunc CParticle::createTurbulentVelocityRandomInitializer (const TurbulentVelocityRandomInitializer& init) {
-    DynamicValue* speedMin = init.speedMin->value.get ();
-    DynamicValue* speedMax = init.speedMax->value.get ();
-    DynamicValue* offsetVal = init.offset->value.get ();
-    DynamicValue* scaleVal = init.scale->value.get ();
-    DynamicValue* forwardVal = init.forward->value.get ();
-    DynamicValue* timeScaleVal = init.timeScale->value.get ();
-    DynamicValue* phaseMinVal = init.phaseMin->value.get ();
-    DynamicValue* phaseMaxVal = init.phaseMax->value.get ();
-    DynamicValue* rightVal = init.right->value.get ();
-    DynamicValue* speedOverride = getInstanceOverride ().speed->value.get ();
+glm::vec3 WallpaperEngine::Render::Objects::sampleParticleTurbulentVelocity (
+    std::mt19937& rng, const TurbulentVelocityRandomInitializer& init, float ownerTime, float rate, float speedScale
+) {
+    // Opcode 9 draws phase first. The instance updater scales both speed endpoints before interpolation.
+    const float phase = Maths::randomFloat (rng, init.phaseMin->value->getFloat (), init.phaseMax->value->getFloat ());
+    const float speed = Maths::randomFloat (
+        rng, init.speedMin->value->getFloat () * speedScale, init.speedMax->value->getFloat () * speedScale
+    );
+    const float sample = (ownerTime + phase) * (init.timeScale->value->getFloat () * rate);
+    const float angle = simplexNoise1D (sample) * glm::pi<float> () * init.scale->value->getFloat ()
+        + init.offset->value->getFloat ();
+    const glm::vec3 direction = glm::mat3 (glm::rotate (glm::mat4 (1.0f), angle, init.right->value->getVec3 ()))
+        * init.forward->value->getVec3 ();
+    // Preserve the authored forward magnitude and reflect Y only after rotation.
+    return direction * glm::vec3 (1.0f, -1.0f, 1.0f) * speed;
+}
 
-    return [this, speedMin, speedMax, offsetVal, scaleVal, forwardVal, timeScaleVal, phaseMinVal, phaseMaxVal, rightVal,
-	    speedOverride] (ParticleInstance& p) {
-	// Native opcode 9 rotates the authored forward vector with scalar time
-	// noise. Sampling spatial curl made adjacent ribbon births point apart.
-	const float phase = WallpaperEngine::Maths::randomFloat (m_rng, phaseMinVal->getFloat (), phaseMaxVal->getFloat ());
-	const float speed = WallpaperEngine::Maths::randomFloat (m_rng, speedMin->getFloat (), speedMax->getFloat ());
-	const float timeScale = timeScaleVal->getFloat () * m_turbulenceRate;
-	const float sample = (getScene ().getTime () + phase) * timeScale;
-	const float angle = glm::pi<float> () * scaleVal->getFloat () * simplexNoise1D (sample) + offsetVal->getFloat ();
-	const glm::vec3 direction = glm::mat3 (glm::rotate (glm::mat4 (1.0f), angle, rightVal->getVec3 ()))
-	    * forwardVal->getVec3 ();
+InitializerFunc CParticle::createTurbulentVelocityRandomInitializer (const TurbulentVelocityRandomInitializer& init) {
+    DynamicValue* speedOverride = getInstanceOverride ().speed->value.get ();
+    return [this, &init, speedOverride] (ParticleInstance& p) {
 	const float speedMultiplier = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
-	// Preserve authored forward magnitude; convert to simulation coordinates
-	// only after rotation in Wallpaper Engine's coordinate system.
-	p.velocity += direction * glm::vec3 (1.0f, -1.0f, 1.0f) * speed * speedMultiplier;
+	p.velocity += sampleParticleTurbulentVelocity (m_rng, init, getScene ().getTime (), m_turbulenceRate, speedMultiplier);
     };
 }
 
@@ -3051,19 +3052,22 @@ CParticle::createMapSequenceAroundControlPointInitializer (const MapSequenceArou
 
 // ========== OPERATORS ==========
 
-static float particleOperatorBlend (const float lifetimePosition, glm::vec4 blendTimes) {
+static std::optional<float> particleOperatorBlendWeight (const float lifetimePosition, glm::vec4 blendTimes) {
     // Native 1401c2a40 expands coincident endpoints and selects the blended
     // opcode only when its lifetime envelope has a meaningful duration.
     blendTimes.x = std::min (blendTimes.x, blendTimes.y - 0.0001f);
     blendTimes.w = std::max (blendTimes.w, blendTimes.z + 0.0001f);
-    float weight = 1.0f;
     if ((blendTimes.y > 0.01f || blendTimes.z < 0.99f)
 	&& (blendTimes.z - blendTimes.y > 0.01f || blendTimes.y - blendTimes.x > 0.01f
 	    || blendTimes.w - blendTimes.z > 0.01f)) {
-	weight = std::clamp ((lifetimePosition - blendTimes.x) / (blendTimes.y - blendTimes.x), 0.0f, 1.0f)
+	return std::clamp ((lifetimePosition - blendTimes.x) / (blendTimes.y - blendTimes.x), 0.0f, 1.0f)
 	    * std::clamp ((blendTimes.w - lifetimePosition) / (blendTimes.w - blendTimes.z), 0.0f, 1.0f);
     }
-    return weight;
+    return std::nullopt;
+}
+
+static float particleOperatorBlend (const float lifetimePosition, const glm::vec4 blendTimes) {
+    return particleOperatorBlendWeight (lifetimePosition, blendTimes).value_or (1.0f);
 }
 
 glm::vec3 WallpaperEngine::Render::Objects::calculateParticleVelocityCap (
@@ -3827,6 +3831,16 @@ OperatorFunc CParticle::createAlphaFadeOperator (const AlphaFadeOperator& op) {
 	};
 }
 
+float WallpaperEngine::Render::Objects::calculateParticleChangeMultiplier (
+    const ParticleInstance& particle, float startTime, float endTime, float startValue, float endValue
+) {
+    const float life = particle.age * particleReciprocal (particle.lifetime);
+    const float fraction = (life - startTime) * particleReciprocal (endTime - startTime);
+    // MINPS selects 1 for NaN at a zero-length interval's exact boundary.
+    const float t = std::max (0.0f, std::min (1.0f, fraction));
+    return startValue + t * (endValue - startValue);
+}
+
 OperatorFunc CParticle::createSizeChangeOperator (const SizeChangeOperator& op) {
     DynamicValue* startTimeValue = op.startTime->value.get ();
     DynamicValue* endTimeValue = op.endTime->value.get ();
@@ -3850,9 +3864,7 @@ OperatorFunc CParticle::createSizeChangeOperator (const SizeChangeOperator& op) 
 		    continue;
 		}
 
-		float life = p.getLifetimePos ();
-		float multiplier = WallpaperEngine::Maths::fadeValue (life, startTime, endTime, startValue, endValue);
-		p.size *= multiplier;
+		p.size *= calculateParticleChangeMultiplier (p, startTime, endTime, startValue, endValue);
 	    }
 	};
 }
@@ -3879,9 +3891,7 @@ OperatorFunc CParticle::createAlphaChangeOperator (const AlphaChangeOperator& op
 		    continue;
 		}
 
-		float life = p.getLifetimePos ();
-		float multiplier = WallpaperEngine::Maths::fadeValue (life, startTime, endTime, startValue, endValue);
-		p.alpha *= multiplier;
+		p.alpha *= calculateParticleChangeMultiplier (p, startTime, endTime, startValue, endValue);
 	    }
 	};
 }
@@ -3985,8 +3995,8 @@ OperatorFunc CParticle::createTurbulenceOperator (const TurbulenceOperator& op) 
 	    );
 	    // Native keeps the scalar field's magnitude and signed speed; it neither
 	    // takes a curl nor normalizes the three cyclic samples.
-	    force *= mask * turbSpeed;
-	    p.velocity += force * forceDt * particleOperatorBlend (p.getLifetimePos (), blendTimes);
+	    const float weight = particleOperatorBlend (p.getLifetimePos (), blendTimes);
+	    p.velocity += force * (mask * forceDt) * (turbSpeed * weight);
 	}
     };
 }
@@ -4188,13 +4198,15 @@ float WallpaperEngine::Render::Objects::calculateParticleOscillationMultiplier (
     // Native opcodes 8/30 (alpha) and 9/31 (size) use the same particle random fraction for frequency,
     // phase and amplitude. Phase offsets age before multiplication by frequency.
     const float random = particle.oscillationRandom;
-    const float frequency = glm::mix (frequencyRange.x, frequencyRange.y, random);
-    const float phase = glm::mix (phaseRange.x, phaseRange.y, random);
+    const float frequency = frequencyRange.x + random * (frequencyRange.y - frequencyRange.x);
+    const float phase = phaseRange.x + random * (phaseRange.y - phaseRange.x);
     const float minimum = scaleRange.x;
     const float amplitude = (scaleRange.y - minimum) * random;
     const float multiplier = minimum + amplitude * 0.5f * (1.0f + std::sin ((particle.age + phase) * frequency));
-    const float weight = particleOperatorBlend (particle.getLifetimePos (), blendTimes);
-    return 1.0f + (multiplier - 1.0f) * weight;
+    // Unblended opcodes multiply directly, avoiding the rounding in 1 + (multiplier - 1).
+    const auto weight = particleOperatorBlendWeight (particle.getLifetimePos (), blendTimes);
+    if (!weight) return multiplier;
+    return 1.0f + (multiplier - 1.0f) * weight.value ();
 }
 
 OperatorFunc CParticle::createOscillateAlphaOperator (const OscillateAlphaOperator& op) {

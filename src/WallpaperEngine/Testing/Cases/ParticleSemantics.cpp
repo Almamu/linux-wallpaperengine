@@ -10,6 +10,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
+#if defined(__SSE__)
+#include <xmmintrin.h>
+#endif
 #include <glm/gtc/matrix_transform.hpp>
 #include "WallpaperEngine/Data/Parsers/ObjectParser.h"
 #include "WallpaperEngine/Data/Parsers/WallpaperParser.h"
@@ -193,6 +196,39 @@ TEST_CASE ("particle alpha applies the exponent to a single random fraction", "[
     }
 }
 
+TEST_CASE ("particle size scales endpoints before interpolation", "[particle][sizerandom]") {
+    using WallpaperEngine::Render::Objects::calculateParticleSizeFactor;
+    // Ember sprite 25 at picture 15 is still before its size-change ramp.
+    CHECK (.5f * calculateParticleSizeFactor (20, 50, 1, .9904465675354004f, .73f) == 18.145389556884766f);
+    CHECK (calculateParticleSizeFactor (2, 6, 2, .5f, 2) == 6.0f);
+}
+
+TEST_CASE ("particle size and alpha changes use two reciprocal estimates", "[particle][sizechange][alphachange]") {
+    using WallpaperEngine::Render::Objects::calculateParticleChangeMultiplier;
+    const auto reciprocal = [] (float value) {
+#if defined(__SSE__)
+        return _mm_cvtss_f32 (_mm_rcp_ss (_mm_set_ss (value)));
+#else
+        return 1.0f / value;
+#endif
+    };
+    // Ember sprite 2 at picture 15. Reciprocal estimates vary across CPUs.
+    ParticleInstance p;
+    p.age = 3.0094833374023438f;
+    p.lifetime = 3.2666735649108887f;
+    const float t = (p.age * reciprocal (p.lifetime) - .5f) * reciprocal (.5f);
+    const float size = 8.18359088897705f;
+    CHECK (size * calculateParticleChangeMultiplier (p, .5f, 1, .73f, 0)
+           == Catch::Approx (size * (.73f - t * .73f)).margin (2e-6f));
+
+    p.age = 0;
+    CHECK (calculateParticleChangeMultiplier (p, 0, 0, 1, 0) == 0.0f);
+    CHECK (calculateParticleChangeMultiplier (p, 1, 1, 1, 0) == 1.0f);
+    p.age = .5f;
+    p.lifetime = 1;
+    CHECK (calculateParticleChangeMultiplier (p, 1, 0, 2, 4) == Catch::Approx (3.0f).margin (.002f));
+}
+
 TEST_CASE ("particle size bounds distinguish omissions from authored values", "[particle][size-defaults]") {
     using namespace WallpaperEngine::Data::Model;
     Project project {};
@@ -239,6 +275,26 @@ TEST_CASE ("particle start time retains signed fractional seconds", "[particle][
         CAPTURE (authored);
         CHECK (particle->startTime == expected);
     }
+}
+
+TEST_CASE ("turbulent velocity rounds the angle and scaled speed range before rotation", "[particle][noise]") {
+    WallpaperEngine::Data::Model::Project project {};
+    const auto object = WallpaperEngine::Data::Parsers::ObjectParser::parse (
+        WallpaperEngine::Data::JSON::JSON::parse (R"({"id":1,"particle":{"initializer":[
+            {"name":"turbulentvelocityrandom","phasemax":0,"scale":0.7,"offset":-0.9619625210762024}
+        ]}})"), project
+    );
+    const auto* particle = object->as<Particle> ();
+    REQUIRE (particle != nullptr);
+    REQUIRE (particle->initializers.size () == 1);
+    const auto* init = particle->initializers.front ()->as<TurbulentVelocityRandomInitializer> ();
+    REQUIRE (init != nullptr);
+    std::mt19937 rng (5489);
+    const auto velocity = WallpaperEngine::Render::Objects::sampleParticleTurbulentVelocity (rng, *init, .5f, 1, .84f);
+    // Offset cancels the rounded (noise * pi) * scale. Word two samples the scaled range [84, 210].
+    CHECK (velocity.x == 0.0f);
+    CHECK (velocity.y == -0x1.9447c8p+6f);
+    CHECK (rng () == 3890346734u);
 }
 
 TEST_CASE ("turbulent velocity uses the native scalar time field", "[particle][noise]") {
@@ -815,6 +871,27 @@ TEST_CASE ("alpha oscillation shares one random fraction and multiplies the inco
     CHECK (p.alpha * calculateParticleOscillationMultiplier (p, {2, 4}, {.1f, .5f}, {.2f, 1}, {0, 0, 1, 1}) == Catch::Approx (.16f));
     p.oscillationRandom = 1;
     CHECK (p.alpha * calculateParticleOscillationMultiplier (p, {2, 4}, {.1f, .5f}, {.2f, 1}, {0, 0, 1, 1}) == Catch::Approx (.46132026f));
+}
+
+TEST_CASE ("particle oscillators interpolate spans before applying the wave", "[particle][oscillatealpha][oscillatesize]") {
+    using WallpaperEngine::Render::Objects::calculateParticleOscillationMultiplier;
+    ParticleInstance p;
+    p.lifetime = 16.0f;
+    p.oscillationRandom = .9f;
+    const glm::vec4 fullLifetime (0, 0, 1, 1);
+    // 1 + .9 * (6 - 1) rounds to 5.5f. Weighting both endpoints rounds one ULP lower.
+    const float expected = .45f * (1.0f + std::sin (44.0f));
+    p.age = 8.0f;
+    CHECK (calculateParticleOscillationMultiplier (p, {1, 6}, {0, 0}, {0, 1}, fullLifetime)
+           == Catch::Approx (expected).epsilon (1e-6f));
+    p.age = 0.0f;
+    CHECK (calculateParticleOscillationMultiplier (p, {8, 8}, {1, 6}, {0, 1}, fullLifetime)
+           == Catch::Approx (expected).epsilon (1e-6f));
+
+    // A direct multiplier retains the exact authored minimum.
+    p.oscillationRandom = 0.0f;
+    CHECK (calculateParticleOscillationMultiplier (p, {1, 6}, {0, 0}, {.2f, 1}, fullLifetime) == .2f);
+    CHECK (calculateParticleOscillationMultiplier (p, {1, 6}, {0, 0}, {.2f, 1}, {0, .5f, 1, 1}) == 1.0f);
 }
 
 TEST_CASE ("particles retain the fractal position-offset initializer", "[particle][positionoffset]") {
