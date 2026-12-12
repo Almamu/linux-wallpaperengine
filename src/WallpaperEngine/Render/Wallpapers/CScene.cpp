@@ -158,7 +158,14 @@ CScene::CScene (
 	}
     }
 
-    this->m_parallaxDisplacement = { 0, 0 };
+    // The orthographic parallax cursor starts two canvas pixels past center.
+    // Its first updates converge on the pointer, even with no mouse movement.
+    if (!isPerspective && width > 0.0f && height > 0.0f) {
+        const glm::vec2 extent (width, height);
+        constexpr float initialOffset = 2.0f;
+        this->m_parallaxDisplacement = extent * 0.5f + initialOffset;
+        this->m_cameraParallaxDisplacement = initialOffset / (extent * PARALLAX_TRANSLATION_SPAN);
+    }
 
     if (isPerspective) {
 	this->m_camera->setPerspectiveProjection (
@@ -1059,17 +1066,21 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	    this->m_cameraParallaxDisplacement, centeredCameraMouse * influence, alpha
 	);
 
-	// Shader parallax follows the framed scene UVs. The vertical UV is flipped
-	// relative to the camera convention used above.
-	const glm::vec2 centeredMouse = {
-	    this->m_mousePosition.x * 2.0f - 1.0f,
-	    1.0f - this->m_mousePosition.y * 2.0f,
-	};
-	this->m_parallaxDisplacement = glm::mix (this->m_parallaxDisplacement, centeredMouse * influence, alpha);
-	// Shader-driven parallax effects consume the influenced mouse position directly.
-	// cameraparallaxamount belongs only to whole-layer camera translation; multiplying the
-	// shader input by it suppresses depth-map-only scenes whose camera amount is zero.
-	this->m_parallaxPosition = calculateShaderParallaxPosition (this->m_parallaxDisplacement);
+	// Keep the shader cursor in canvas units while smoothing. Its input is
+	// the framed scene UV, independent of cropped-axis camera travel.
+	const glm::vec2 extent (m_camera->getWidth (), m_camera->getHeight ());
+	if (m_camera->isOrthogonal () && extent.x > 0.0f && extent.y > 0.0f) {
+	    const glm::vec2 pointer (m_mousePosition.x, 1.0f - m_mousePosition.y);
+	    const glm::vec2 target = (extent * 0.5f) * (1.0f - influence)
+	        + (extent * glm::clamp (pointer, 0.0f, 1.0f)) * influence;
+	    if (delay <= 0.0f) m_parallaxDisplacement = target;
+	    else m_parallaxDisplacement += (target - m_parallaxDisplacement) * alpha;
+	    m_parallaxPosition = glm::clamp (m_parallaxDisplacement / extent, 0.0f, 1.0f);
+	} else {
+	    const glm::vec2 centeredMouse (m_mousePosition.x * 2.0f - 1.0f, 1.0f - m_mousePosition.y * 2.0f);
+	    m_parallaxDisplacement = glm::mix (m_parallaxDisplacement, centeredMouse * influence, alpha);
+	    m_parallaxPosition = calculateShaderParallaxPosition (m_parallaxDisplacement);
+	}
     }
 
     // Scripts observe the previous automatic slot; draws use this update's slot.
