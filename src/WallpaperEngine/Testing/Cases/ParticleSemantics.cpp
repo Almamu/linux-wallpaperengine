@@ -130,6 +130,30 @@ TEST_CASE ("spark lifetimes retain the authored native exponent", "[particle][li
     }
 }
 
+TEST_CASE ("particle colors use complete RGB timelines after prewarm", "[particle][color][timeline]") {
+    using WallpaperEngine::Render::Objects::particleInstanceColor;
+    WallpaperEngine::Data::Model::Project project {};
+    const auto object = WallpaperEngine::Data::Parsers::ObjectParser::parse (
+        WallpaperEngine::Data::JSON::JSON::parse (R"({"id":190,"particle":{},"instanceoverride":{
+            "colorn":{"value":"1 0 1","animation":{"options":{"length":29,"fps":2.9},
+                "c0":[{"frame":0,"value":1},{"frame":11,"value":0}],
+                "c1":[{"frame":0,"value":0},{"frame":11,"value":1}],
+                "c2":[{"frame":0,"value":0.75},{"frame":11,"value":1}]}}}})"), project
+    );
+    const auto* particle = object->as<Particle> ();
+    REQUIRE (particle != nullptr);
+    const auto& color = *particle->instanceOverride.colorn;
+    REQUIRE (color.animation);
+    CHECK (particleInstanceColor (color, 0, false) == glm::vec3 (1, 0, 1));
+    CHECK (particleInstanceColor (color, 0, true) == glm::vec3 (1, 0, .75f));
+    CHECK (particleInstanceColor (color, 4, true) == glm::vec3 (0, 1, 1));
+    color.animation->channels[3] = color.animation->channels.at (2);
+    CHECK (particleInstanceColor (color, 4, true) == glm::vec3 (1, 0, 1));
+    color.animation->channels.erase (3);
+    color.animation->channels.erase (2);
+    CHECK (particleInstanceColor (color, 4, true) == glm::vec3 (1, 0, 1));
+}
+
 TEST_CASE ("particle alpha fade combines overlapping native masks", "[particle][alphafade]") {
     using WallpaperEngine::Render::Objects::calculateParticleAlphaFade;
     CHECK (calculateParticleAlphaFade (0.0f, 0.0f, 1.0f) == 1.0f);

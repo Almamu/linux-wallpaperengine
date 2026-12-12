@@ -270,6 +270,15 @@ glm::mat3 WallpaperEngine::Render::Objects::calculateBillboardParticleOrientatio
     };
 }
 
+static bool hasParticleTimeline (const UserSetting& setting, int channels) {
+    if (!setting.animation || setting.animation->channels.size () != static_cast<size_t> (channels)) return false;
+    for (int channel = 0; channel < channels; ++channel) {
+        const auto curve = setting.animation->channels.find (channel);
+        if (curve == setting.animation->channels.end () || curve->second.empty ()) return false;
+    }
+    return true;
+}
+
 CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle, CParticle* parent) :
     CObject (scene, particle), CRenderable (scene, particle, *particle.material->material),
     ScriptableObject (scene, particle), m_particle (particle), m_particleParent (parent),
@@ -292,14 +301,7 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle, CPart
 		if (source != DynamicValue::UpdateSource::Initialization) m_instanceParametersDirty = true;
 	    }
 	)));
-	if (setting.animation != nullptr) {
-	    bool complete = true;
-	    for (int channel = 0; channel < channels; ++channel) {
-		const auto curve = setting.animation->channels.find (channel);
-		complete &= curve != setting.animation->channels.end () && !curve->second.empty ();
-	    }
-	    m_instanceParameterTimelines |= complete;
-	}
+	m_instanceParameterTimelines |= hasParticleTimeline (setting, channels);
     };
     // These native setters dirty common parameters even for equal values.
     // Rate alone does not. Paused complete timelines still invoke the setter.
@@ -662,10 +664,20 @@ void CParticle::updateInstanceColor (const bool allowColorOverride, const glm::v
     }
 }
 
+glm::vec3 WallpaperEngine::Render::Objects::particleInstanceColor (
+    const UserSetting& color, double time, bool initialized
+) {
+    // Prewarm uses the stored value. Only a complete RGB track drives the live setter.
+    if (!initialized || !hasParticleTimeline (color, 3)) return color.value->getVec3 ();
+    return color.evaluateVec3 (time);
+}
+
 void CParticle::updateInstanceParameters (const bool allowColorOverride) {
     const auto& settings = getInstanceOverride ();
     m_turbulenceRate = settings.rate->value->getFloat ();
-    updateInstanceColor (allowColorOverride, settings.colorn->value->getVec3 ());
+    // Common parameters for births are sampled at the start of this simulation step.
+    const double time = getScene ().getElapsedTime () - getScene ().getDeltaTime ();
+    updateInstanceColor (allowColorOverride, particleInstanceColor (*settings.colorn, time, m_initialized));
     m_instanceParametersDirty = false;
     if (m_initialized && (m_hasMutatingRemapInitializer || m_hasControlPointOutputOperator))
         updateControlPoints (0.0f, true);
