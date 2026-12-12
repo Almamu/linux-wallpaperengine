@@ -426,11 +426,10 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle, CPart
 }
 
 CParticle::~CParticle () {
-    delete m_pass;
-
-    if (m_vao != 0) {
-	glDeleteVertexArrays (1, &m_vao);
+    for (auto& draw : m_draws) {
+        if (draw.vao) glDeleteVertexArrays (1, &draw.vao);
     }
+    m_draws.clear ();
     if (m_vbo != 0) {
 	glDeleteBuffers (1, &m_vbo);
     }
@@ -786,11 +785,12 @@ bool CParticle::updateForRender () {
 
 void CParticle::renderReflection (const glm::mat4& view, const glm::vec3& eye) {
     // Layer-image emitters read an earlier layer's composite during the ordinary traversal.
-    if (!m_pass || m_particleParent != nullptr || (m_particle.flags & (1 | 4)) != 0
+    if (m_draws.empty () || m_particleParent != nullptr || (m_particle.flags & (1 | 4)) != 0
 	|| !getScene ().getScene ().camera.projection.isPerspective
-	|| !m_useTrailRenderer || m_useRopeRenderer || m_hasRefract
+	|| m_useRopeRenderer || m_hasRefract || std::ranges::none_of (m_draws, &RendererPass::trail)
 	|| !m_particle.children.empty () || !m_children.empty () || !m_followChildren.empty ()
-	|| m_pass->getPass ().shader != "genericparticle" || m_pass->getBlendingMode () != BlendingMode_Additive
+	|| m_draws.front ().pass->getPass ().shader != "genericparticle"
+	|| m_draws.front ().pass->getBlendingMode () != BlendingMode_Additive
 	|| std::ranges::any_of (m_particle.emitters, [](const ParticleEmitter& emitter) {
 	    return emitter.name == "layerimage";
 	})) return;
@@ -815,7 +815,7 @@ void CParticle::render () {
     if (!visible) return;
 
     // Render particles
-    if (m_particleCount > 0 && m_pass != nullptr) {
+    if (m_particleCount > 0 && !m_draws.empty ()) {
 	// Scene alpha belongs to the compositor, just as for image/model draws.
 	// Composition layers need the particle alpha for their later group blend.
 	glColorMask (true, true, true, getScene ().isRenderingToComposition () ? GL_TRUE : GL_FALSE);
@@ -4350,26 +4350,6 @@ void CParticle::setupPass () {
 
     const auto& firstPass = **m_particle.material->material->passes.begin ();
 
-    // Build override with particle-specific combos
-    m_passOverride = std::make_unique<ImageEffectPassOverride> ();
-    m_passOverride->combos["THICKFORMAT"] = 1;
-    if (m_useRopeRenderer) {
-	m_passOverride->shaderOverride = "genericropeparticle";
-	const auto& orientation = m_particle.renderers[0].orientation;
-	m_passOverride->combos["LWE_ROPE_SCREEN_FACING"] = ropeFacesEye (orientation);
-    }
-    if (const auto texture = getTexture (); texture && texture->isAnimated ()) {
-	m_passOverride->combos["SPRITESHEET"] = 1;
-	// Native particle overrides win over authored material combinations.
-	m_passOverride->combos["SPRITESHEETBLEND"]
-	    = (m_particle.flags & 2) == 0 && m_particle.animationMode != "randomframe";
-	const glm::vec4& resolution = *texture->getResolution ();
-	m_passOverride->combos["SPRITESHEETBLENDNPOT"] = resolution.z < resolution.x;
-    }
-    if (m_useTrailRenderer) {
-	m_passOverride->combos["TRAILRENDERER"] = 1;
-    }
-
     // Force texture 0 to use the input (particle texture) rather than the shader's
     // default "util/white" annotation, which would override it in setupRenderTexture()
     m_passBinds = { { 0, "previous" } };
@@ -4393,28 +4373,72 @@ void CParticle::setupPass () {
 	);
     }
 
+    // Sprite and trail draws share one simulation and one upload. Each linked
+    // program needs stable overrides and its own vertex attribute bindings.
+    std::vector<RendererPass> draws;
+    const size_t count = m_useRopeRenderer ? 1 : std::max<size_t> (1, m_particle.renderers.size ());
+    draws.reserve (count);
+    for (size_t i = 0; i < count; ++i) {
+        const bool trail = i == 0 ? m_useTrailRenderer : m_particle.renderers[i].name == "spritetrail";
+        if (i != 0 && !trail && m_particle.renderers[i].name != "sprite") continue;
+        auto& draw = draws.emplace_back ();
+        draw.rendererIndex = i;
+        draw.trail = trail;
+        try {
+            setupRenderer (draw);
+        } catch (const Shaders::ShaderTranslationError& error) {
+            if (i == 0) throw;
+            draws.pop_back ();
+            sLog.error ("Skipping extra renderer ", i, " of particle ", m_particle.name, ": ", error.what ());
+        }
+    }
+    m_draws = std::move (draws);
+}
+
+void CParticle::setupRenderer (RendererPass& draw) {
+    const auto& firstPass = **m_particle.material->material->passes.begin ();
+    // Build override with particle-specific combos
+    draw.overrides = std::make_unique<ImageEffectPassOverride> ();
+    draw.overrides->combos["THICKFORMAT"] = 1;
+    if (m_useRopeRenderer) {
+	draw.overrides->shaderOverride = "genericropeparticle";
+	const auto& orientation = m_particle.renderers[0].orientation;
+	draw.overrides->combos["LWE_ROPE_SCREEN_FACING"] = ropeFacesEye (orientation);
+    }
+    if (const auto texture = getTexture (); texture && texture->isAnimated ()) {
+	draw.overrides->combos["SPRITESHEET"] = 1;
+	// Native particle overrides win over authored material combinations.
+	draw.overrides->combos["SPRITESHEETBLEND"]
+	    = (m_particle.flags & 2) == 0 && m_particle.animationMode != "randomframe";
+	const glm::vec4& resolution = *texture->getResolution ();
+	draw.overrides->combos["SPRITESHEETBLENDNPOT"] = resolution.z < resolution.x;
+    }
+    if (draw.trail) {
+	draw.overrides->combos["TRAILRENDERER"] = 1;
+    }
+
     // Create CPass with the WP particle shader
-    m_pass = new Effects::CPass (*this, m_passFBOProvider, firstPass, *m_passOverride, m_passBinds, std::nullopt);
+    draw.pass = std::make_unique<Effects::CPass> (*this, m_passFBOProvider, firstPass, *draw.overrides, m_passBinds, std::nullopt);
 
     // Set destination to scene FBO and input to particle texture
-    m_pass->setDestination (getScene ().getFBO ());
-    m_pass->setInput (getTexture ());
+    draw.pass->setDestination (getScene ().getFBO ());
+    draw.pass->setInput (getTexture ());
 
     // Set matrix pointers - CPass will dereference these each frame
-    m_pass->setModelViewProjectionMatrix (&m_mvpMatrix, getScene ().getCamera ().usesReverseDepth ());
-    m_pass->setModelViewProjectionMatrixInverse (&m_mvpMatrixInverse);
-    m_pass->setModelMatrix (&m_modelMatrix);
-    m_pass->setViewProjectionMatrix (&m_viewProjectionMatrix);
+    draw.pass->setModelViewProjectionMatrix (&m_mvpMatrix, getScene ().getCamera ().usesReverseDepth ());
+    draw.pass->setModelViewProjectionMatrixInverse (&m_mvpMatrixInverse);
+    draw.pass->setModelMatrix (&m_modelMatrix);
+    draw.pass->setViewProjectionMatrix (&m_viewProjectionMatrix);
 
     // NOTE: the VAO/VBO/EBO are created lazily by uploadGeometryBuffers() on the first
     // render: VAOs are not shared between GL contexts, so they cannot be created here
     // when this constructor runs on the async switch worker's build context
 
-    setupGeometryCallbacks ();
-    setupParticleUniforms ();
+    setupGeometryCallbacks (draw);
+    setupParticleUniforms (*draw.pass);
 }
 
-void CParticle::setupVao () {
+void CParticle::setupVao (RendererPass& draw) {
     GLint prevVAO = 0;
     GLint prevArrayBuffer = 0;
     glGetIntegerv (GL_VERTEX_ARRAY_BINDING, &prevVAO);
@@ -4422,17 +4446,17 @@ void CParticle::setupVao () {
 
     // A scene fog toggle can change the linked attribute locations. Rebuild only
     // the VAO, retaining the particle geometry already uploaded to these buffers.
-    if (m_vao != 0) glDeleteVertexArrays (1, &m_vao);
-    glGenVertexArrays (1, &m_vao);
+    if (draw.vao != 0) glDeleteVertexArrays (1, &draw.vao);
+    glGenVertexArrays (1, &draw.vao);
     if (m_vbo == 0) glGenBuffers (1, &m_vbo);
     if (m_ebo == 0) glGenBuffers (1, &m_ebo);
 
-    glBindVertexArray (m_vao);
+    glBindVertexArray (draw.vao);
     glBindBuffer (GL_ARRAY_BUFFER, m_vbo);
     glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, m_ebo);
 
-    const GLuint program = m_pass->getProgramID ();
-    m_vaoShaderRevision = m_pass->getShaderRevision ();
+    const GLuint program = draw.pass->getProgramID ();
+    draw.shaderRevision = draw.pass->getShaderRevision ();
 
     if (m_useRopeRenderer) {
 	// Rope vertex layout: 7 attributes, 26 floats/vertex, stride=104 bytes
@@ -4517,8 +4541,8 @@ void CParticle::uploadGeometryBuffers (GLsizeiptr vertexBytes, GLsizeiptr indexB
     // The first particle may be emitted several frames after setup. Create the GL
     // objects before uploading; calling glBufferData while m_vbo/m_ebo are still 0
     // is GL_INVALID_OPERATION in a core profile.
-    if (m_vao == 0) {
-	setupVao ();
+    if (m_draws.front ().vao == 0) {
+	setupVao (m_draws.front ());
     }
 
     GLint prevVAO = 0;
@@ -4528,7 +4552,7 @@ void CParticle::uploadGeometryBuffers (GLsizeiptr vertexBytes, GLsizeiptr indexB
 
     // GL_ELEMENT_ARRAY_BUFFER is VAO state. Bind the particle VAO while updating
     // both buffers so the upload does not detach or replace another pass's EBO.
-    glBindVertexArray (m_vao);
+    glBindVertexArray (m_draws.front ().vao);
     glBindBuffer (GL_ARRAY_BUFFER, m_vbo);
     glBufferData (GL_ARRAY_BUFFER, vertexBytes, m_vertices.data (), GL_DYNAMIC_DRAW);
     glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, m_ebo);
@@ -4538,16 +4562,16 @@ void CParticle::uploadGeometryBuffers (GLsizeiptr vertexBytes, GLsizeiptr indexB
     glBindBuffer (GL_ARRAY_BUFFER, prevArrayBuffer);
 }
 
-void CParticle::setupGeometryCallbacks () {
-    m_pass->setGeometryCallback (
+void CParticle::setupGeometryCallbacks (RendererPass& draw) {
+    draw.pass->setGeometryCallback (
 	// Setup attribs: save current VAO, bind particle VAO
-	[this] () {
+	[this, &draw] () {
 	    // created lazily: VAOs are not shared between GL contexts (async builds)
-	    if (m_vao == 0 || m_vaoShaderRevision != m_pass->getShaderRevision ()) {
-		setupVao ();
+	    if (draw.vao == 0 || draw.shaderRevision != draw.pass->getShaderRevision ()) {
+		setupVao (draw);
 	    }
 	    glGetIntegerv (GL_VERTEX_ARRAY_BINDING, &m_prevVAO);
-	    glBindVertexArray (m_vao);
+	    glBindVertexArray (draw.vao);
 	},
 	// Draw geometry: indexed rendering
 	[this] () { glDrawElements (GL_TRIANGLES, m_activeIndexCount, GL_UNSIGNED_INT, nullptr); },
@@ -4556,26 +4580,27 @@ void CParticle::setupGeometryCallbacks () {
     );
 }
 
-void CParticle::setupParticleUniforms () {
+void CParticle::setupParticleUniforms (Effects::CPass& pass) {
     // Add particle-specific uniforms from common_particles.h that CPass doesn't provide
     // These are pointer-based: CPass reads the current value each frame
-    m_pass->addUniform ("g_ModelMatrixInverse", &m_modelMatrixInverse);
-    m_pass->addUniform ("g_OrientationUp", &m_orientationUp);
-    m_pass->addUniform ("g_OrientationRight", &m_orientationRight);
-    m_pass->addUniform ("g_OrientationForward", &m_orientationForward);
-    m_pass->addUniform ("g_ViewUp", &m_viewUp);
-    m_pass->addUniform ("g_ViewRight", &m_viewRight);
-    m_pass->addUniform ("g_EyePosition", &m_eyePosition);
-    m_pass->addUniform ("g_RenderVar0", &m_renderVar0);
-    m_pass->addUniform ("g_RenderVar1", &m_renderVar1);
+    pass.addUniform ("g_ModelMatrixInverse", &m_modelMatrixInverse);
+    pass.addUniform ("g_OrientationUp", &m_orientationUp);
+    pass.addUniform ("g_OrientationRight", &m_orientationRight);
+    pass.addUniform ("g_OrientationForward", &m_orientationForward);
+    pass.addUniform ("g_ViewUp", &m_viewUp);
+    pass.addUniform ("g_ViewRight", &m_viewRight);
+    pass.addUniform ("g_EyePosition", &m_eyePosition);
+    pass.addUniform ("g_RenderVar0", &m_renderVar0);
+    pass.addUniform ("g_RenderVar1", &m_renderVar1);
 
     // REFRACT: set g_RefractAmount (shader default 0.05, may not be applied by CPass's parameter system)
     if (m_hasRefract) {
-	m_pass->addUniform ("g_RefractAmount", &m_refractAmount);
+	pass.addUniform ("g_RefractAmount", &m_refractAmount);
     }
 }
 
-void CParticle::updateMatrices (const ReflectionView* reflection) {
+void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendererIndex) {
+    const bool trail = rendererIndex == 0 ? m_useTrailRenderer : m_particle.renderers[rendererIndex].name == "spritetrail";
     const auto& camera = getScene ().getCamera ();
     const float width = camera.getWidth ();
     const float height = camera.getHeight ();
@@ -4603,7 +4628,7 @@ void CParticle::updateMatrices (const ReflectionView* reflection) {
     const glm::mat4 emitter = worldSpace ? glm::mat4 (1.0f) : flipY * particleWorldMatrix () * flipY;
     m_modelMatrix = worldSpace ? m_worldModelMatrix : m_worldModelMatrix * emitter;
     // Canvas parallax shifts the projection, not the eye used to expand refractive trails.
-    const bool canvasTrail = !reflection && !is3D && m_useTrailRenderer && m_hasRefract;
+    const bool canvasTrail = !reflection && !is3D && trail && m_hasRefract;
     m_modelMatrixInverse = glm::inverse (canvasTrail ? sceneToParticle * flipY * emitter : m_modelMatrix);
 
     const glm::mat4& view = reflection ? reflection->view : camera.getLookAt ();
@@ -4613,7 +4638,7 @@ void CParticle::updateMatrices (const ReflectionView* reflection) {
 	m_viewProjectionMatrix = projection * view;
 	m_eyePosition = reflection->eye;
     } else {
-	this->updateParticleViewProjection ();
+	this->updateParticleViewProjection (trail);
     }
     // Native 2D particles project the canvas before applying the emitter.
     // Rounding a centered origin first can shift trail edges by a subpixel.
@@ -4639,7 +4664,7 @@ void CParticle::updateMatrices (const ReflectionView* reflection) {
 	glm::mat4 billboardCamera = cameraWorld;
 	if (!reflection && !m_particleParent && (m_particle.flags & 1) == 0 && m_particle.parent
 	    && !m_particle.attachment && !m_particle.renderers.empty ()) {
-	    const auto& renderer = m_particle.renderers[0];
+	    const auto& renderer = m_particle.renderers[rendererIndex];
 	    const auto* parent = getScene ().getObject (*m_particle.parent);
 	    if (renderer.name == "sprite" && renderer.orientation == "screen" && (renderer.flags & 1) == 0
 		&& parent && parent->getObject ().is<Model3D> () && !parent->getObject ().parent) {
@@ -4665,8 +4690,8 @@ void CParticle::updateMatrices (const ReflectionView* reflection) {
 	m_viewUp = viewToLocal[1];
     }
 
-    if (!m_particle.renderers.empty () && m_particle.renderers[0].orientation == "fixed") {
-	const auto& renderer = m_particle.renderers[0];
+    if (!m_particle.renderers.empty () && m_particle.renderers[rendererIndex].orientation == "fixed") {
+	const auto& renderer = m_particle.renderers[rendererIndex];
 	// Recover the authored layer transform before crossing the simulation's Y
 	// reflection. View tangents remain camera-facing for refraction and lighting.
 	glm::mat3 authoredModel = glm::mat3 (m_modelMatrix * flipY);
@@ -4679,9 +4704,9 @@ void CParticle::updateMatrices (const ReflectionView* reflection) {
 	m_orientationUp = orientation[1];
 	m_orientationForward = orientation[2];
     }
-    if (!m_useRopeRenderer && !m_useTrailRenderer && !m_particle.renderers.empty ()
-        && m_particle.renderers[0].orientation == "upright") {
-        const auto& renderer = m_particle.renderers[0];
+    if (!m_useRopeRenderer && !trail && !m_particle.renderers.empty ()
+        && m_particle.renderers[rendererIndex].orientation == "upright") {
+        const auto& renderer = m_particle.renderers[rendererIndex];
         glm::mat3 authoredModel = glm::mat3 (m_modelMatrix * flipY);
         if (!is3D) authoredModel = glm::mat3 (flipY) * authoredModel;
         const glm::vec3 cameraForward (glm::inverse (getScene ().getCamera ().getLookAt ())[2]);
@@ -4693,7 +4718,7 @@ void CParticle::updateMatrices (const ReflectionView* reflection) {
         m_orientationForward = orientation[2];
     }
     if (m_useRopeRenderer && !m_particle.renderers.empty ()) {
-	const auto& renderer = m_particle.renderers[0];
+	const auto& renderer = m_particle.renderers[rendererIndex];
 	if (renderer.orientation == "upright") {
 	    glm::mat3 authoredModel = glm::mat3 (m_modelMatrix * flipY);
 	    if (!is3D) authoredModel = glm::mat3 (flipY) * authoredModel;
@@ -4714,6 +4739,10 @@ void CParticle::updateMatrices (const ReflectionView* reflection) {
     }
 
     this->updateParticleRenderVars ();
+    if (rendererIndex != 0) {
+        const auto& renderer = m_particle.renderers[rendererIndex];
+        m_renderVar0 = glm::vec4 (renderer.length, renderer.maxLength, renderer.minLength, 0.0f);
+    }
 }
 
 void CParticle::applyParallaxToModelMatrix () {
@@ -4728,10 +4757,10 @@ void CParticle::applyParallaxToModelMatrix () {
     m_modelMatrix = glm::translate (glm::mat4 (1.0f), parallaxOffset) * m_modelMatrix;
 }
 
-void CParticle::updateParticleViewProjection () {
+void CParticle::updateParticleViewProjection (bool trail) {
     const auto& camera = getScene ().getCamera ();
     const bool perspective = getScene ().getScene ().camera.projection.isPerspective;
-    const bool facesEye = m_useRopeRenderer ? ropeFacesEye (m_particle.renderers[0].orientation) : m_useTrailRenderer;
+    const bool facesEye = m_useRopeRenderer ? ropeFacesEye (m_particle.renderers[0].orientation) : trail;
     if ((m_particle.flags & 4) != 0) {
 	// Native flag-4 draws replace the projection in both scene modes. The
 	// perspective producer derives its virtual FOV from the ordinary Y scale.
@@ -4819,7 +4848,7 @@ void CParticle::updateParticleRenderVars () {
 }
 
 void CParticle::renderSprites (const ReflectionView* reflection) {
-    if (m_particleCount == 0 || m_pass == nullptr) {
+    if (m_particleCount == 0 || m_draws.empty ()) {
 	return;
     }
 
@@ -4910,9 +4939,6 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
 	static_cast<GLsizeiptr> (indexOffset * sizeof (uint32_t))
     );
 
-    // Update matrices and uniform data
-    updateMatrices (reflection);
-
     // For REFRACT: blit current scene content into the copy FBO before rendering.
     // This gives the shader a snapshot of what's behind the particles for refraction,
     // without a feedback loop (rendering to scene FBO while reading from copy FBO).
@@ -4933,17 +4959,15 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
     // GL_DEPTH_CLAMP prevents near/far clipping by clamping depth instead.
     glEnable (GL_DEPTH_CLAMP);
 
-    // The perspective projection or 2D sprite and trail tangents reflect Y.
-    // In the planar pass the reflected eye rebuilds the trail's facing in its
-    // local basis. With the unflipped target projection the quad uses CCW.
-    const bool reflectedWinding = !reflection && (is3D ? getScene ().getCamera ().isYFlipped ()
-	: !m_useTrailRenderer || m_pass->getPass ().shader == "genericparticle");
-    if (reflectedWinding) glFrontFace (GL_CW);
-
-    // CPass::render() handles: FBO binding, texture setup, uniforms, blending, draw call, cleanup
-    m_pass->render ();
-
-    if (reflectedWinding) glFrontFace (GL_CCW);
+    for (const auto& draw : m_draws) {
+        if (reflection && !draw.trail) continue;
+        updateMatrices (reflection, draw.rendererIndex);
+        const bool reflectedWinding = !reflection && (is3D ? getScene ().getCamera ().isYFlipped ()
+            : !draw.trail || draw.pass->getPass ().shader == "genericparticle");
+        if (reflectedWinding) glFrontFace (GL_CW);
+        draw.pass->render ();
+        if (reflectedWinding) glFrontFace (GL_CCW);
+    }
     glDisable (GL_DEPTH_CLAMP);
 
 #if !NDEBUG
@@ -4952,7 +4976,7 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
 }
 
 void CParticle::renderRopeTrail () {
-    if (m_particleCount == 0 || m_pass == nullptr) {
+    if (m_particleCount == 0 || m_draws.empty ()) {
 	return;
     }
 
@@ -5163,7 +5187,7 @@ void CParticle::renderRopeTrail () {
     }
 
     glEnable (GL_DEPTH_CLAMP);
-    m_pass->render ();
+    m_draws.front ().pass->render ();
     glDisable (GL_DEPTH_CLAMP);
 
 #if !NDEBUG
@@ -5177,7 +5201,7 @@ void CParticle::renderRope () {
 	return;
     }
 
-    if (m_particleCount < 2 || m_pass == nullptr) {
+    if (m_particleCount < 2 || m_draws.empty ()) {
 	return;
     }
 
@@ -5384,7 +5408,7 @@ void CParticle::renderRope () {
     }
 
     glEnable (GL_DEPTH_CLAMP);
-    m_pass->render ();
+    m_draws.front ().pass->render ();
     glDisable (GL_DEPTH_CLAMP);
 
 #if !NDEBUG

@@ -417,12 +417,21 @@ protected:
     void renderRope ();
     void renderRopeTrail ();
     void updateRopeTrailHistory (float dt);
+    struct RendererPass {
+        std::unique_ptr<ImageEffectPassOverride> overrides;
+        std::unique_ptr<Effects::CPass> pass;
+        GLuint vao { 0 };
+        uint64_t shaderRevision { 0 };
+        size_t rendererIndex { 0 };
+        bool trail { false };
+    };
     void setupPass ();
-    void setupGeometryCallbacks ();
-    void setupParticleUniforms ();
-    void updateMatrices (const ReflectionView* reflection = nullptr);
+    void setupRenderer (RendererPass& draw);
+    void setupGeometryCallbacks (RendererPass& draw);
+    void setupParticleUniforms (Effects::CPass& pass);
+    void updateMatrices (const ReflectionView* reflection = nullptr, size_t rendererIndex = 0);
     void applyParallaxToModelMatrix ();
-    void updateParticleViewProjection ();
+    void updateParticleViewProjection (bool trail);
     void updateParticleRenderVars ();
     void updateInstanceColor (bool allowColorOverride, const glm::vec3& color);
     void updateInstanceParameters (bool allowColorOverride);
@@ -538,10 +547,9 @@ private:
     float m_remapDelta = 0.0f;
 
     // CPass-based rendering
-    Effects::CPass* m_pass { nullptr };
-    std::unique_ptr<ImageEffectPassOverride> m_passOverride;
     std::shared_ptr<FBOProvider> m_passFBOProvider;
     TextureMap m_passBinds;
+    std::vector<RendererPass> m_draws;
     GLsizei m_activeIndexCount { 0 };
 
     // REFRACT support: copy of scene FBO to avoid read-write conflict
@@ -553,12 +561,10 @@ private:
      * and are NOT shared between GL contexts, so an async-built wallpaper must create
      * them on the render thread instead of the worker's build context.
      */
-    void setupVao ();
+    void setupVao (RendererPass& draw);
     void uploadGeometryBuffers (GLsizeiptr vertexBytes, GLsizeiptr indexBytes);
 
     // OpenGL buffers
-    GLuint m_vao { 0 };
-    uint64_t m_vaoShaderRevision { 0 };
     GLuint m_vbo { 0 };
     GLuint m_ebo { 0 };
     GLint m_prevVAO { 0 };
