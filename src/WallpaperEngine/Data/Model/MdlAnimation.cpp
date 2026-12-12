@@ -15,6 +15,18 @@
 using namespace WallpaperEngine::Data::Model;
 
 namespace {
+// Native accumulates affine products from translation through Z, Y and X
+// (140200853). Adding the translation last loses small joint offsets when
+// the bind transform cancels a large component of the animated position.
+glm::mat4 boneProduct (const glm::mat4& left, const glm::mat4& right) {
+    glm::mat4 result;
+    for (int column = 0; column < 4; ++column) {
+        const glm::vec4 v = right[column];
+        result[column] = ((left[3] * v.w + left[2] * v.z) + left[1] * v.y) + left[0] * v.x;
+    }
+    return result;
+}
+
 glm::mat4 poseMatrix (const MdlBoneFrame& pose) {
     glm::mat4 matrix = glm::translate (glm::mat4 (1.0f), pose.translation);
     matrix *= glm::mat4_cast (pose.rotation);
@@ -1078,7 +1090,7 @@ MdlPose MdlAnimationEvaluator::evaluate (
 	    );
 	}
 	if (!locals.empty ()) locals[bone] = localMatrix;
-	pose.worldBones[bone] = parentWorld * localMatrix;
+	pose.worldBones[bone] = boneProduct (parentWorld, localMatrix);
         for (const auto& dependency : skeletonBone.dependencies) {
             pose.worldBones[bone] = blendDependency (pose.worldBones[bone], pose.worldBones[dependency.source],
                 pose.dependencyWeights[dependency.weight]);
@@ -1092,7 +1104,7 @@ MdlPose MdlAnimationEvaluator::evaluate (
             pose.worldBones[bone] *= spring;
             if (!locals.empty ()) locals[bone] *= spring;
         }
-	pose.skinBones[bone] = pose.worldBones[bone] * animationData.bones[bone].inverseBindWorld;
+	pose.skinBones[bone] = boneProduct (pose.worldBones[bone], animationData.bones[bone].inverseBindWorld);
         if (ownerTraversal) {
             // Native publishes +340 before this owner's group, not before every group.
             pose.publishedWorldBones[bone] = pose.worldBones[bone];

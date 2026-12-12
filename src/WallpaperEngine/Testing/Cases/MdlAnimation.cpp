@@ -518,6 +518,29 @@ TEST_CASE ("MDLA unbaked clip ranges sample their source animation", "[mdl][anim
     }
 }
 
+TEST_CASE ("MDL joint and skin transforms retain small offsets after translation cancels", "[mdl][animation]") {
+    MdlAnimationData data;
+    data.bones.resize (2);
+    data.bones[1].parent = 0;
+    MdlAnimationClip clip;
+    clip.frameCount = 1;
+    clip.fps = 30;
+    clip.boneFrames.resize (2, std::vector<MdlBoneFrame> (1));
+    auto& root = clip.boneFrames[0][0];
+    root.rotation = glm::angleAxis (glm::radians (45.0f), glm::vec3 (0, 0, 1));
+    const std::vector<MdlActiveAnimation> layers {{ .animation = &clip }};
+    const auto basis = MdlAnimationEvaluator::evaluate (data, layers).worldBones[0];
+    // Cancel the large Y term against the parent translation. The remaining
+    // local X term is too small to survive adding it to the Y term first.
+    const glm::vec3 offset (0.000001f, 512.0f, 0.0f);
+    root.translation.x = -basis[1].x * offset.y;
+    clip.boneFrames[1][0].translation = offset;
+    data.bones[0].inverseBindWorld[3] = glm::vec4 (offset, 1.0f);
+    const auto pose = MdlAnimationEvaluator::evaluate (data, layers);
+    CHECK (pose.worldBones[1][3].x == basis[0].x * offset.x);
+    CHECK (pose.skinBones[0][3].x == basis[0].x * offset.x);
+}
+
 TEST_CASE ("MDL match-loop closure uses native quaternion interpolation", "[mdl][animation]") {
     MdlAnimationData data;
     data.bones.resize (1);
