@@ -158,7 +158,7 @@ public:
     [[nodiscard]] static float calculateParallaxSmoothingAlpha (float delay, float deltaTime);
     [[nodiscard]] static glm::vec2 advanceParallaxCursor (
 	const glm::vec2& cursor, const glm::vec2& extent, const glm::vec2& pointer,
-	float influence, float delay, float deltaTime
+	float influence, float delay, float deltaTime, const glm::vec2& eye = glm::vec2 (0.0f)
     );
     [[nodiscard]] static glm::vec2 calculateShaderParallaxPosition (const glm::vec2& displacement);
     /** Recover the elapsed time for this scene rather than the application loop. Wayland outputs

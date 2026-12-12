@@ -276,6 +276,16 @@ TEST_CASE ("Camera parallax retains canvas precision during the opening movement
     CHECK (CScene::advanceParallaxCursor (cursor, extent, { 0, 1 }, 0.5f, 0, 0) == glm::vec2 (960, 1620));
 }
 
+TEST_CASE ("Orthographic parallax smooths the camera eye independently of mouse influence") {
+    const glm::vec2 extent (800, 600);
+    const glm::vec2 center (400, 300);
+    const glm::vec2 eye (16, -8);
+    // With no mouse influence, camera movement still advances the cursor.
+    CHECK (CScene::advanceParallaxCursor (center, extent, { 0, 1 }, 0, 1.5f, 0.05f, eye) == glm::vec2 (404, 298));
+    // Zero delay snaps to the influenced pointer plus the entire eye offset.
+    CHECK (CScene::advanceParallaxCursor (center, extent, { 0, 1 }, 0.5f, 0, 0, eye) == glm::vec2 (216, 442));
+}
+
 TEST_CASE ("Off-center parallax layers use their root origin relative to the canvas cursor") {
     using WallpaperEngine::Render::CObject;
     // 3100265648's left background has only 14.89 authored pixels of left

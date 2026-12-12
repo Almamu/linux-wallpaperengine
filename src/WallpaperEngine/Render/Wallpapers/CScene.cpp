@@ -1068,12 +1068,15 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	if (m_camera->isOrthogonal () && extent.x > 0.0f && extent.y > 0.0f) {
 	    // Camera travel is output-relative on cropped axes. Shaders use the framed UV.
 	    const glm::vec2 cameraPointer = glm::vec2 (0.5f) + centeredCameraMouse * PARALLAX_TRANSLATION_SPAN;
+	    // The orthographic eye (including shake) moves the parallax target
+	    // before smoothing, independently of mouse influence (140189c18).
+	    const glm::vec2 eye (m_camera->getEye ());
 	    m_cameraParallaxDisplacement = advanceParallaxCursor (
-		m_cameraParallaxDisplacement, extent, cameraPointer, influence, delay, delta
+		m_cameraParallaxDisplacement, extent, cameraPointer, influence, delay, delta, eye
 	    );
 	    const glm::vec2 pointer (m_mousePosition.x, 1.0f - m_mousePosition.y);
 	    m_parallaxDisplacement = advanceParallaxCursor (
-		m_parallaxDisplacement, extent, glm::clamp (pointer, 0.0f, 1.0f), influence, delay, delta
+		m_parallaxDisplacement, extent, glm::clamp (pointer, 0.0f, 1.0f), influence, delay, delta, eye
 	    );
 	    m_parallaxPosition = glm::clamp (m_parallaxDisplacement / extent, 0.0f, 1.0f);
 	} else {
@@ -1484,11 +1487,11 @@ float CScene::calculateParallaxSmoothingAlpha (const float delay, const float de
 
 glm::vec2 CScene::advanceParallaxCursor (
     const glm::vec2& cursor, const glm::vec2& extent, const glm::vec2& pointer,
-    const float influence, const float delay, const float deltaTime
+    const float influence, const float delay, const float deltaTime, const glm::vec2& eye
 ) {
     // Converting the smoothed cursor back from normalized coordinates can move
     // a composition layer across a texture-filter rounding boundary.
-    const glm::vec2 target = (extent * 0.5f) * (1.0f - influence) + (extent * pointer) * influence;
+    const glm::vec2 target = (extent * 0.5f) * (1.0f - influence) + (extent * pointer) * influence + eye;
     if (delay <= 0.0f) return target;
     return cursor + (target - cursor) * calculateParallaxSmoothingAlpha (delay, deltaTime);
 }
