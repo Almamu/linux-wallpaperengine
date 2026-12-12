@@ -71,6 +71,7 @@ public:
     }
     void setPause (bool newState) override;
     [[nodiscard]] std::chrono::steady_clock::time_point getTimerTime () const;
+    [[nodiscard]] std::mt19937& getParticleRandom () { return m_particleRandom; }
     void prepareFirstFrame ();
     void holdLoading ();
     void finishLoading ();
@@ -418,6 +419,7 @@ private:
     std::function<void (bool)> m_loadingCheckpoint;
     float m_loadingRenderTime = 0.0f;
     std::chrono::steady_clock::time_point m_loadingTimerTime;
+    std::mt19937 m_particleRandom;
     std::optional<double> m_previousSceneTime = std::nullopt;
     std::optional<double> m_textureAnimationResumeTime;
     float m_sceneDeltaTime = 0.0f;

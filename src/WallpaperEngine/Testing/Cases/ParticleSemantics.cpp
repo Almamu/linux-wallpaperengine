@@ -1,4 +1,5 @@
 #include "WallpaperEngine/Data/Model/DynamicValue.h"
+#include "WallpaperEngine/Maths.h"
 #include "WallpaperEngine/Render/Objects/CParticle.h"
 
 #ifdef CHECK
@@ -26,6 +27,22 @@ using WallpaperEngine::Render::Objects::resolveParticleControlPoint;
 using WallpaperEngine::Render::Objects::calculateFixedParticleOrientation;
 using WallpaperEngine::Render::Objects::calculateBillboardParticleOrientation;
 using WallpaperEngine::Render::Objects::ParticleInstance;
+
+TEST_CASE ("particle fractions use the high 24 bits of each scene draw", "[particle][random]") {
+    using WallpaperEngine::Maths::randomFloat;
+    std::mt19937 rng (5489);
+    // First four words of the reference MT19937 sequence, including a fixed range.
+    CHECK (randomFloat (rng, 0.0f, 1.0f) == float (3499211612u >> 8) * 0x1p-24f);
+    CHECK (randomFloat (rng, 50.0f, 50.0f) == 50.0f);
+    CHECK (randomFloat (rng, 0.0f, 1.0f) == float (3890346734u >> 8) * 0x1p-24f);
+    CHECK (randomFloat (rng, 1.0f, 0.0f) == 1.0f - float (3586334585u >> 8) * 0x1p-24f);
+
+    rng.seed (5489);
+    const auto velocity = WallpaperEngine::Maths::randomVec3 (rng, glm::vec3 (0), glm::vec3 (1));
+    CHECK (velocity.x == float (3890346734u >> 8) * 0x1p-24f);
+    CHECK (velocity.y == float (581869302u >> 8) * 0x1p-24f);
+    CHECK (velocity.z == float (3499211612u >> 8) * 0x1p-24f);
+}
 
 TEST_CASE ("particle lifetime floors the final scaled sample", "[particle][lifetime]") {
     using WallpaperEngine::Render::Objects::calculateParticleLifetime;
@@ -1198,7 +1215,7 @@ TEST_CASE ("particle frame clock retains individual long uptime intervals", "[pa
     for (const double uptime : { 432000.0, 2678400.0 }) {
         for (const double fps : { 60.0, 165.0 }) {
             CAPTURE (uptime, fps);
-            double previous = uptime;
+            std::optional<double> previous = uptime;
             const double now = uptime + 1.0 / fps;
             CHECK (advanceParticleRenderTime (now, previous) == Catch::Approx (1.0 / fps));
             CHECK (previous == now);
@@ -1211,22 +1228,43 @@ TEST_CASE ("particle frame clock preserves activation and rebased anchors", "[pa
     using WallpaperEngine::Render::Objects::advanceParticleRenderTime;
     const double uptime = 432000.0;
     const double interval = 1.0 / 60.0;
-    double previous = 0.0;
+    std::optional<double> previous;
     CHECK (advanceParticleRenderTime (uptime, previous) == 0.0f);
     CHECK (advanceParticleRenderTime (uptime + interval, previous) == Catch::Approx (interval));
 
     // A pooled child starts in its parent's current frame and advances on the next.
     previous = uptime + interval;
-    CHECK (advanceParticleRenderTime (previous, previous) == 0.0f);
+    CHECK (advanceParticleRenderTime (*previous, previous) == 0.0f);
     CHECK (advanceParticleRenderTime (uptime + 2 * interval, previous) == Catch::Approx (interval));
 
     // Loading rebases the local anchor; a paused rate still samples the frame clock.
     previous = uptime - 10.25;
-    previous += 10.25;
+    *previous += 10.25;
     const float elapsed = advanceParticleRenderTime (uptime + interval, previous);
     CHECK (elapsed == Catch::Approx (interval));
     CHECK (calculateParticleSimulationDelta (elapsed, 0.0f) == 0.0f);
     CHECK (advanceParticleRenderTime (uptime + 2 * interval, previous) == Catch::Approx (interval));
+}
+
+TEST_CASE ("box bursts consume future emission credit from the first scene tick", "[particle][particle-time]") {
+    using WallpaperEngine::Render::Objects::advanceParticleRenderTime;
+    using WallpaperEngine::Render::Objects::consumeParticleEmissionCredit;
+    std::optional<double> previous;
+    float credit = 0.0f;
+    const auto rateBirths = [&] (double now, uint32_t burst) {
+        const float dt = advanceParticleRenderTime (now, previous, 0.0001f);
+        return consumeParticleEmissionCredit (credit, 1500.0f * dt, burst);
+    };
+    CHECK (rateBirths (0.0, 100) == 0u);
+    CHECK (credit == Catch::Approx (-99.85f));
+    CHECK (rateBirths (0.034, 0) == 0u);
+    CHECK (credit == Catch::Approx (-48.85f));
+    CHECK (rateBirths (0.068, 0) == 2u);
+    CHECK (rateBirths (0.102, 0) == 51u);
+
+    credit = 0.0f;
+    CHECK (consumeParticleEmissionCredit (credit, 300.0f, 100) == 300u);
+    CHECK (consumeParticleEmissionCredit (credit, 300.0f, 0) == 200u);
 }
 
 TEST_CASE ("particle instance rate scales the complete simulation", "[particle]") {

@@ -13,6 +13,7 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <memory>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -36,7 +37,10 @@ struct ParticleLayerImageSample {
 
 constexpr uint32_t DEFAULT_MAX_PARTICLES = 1000;
 
-[[nodiscard]] float advanceParticleRenderTime (double currentTime, double& previousTime);
+[[nodiscard]] float advanceParticleRenderTime (
+    double currentTime, std::optional<double>& previousTime, float initialDelta = 0.0f
+);
+[[nodiscard]] uint32_t consumeParticleEmissionCredit (float& credit, float earned, uint32_t instantaneous);
 [[nodiscard]] float calculateParticleSimulationDelta (float elapsed, float rate);
 [[nodiscard]] float calculateParticleEmissionRate (float emitterRate, float count);
 [[nodiscard]] float calculateParticleLifetime (
@@ -499,7 +503,7 @@ private:
     std::vector<float> m_vertices;
     std::vector<uint32_t> m_indices;
 
-    double m_time { 0.0 };
+    std::optional<double> m_time;
     float m_simulationTime { 0.0f };
     float m_frameSimulationDelta { 0.0f };
     std::optional<uint32_t> m_reflectionPreparedFrame;
@@ -582,8 +586,8 @@ private:
     static constexpr int SPRITE_FLOATS_PER_VERTEX = 17;
     static constexpr int ROPE_FLOATS_PER_VERTEX = 26;
 
-    // Random number generator
-    std::mt19937 m_rng;
+    // Roots and children draw from the same scene stream in simulation order.
+    std::mt19937& m_rng;
 
     bool m_initialized { false };
 };

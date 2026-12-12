@@ -6,17 +6,17 @@
 using namespace WallpaperEngine::Maths;
 
 float WallpaperEngine::Maths::randomFloat (std::mt19937& rng, float min, float max) {
-    if (max < min) {
-	std::swap (min, max);
-    }
-    std::uniform_real_distribution<float> dist (min, max);
-    return dist (rng);
+    // Each range consumes one word, even when the two endpoints are equal.
+    const float fraction = static_cast<float> (rng () >> 8) * 0x1p-24f;
+    return min + fraction * (max - min);
 }
 
 glm::vec3 WallpaperEngine::Maths::randomVec3 (std::mt19937& rng, const glm::vec3& min, const glm::vec3& max) {
-    return glm::vec3 (
-	randomFloat (rng, min.x, max.x), randomFloat (rng, min.y, max.y), randomFloat (rng, min.z, max.z)
-    );
+    // Velocity samples consume Z first. Function argument evaluation order varies by compiler.
+    const float z = randomFloat (rng, min.z, max.z);
+    const float y = randomFloat (rng, min.y, max.y);
+    const float x = randomFloat (rng, min.x, max.x);
+    return { x, y, z };
 }
 
 // Helper: Linear interpolation

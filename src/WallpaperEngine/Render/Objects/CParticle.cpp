@@ -31,10 +31,22 @@ using namespace WallpaperEngine::Render::Objects;
 using namespace WallpaperEngine::Render::Utils;
 using namespace WallpaperEngine::Data::Model;
 
-float WallpaperEngine::Render::Objects::advanceParticleRenderTime (const double currentTime, double& previousTime) {
-    const float delta = previousTime == 0.0 ? 0.0f : static_cast<float> (currentTime - previousTime);
+float WallpaperEngine::Render::Objects::advanceParticleRenderTime (
+    const double currentTime, std::optional<double>& previousTime, const float initialDelta
+) {
+    const float delta = previousTime ? static_cast<float> (currentTime - *previousTime) : initialDelta;
     previousTime = currentTime;
     return delta;
+}
+
+uint32_t WallpaperEngine::Render::Objects::consumeParticleEmissionCredit (
+    float& credit, const float earned, const uint32_t instantaneous
+) {
+    credit += earned;
+    const uint32_t due = credit >= 1.0f ? static_cast<uint32_t> (credit) : 0;
+    // Stock charges the whole request before caps. A burst can leave negative credit.
+    credit -= static_cast<float> (due) + static_cast<float> (instantaneous);
+    return due;
 }
 
 float WallpaperEngine::Render::Objects::calculateParticleSimulationDelta (const float elapsed, const float rate) {
@@ -260,7 +272,8 @@ glm::mat3 WallpaperEngine::Render::Objects::calculateBillboardParticleOrientatio
 
 CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle, CParticle* parent) :
     CObject (scene, particle), CRenderable (scene, particle, *particle.material->material),
-    ScriptableObject (scene, particle), m_particle (particle), m_particleParent (parent) {
+    ScriptableObject (scene, particle), m_particle (particle), m_particleParent (parent),
+    m_rng (scene.getParticleRandom ()) {
     this->registerProperty ("scale", *particle.scale);
     this->registerProperty ("angles", *particle.angles);
     this->registerProperty ("visible", *particle.visible);
@@ -340,9 +353,6 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle, CPart
     }
 
     this->detectTexture ();
-    // Initialize random number generator with time-based seed
-    std::random_device rd;
-    m_rng.seed (rd ());
 
     // Read renderer configuration early to determine rendering mode
     if (!m_particle.renderers.empty ()) {
@@ -694,7 +704,7 @@ glm::vec3 CParticle::adjustInstanceColor (const glm::vec3& color) const {
 
 void CParticle::rebaseRenderTime (double offset) {
     CRenderable::rebaseRenderTime (offset);
-    if (this->m_time != 0.0) this->m_time += offset;
+    if (this->m_time) *this->m_time += offset;
     for (auto& child : this->m_children) child.renderer->rebaseRenderTime (offset);
     for (auto& child : this->m_followChildren)
 	for (auto& instance : child.instances) instance.renderer->rebaseRenderTime (offset);
@@ -725,7 +735,8 @@ bool CParticle::updateForRender () {
 
     // All systems in this scene frame share one double driver sample. Narrow only
     // the interval; float timestamps lose individual frames after long uptimes.
-    float dt = advanceParticleRenderTime (getScene ().getFrameRenderTime (), m_time);
+    const bool firstSample = !m_time;
+    float dt = advanceParticleRenderTime (getScene ().getFrameRenderTime (), m_time, getScene ().getDeltaTime ());
 
     // Native callback births already exist before the next age pass. Consume
     // their saved point state before this frame moves points or reclaims slots.
@@ -735,7 +746,8 @@ bool CParticle::updateForRender () {
     // the physics stability cap. Mutating owners retain native current/previous
     // state while held; their resolver runs only at a positive simulation step.
     if (!(m_hasMutatingRemapInitializer || m_hasControlPointOutputOperator) || (dt > 0.0f && getInstanceOverride ().rate->value->getFloat () > 0.0f))
-        updateControlPoints (dt);
+        // A script may have placed the point before its first visible frame.
+        updateControlPoints (firstSample ? 0.0f : dt);
 
     if (m_particleParent != nullptr) {
 	// Native dispatch gives children the parent's already rate-scaled interval,
@@ -1597,9 +1609,7 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& definition) {
 		    );
 		    const float countMultiplier = (m_particle.flags & 32) != 0 ? 1.0f : countOverride->getFloat ();
 		    const float rate = calculateParticleEmissionRate (emitter.rate, countMultiplier) * response;
-		    emissionTimer += dt * rate;
-		    uint32_t rateEmit = static_cast<uint32_t> (emissionTimer);
-		    emissionTimer -= static_cast<float> (rateEmit);
+		    uint32_t rateEmit = consumeParticleEmissionCredit (emissionTimer, dt * rate, toEmit);
 		    // limitOnePerFrame (flags bit 1): cap at 1 to prevent rope artifacts
 		    if (limitOnePerFrame && rateEmit > 1) {
 			rateEmit = 1;
@@ -1639,9 +1649,9 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& definition) {
 		// Generate random position with directions applied before the inner distance.
 		// Native preserves that distance when an axis direction has non-unit magnitude.
 		glm::vec3 randomPos;
-		for (int axis = 0; axis < 3; axis++) {
-		    const float sample = WallpaperEngine::Maths::randomFloat (m_rng, -1.0f, 1.0f)
-			* flippedDirections[axis];
+		for (int axis = 2; axis >= 0; --axis) {
+		    const float unit = WallpaperEngine::Maths::randomFloat (m_rng, 0.00001f, 1.0f);
+		    const float sample = (2.0f * unit - 1.0f) * flippedDirections[axis];
 		    randomPos[axis] = glm::sign (sample) * (std::abs (sample)
 			* (emitter.distanceMax[axis] - emitter.distanceMin[axis]) + emitter.distanceMin[axis]);
 		}
@@ -1654,21 +1664,26 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& definition) {
 		p.position = spawnOrigin + randomPos;
 		p.previousPosition = p.position;
 
-		p.velocity = glm::vec3 (0.0f);
-		if (emitter.speedMin != 0.0f || emitter.speedMax != 0.0f) {
-		    glm::vec3 direction = randomPos;
-		    if (glm::length (direction) < 0.0001f) {
-			direction = WallpaperEngine::Maths::randomVec3 (m_rng, glm::vec3 (-1.0f), glm::vec3 (1.0f))
-				* flippedDirections;
-			if (controlPointIndex >= 0 && controlPointIndex < static_cast<int> (m_controlPoints.size ())
-				&& ((m_particle.flags & 1) != 0 || controlPointIndex != 0)) {
-			    direction = m_controlPoints[controlPointIndex].orientation * direction;
-			}
+		// The fallback and speed draws advance the scene stream even for stationary particles.
+		glm::vec3 direction = p.position - spawnOrigin;
+		// This one-step length estimate determines whether the next three words are consumed.
+		const float squared = glm::dot (direction, direction);
+		float inverse = std::bit_cast<float> (0x5f375a86u - (std::bit_cast<uint32_t> (squared) >> 1));
+		inverse *= 1.5f - squared * 0.5f * inverse * inverse;
+		if (1.0f / inverse < 0.0001f) {
+		    const auto axes = WallpaperEngine::Maths::randomVec3 (m_rng, glm::vec3 (0.00001f), glm::vec3 (1.0f));
+		    direction = (2.0f * axes - 1.0f) * flippedDirections;
+		    if (controlPointIndex >= 0 && controlPointIndex < static_cast<int> (m_controlPoints.size ())
+			    && ((m_particle.flags & 1) != 0 || controlPointIndex != 0)) {
+			direction = m_controlPoints[controlPointIndex].orientation * direction;
 		    }
-		    if (glm::dot (direction, direction) > 0.0f) direction = glm::normalize (direction);
-		    const float speed = WallpaperEngine::Maths::randomFloat (m_rng, emitter.speedMin, emitter.speedMax);
+		}
+		const float fraction = WallpaperEngine::Maths::randomFloat (m_rng, 0.00001f, 1.0f);
+		const float speed = emitter.speedMin + fraction * (emitter.speedMax - emitter.speedMin);
+		p.velocity = glm::vec3 (0.0f);
+		if (speed != 0.0f && glm::dot (direction, direction) > 0.0f) {
 		    const float speedMultiplier = (m_particle.flags & 16) != 0 ? 1.0f : getInstanceOverride ().speed->value->getFloat ();
-		    p.velocity = direction * speed * speedMultiplier;
+		    p.velocity = glm::normalize (direction) * speed * speedMultiplier;
 		}
 		p.acceleration = glm::vec3 (0.0f);
 		p.rotation = glm::vec3 (0.0f);
@@ -1688,10 +1703,8 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& definition) {
 		p.initial.size = p.size;
 		p.initial.lifetime = p.lifetime;
 
-		// Reset oscillator state for reused particles. Native publishes randomframe
-		// phase before initializer dispatch, shared with later animation/oscillation.
-		p.oscillationRandom = m_particle.animationMode == "randomframe"
-		    ? WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f) : -1.0f;
+		// Reset oscillator state before initializers, including on sequential animations.
+		p.oscillationRandom = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f);
 		p.trailHistory.clear ();
 		p.trailLastFrameValid = false;
 
@@ -1894,8 +1907,7 @@ EmitterFunc CParticle::createLayerImageEmitter (const ParticleEmitter& emitter, 
 	    p.initial.alpha = p.alpha;
 	    p.initial.size = p.size;
 	    p.initial.lifetime = p.lifetime;
-	    p.oscillationRandom = m_particle.animationMode == "randomframe"
-		? WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f) : -1.0f;
+	    p.oscillationRandom = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f);
 	    p.trailHistory.clear ();
 	    p.trailLastFrameValid = false;
 	    for (auto& init : m_initializers) init (p);
@@ -2118,8 +2130,7 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 
 	    // Reset oscillator state for reused particles. Keep the birth phase available
 	    // to initializers and retain the same fraction for later consumers.
-	    p.oscillationRandom = m_particle.animationMode == "randomframe"
-		? WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f) : -1.0f;
+	    p.oscillationRandom = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f);
 	    p.trailHistory.clear ();
 	    p.trailLastFrameValid = false;
 
@@ -2716,8 +2727,9 @@ InitializerFunc CParticle::createColorRandomInitializer (const ColorRandomInitia
 	// Native adjusts the endpoints before interpolating one shared RGB fraction.
 	float fraction = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f);
 	if (exponent != 1.0f) fraction = std::pow (fraction, exponent);
-	p.color *= glm::mix (adjustInstanceColor (minValue->getVec3 ()),
-	    adjustInstanceColor (maxValue->getVec3 ()), fraction);
+	const auto minimum = adjustInstanceColor (minValue->getVec3 ());
+	const auto maximum = adjustInstanceColor (maxValue->getVec3 ());
+	p.color *= minimum + (maximum - minimum) * fraction;
 	p.initial.color = p.color;
     };
 }
@@ -2805,6 +2817,7 @@ InitializerFunc CParticle::createInheritControlPointVelocityInitializer (
                 // Opcode8 divides live current-minus-previous by context+150:
                 // the previous raw scene interval, including scripted dt0 births.
                 const float interval = getScene ().getPreviousDeltaTime ();
+                if (interval <= 0.0f) return;
                 velocity = (cp.simulationPosition - cp.birthPreviousPosition) / interval;
                 if ((m_particle.flags & 1) != 0 && (cp.flags & 2) == 0) {
                     const auto& transform = m_initializingManualEmission ? m_pendingBirthTransform : m_controlPointTransform;
@@ -2822,7 +2835,11 @@ InitializerFunc CParticle::createRotationRandomInitializer (const RotationRandom
     DynamicValue* maxValue = init.max->value.get ();
 
     return [this, minValue, maxValue] (ParticleInstance& p) {
-	p.rotation += WallpaperEngine::Maths::randomVec3 (m_rng, minValue->getVec3 (), maxValue->getVec3 ());
+	const auto minimum = minValue->getVec3 ();
+	const auto maximum = maxValue->getVec3 ();
+	for (int axis = 0; axis < 3; ++axis) {
+	    p.rotation[axis] += WallpaperEngine::Maths::randomFloat (m_rng, minimum[axis], maximum[axis]);
+	}
     };
 }
 

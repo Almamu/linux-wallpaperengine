@@ -71,6 +71,11 @@ bool requiresSceneSpaceComposition (const Object& object) {
     return object.is<Text> () || object.is<Shape> () || object.is<Model3D> ();
 }
 
+uint32_t particleSeed () {
+    const auto elapsed = std::chrono::system_clock::now ().time_since_epoch ();
+    return static_cast<uint32_t> (std::chrono::duration_cast<std::chrono::milliseconds> (elapsed).count ());
+}
+
 } // namespace
 
 CScene::CScene (
@@ -79,7 +84,7 @@ CScene::CScene (
     std::function<void (bool)> loadingCheckpoint
 ) : CWallpaper (wallpaper, context, audioContext, scalingMode, clampMode),
     m_loadingCheckpoint (std::move (loadingCheckpoint)), m_loadingRenderTime (g_Time),
-    m_loadingTimerTime (std::chrono::steady_clock::now ()) {
+    m_loadingTimerTime (std::chrono::steady_clock::now ()), m_particleRandom (particleSeed ()) {
     // Optional supersampling is independent from scene MSAA and post-processing quality.
     this->setRenderScale (context.getApp ().getContext ().settings.render.renderScale);
 
