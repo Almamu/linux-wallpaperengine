@@ -227,6 +227,13 @@ void ShaderUnit::preprocess () {
 		"vec4 corner = vec4(position, 1.0);\n"
 		"gl_Position = vec4(dot(rows[0], corner), dot(rows[1], corner), "
 		"dot(rows[2], corner), dot(rows[3], corner));");
+	// The geometry shader uses the same row dot products for its local eye.
+	constexpr std::string_view eye = "mul(vec4(g_EyePosition, 1.0), g_ModelMatrixInverse).xyz";
+	if (const auto pos = m_preprocessed.find (eye); pos != std::string::npos)
+	    m_preprocessed.replace (pos, eye.size (),
+		"vec3(dot(transpose(g_ModelMatrixInverse)[0], vec4(g_EyePosition, 1.0)), "
+		"dot(transpose(g_ModelMatrixInverse)[1], vec4(g_EyePosition, 1.0)), "
+		"dot(transpose(g_ModelMatrixInverse)[2], vec4(g_EyePosition, 1.0)))");
 	// Reflecting both eye and velocity into the 2D simulation basis reverses
 	// their cross product. Restore the native trail's texture U direction.
 	constexpr std::string_view right = "right = cross(eyeDirection, localVelocity);";

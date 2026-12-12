@@ -211,6 +211,41 @@ static float reciprocalEstimate (float value) {
 #endif
 }
 
+TEST_CASE ("animated particles scale the unwrapped reciprocal phase", "[particle][animation]") {
+    ParticleInstance p;
+    p.age = 1.7000464f;
+    p.lifetime = 8.895463f;
+    CHECK (p.getSequencePhase (7.25f) == (p.age * reciprocalEstimate (p.lifetime)) * 7.25f);
+    CHECK (p.getSequencePhase (7.25f) > 1.0f);
+    CHECK (p.getLifetimePos () == p.age / p.lifetime);
+    p.lifetime = 0.0f;
+    CHECK (p.getSequencePhase (2.0f) == 2.0f);
+}
+
+TEST_CASE ("particle canvas projects parallax before the emitter origin", "[particle][projection]") {
+    using WallpaperEngine::Render::Objects::calculateParticleCanvasProjection;
+    glm::mat4 projection (1.0f);
+    projection[2].z = -.0001f;
+    projection[3].z = .25f;
+    const auto fog = calculateParticleCanvasProjection (
+        projection, { 3840, 2160 }, { 1.05f, 1.05f }, { 55.034096f, 75.88759f }
+    );
+    CHECK (fog[0].x == .000546875f);
+    CHECK (fog[1].y == .0009722221875563264f);
+    CHECK (fog[2] == projection[2]);
+    CHECK (fog[3] == glm::vec4 (-1.0199032f, 1.1237795f, .25f, 1.0f));
+
+    const auto framed = calculateParticleCanvasProjection (
+        projection, { 1366, 768 }, { 1.25f, .9375f }, { -27.6f, 41.25f }
+    );
+    CHECK (framed[3] == glm::vec4 (-1.3005124f, 1.038208f, .25f, 1.0f));
+    for (const auto extent : { glm::vec2 (1920, 1080), glm::vec2 (2560, 1440) }) {
+        const auto centered = glm::ortho (-extent.x / 2, extent.x / 2, -extent.y / 2, extent.y / 2);
+        const auto previous = glm::translate (centered, glm::vec3 (-extent.x / 2, extent.y / 2, 0.0f));
+        CHECK (calculateParticleCanvasProjection (centered, extent, glm::vec2 (1), glm::vec2 (0)) == previous);
+    }
+}
+
 TEST_CASE ("particle size and alpha changes use two reciprocal estimates", "[particle][sizechange][alphachange]") {
     using WallpaperEngine::Render::Objects::calculateParticleChangeMultiplier;
     // Ember sprite 2 at picture 15. Reciprocal estimates vary across CPUs.

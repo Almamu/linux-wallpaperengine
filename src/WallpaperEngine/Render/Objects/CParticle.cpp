@@ -186,6 +186,20 @@ glm::vec3 WallpaperEngine::Render::Objects::calculateControlPointAttraction (
     return (toCenter * particleReciprocal (distance)) * (magnitude * lifetimeWeight);
 }
 
+glm::mat4 WallpaperEngine::Render::Objects::calculateParticleCanvasProjection (
+    glm::mat4 projection, glm::vec2 extent, glm::vec2 zoom, glm::vec2 parallax
+) {
+    // For a resting 2D camera, project the canvas corner before applying the
+    // emitter. Rounding the centered origin first moves some sprite samples.
+    const glm::vec2 scale = (2.0f / extent) * zoom;
+    const glm::vec2 shift = scale * parallax + glm::vec2 (-zoom.x, zoom.y);
+    projection[0].x = scale.x;
+    projection[1].y = scale.y;
+    projection[3].x = shift.x;
+    projection[3].y = shift.y;
+    return projection;
+}
+
 glm::vec3 WallpaperEngine::Render::Objects::unprojectParticleCursor (
     const glm::vec2& mouse, const float width, const float height
 ) {
@@ -3420,6 +3434,13 @@ static float particleReciprocal (const float value) {
 #endif
 }
 
+float ParticleInstance::getSequencePhase (float multiplier) const {
+    // Native 14023705c multiplies by the reciprocal estimate before the
+    // sequence multiplier. The blended frame can differ with exact division.
+    if (!nativeSlotState && !(lifetime > 0.0f)) return multiplier;
+    return (age * particleReciprocal (lifetime)) * multiplier;
+}
+
 std::optional<int> WallpaperEngine::Render::Objects::resolveParticleModelCollisionDependency (
     const std::vector<ObjectDependency>& dependencies, const uint32_t index
 ) {
@@ -4635,8 +4656,9 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     // particles are simulated around a centered, Y-up origin. Convert the complete
     // parent chain between those spaces; using only this layer's origin left child
     // particles near (0, 0) instead of around their parent emitter.
-    const glm::mat4 sceneToParticle
-	= glm::translate (glm::mat4 (1.0f), glm::vec3 (-width * 0.5f, height * 0.5f, 0.0f)) * flipY;
+    const glm::mat4 centeredCanvas
+	= glm::translate (glm::mat4 (1.0f), glm::vec3 (-width * 0.5f, height * 0.5f, 0.0f));
+    glm::vec2 parallax (0.0f);
     const bool is3D = getScene ().getScene ().camera.projection.isPerspective;
     // Keep the world-to-render transform separate from the emitter transform.
     // World-space births already include the emitter/attachment transform and
@@ -4644,17 +4666,22 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     if (m_particleParent) {
 	m_particleParent->updateMatrices ();
 	m_worldModelMatrix = m_particleParent->m_worldModelMatrix;
+    } else if (is3D) {
+	m_worldModelMatrix = flipY;
     } else {
-	m_modelMatrix = (is3D ? glm::mat4 (1.0f) : sceneToParticle) * flipY;
-	if (!is3D) this->applyParallaxToModelMatrix ();
-	m_worldModelMatrix = m_modelMatrix;
+	parallax = resolveParallaxOffset ();
+	m_worldModelMatrix = glm::translate (centeredCanvas, glm::vec3 (parallax, 0.0f));
     }
     const bool worldSpace = (m_particle.flags & 1) != 0;
     const glm::mat4 emitter = worldSpace ? glm::mat4 (1.0f) : flipY * particleWorldMatrix () * flipY;
     m_modelMatrix = worldSpace ? m_worldModelMatrix : m_worldModelMatrix * emitter;
     // Canvas parallax shifts the projected trail while its width uses the unshifted eye.
     const bool canvasTrail = !reflection && !is3D && trail;
-    m_modelMatrixInverse = glm::inverse (canvasTrail ? sceneToParticle * flipY * emitter : m_modelMatrix);
+    // Match the native trail's canvas-space eye and emitter inverse. Folding
+    // the canvas center into the inverse can shift a corner by one subpixel.
+    const bool canvasEye = canvasTrail && !m_useRopeRenderer && m_hasRefract && (m_particle.flags & 4) == 0;
+    m_modelMatrixInverse = glm::inverse (canvasEye ? emitter
+        : canvasTrail ? centeredCanvas * emitter : m_modelMatrix);
 
     const glm::mat4& view = reflection ? reflection->view : camera.getLookAt ();
     if (reflection) {
@@ -4664,11 +4691,23 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 	m_eyePosition = reflection->eye;
     } else {
 	this->updateParticleViewProjection (trail);
+	if (canvasEye) m_eyePosition += glm::vec3 (width * 0.5f, -height * 0.5f, 0.0f);
     }
     // Native 2D particles project the canvas before applying the emitter.
     // Rounding a centered origin first can shift trail edges by a subpixel.
-    m_mvpMatrix = !is3D && !worldSpace && (m_particle.flags & 4) == 0
-	? (m_viewProjectionMatrix * m_worldModelMatrix) * emitter : m_viewProjectionMatrix * m_modelMatrix;
+    if (!is3D && !worldSpace && (m_particle.flags & 4) == 0) {
+	// Preserve the complete view for camera motion, reflected draws and
+	// children that inherit their parent's world transform.
+	const bool restingCanvas = !reflection && !m_particleParent && !m_useRopeRenderer
+	    && glm::mat3 (view) == glm::mat3 (1.0f) && glm::vec2 (m_viewProjectionMatrix[3]) == glm::vec2 (0.0f);
+	const auto canvas = restingCanvas
+	    ? calculateParticleCanvasProjection (m_viewProjectionMatrix, { width, height },
+		  camera.getViewportScale () * glm::max (camera.getZoom (), 0.0001f), parallax)
+	    : m_viewProjectionMatrix * m_worldModelMatrix;
+	m_mvpMatrix = canvas * emitter;
+    } else {
+	m_mvpMatrix = m_viewProjectionMatrix * m_modelMatrix;
+    }
     m_mvpMatrixInverse = glm::inverse (m_mvpMatrix);
 
     // Image quads map texture top toward -Y in the reflected 2D scene FBO.
@@ -4783,18 +4822,6 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
         const auto& renderer = m_particle.renderers[rendererIndex];
         m_renderVar0 = glm::vec4 (renderer.length, renderer.maxLength, renderer.minLength, 0.0f);
     }
-}
-
-void CParticle::applyParallaxToModelMatrix () {
-    if (!getScene ().getScene ().camera.parallax.enabled->value->getBool ()
-	|| getScene ().getContext ().getApp ().getContext ().settings.mouse.disableparallax) {
-	return;
-    }
-
-    const glm::vec3 parallaxOffset (this->resolveParallaxOffset (), 0.0f);
-    // Parallax translates the complete layer subtree in world space. Pre-multiplying
-    // keeps the camera offset from being scaled or rotated by a particle parent.
-    m_modelMatrix = glm::translate (glm::mat4 (1.0f), parallaxOffset) * m_modelMatrix;
 }
 
 void CParticle::updateParticleViewProjection (bool trail) {
@@ -4937,7 +4964,7 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
 	// Native uploads an unwrapped sequence phase or the retained birth random.
 	// Stock shaders apply frac when selecting the frame; static sequences stay zero.
 	const float animationPhase = m_particle.animationMode == "randomframe" ? p.oscillationRandom
-	    : animated ? p.getLifetimePos () * m_particle.sequenceMultiplier : 0.0f;
+	    : animated ? p.getSequencePhase (m_particle.sequenceMultiplier) : 0.0f;
 
 	// All four corners share the same particle attributes. Pack them once,
 	// then change only the UV coordinates in each copy.

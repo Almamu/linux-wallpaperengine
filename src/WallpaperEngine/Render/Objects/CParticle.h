@@ -85,6 +85,9 @@ constexpr uint32_t DEFAULT_MAX_PARTICLES = 1000;
     glm::vec2 distances, glm::vec2 speeds, float centerForce, glm::vec4 ring,
     float rawDt, float forceDt, float lifetimeWeight
 );
+[[nodiscard]] glm::mat4 calculateParticleCanvasProjection (
+    glm::mat4 projection, glm::vec2 extent, glm::vec2 zoom, glm::vec2 parallax
+);
 [[nodiscard]] glm::vec3 unprojectParticleCursor (const glm::vec2& mouse, float width, float height);
 [[nodiscard]] glm::vec3 resolveParticleControlPoint (
     const glm::vec3& offset, const glm::mat4& worldToLocal, bool worldSpace
@@ -163,6 +166,8 @@ struct ParticleInstance {
         // consume that division, rather than the live-view fallback endpoint.
         return nativeSlotState ? age / lifetime : lifetime > 0.0f ? age / lifetime : 1.0f;
     }
+
+    [[nodiscard]] float getSequencePhase (float multiplier) const;
 
     bool isAlive () const {
         return alive && (nativeSlotState ? lifetime != 0.0f && !(lifetime < age) : age < lifetime);
@@ -431,7 +436,6 @@ protected:
     void setupGeometryCallbacks (RendererPass& draw);
     void setupParticleUniforms (Effects::CPass& pass);
     void updateMatrices (const ReflectionView* reflection = nullptr, size_t rendererIndex = 0);
-    void applyParallaxToModelMatrix ();
     void updateParticleViewProjection (bool trail);
     void updateParticleRenderVars ();
     void updateInstanceColor (bool allowColorOverride, const glm::vec3& color);
