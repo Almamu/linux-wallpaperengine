@@ -96,6 +96,7 @@ public:
     void dispatchGeneralSettings ();
     void applyUserProperties (JSValue changed, LoadedModule* target = nullptr);
     JSValue dynamicToJs (DynamicValue& value, bool snapshotVectors = false) const;
+    JSValue scriptPropertyToJs (const UserSetting& setting) const;
 
     /**
      * Evaluate a WallpaperEngine script's update() function.

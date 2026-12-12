@@ -31,6 +31,8 @@ struct UserSetting {
     std::optional<ConditionInfo> condition;
     /** Keyframed animation for this setting (e.g. an origin moving across the scene), if any */
     PropertyAnimationUniquePtr animation;
+    /** A literal scriptProperties decimal keeps its JS precision independently of the render float. */
+    std::optional<double> scriptNumber = std::nullopt;
     /** TODO: Value might come from a script and not have conditions, implement this later */
 
     /**

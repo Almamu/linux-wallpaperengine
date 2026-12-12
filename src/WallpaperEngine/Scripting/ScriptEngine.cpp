@@ -98,6 +98,13 @@ JSModuleDef* scriptengine_module_loader (JSContext* ctx, const char* module, voi
     return it->second->getDefinition ();
 }
 
+JSValue ScriptEngine::scriptPropertyToJs (const UserSetting& setting) const {
+    if (setting.scriptNumber) {
+	return JS_NewFloat64 (this->m_context, *setting.scriptNumber);
+    }
+    return this->dynamicToJs (*setting.value);
+}
+
 JSValue ScriptEngine::dynamicToJs (DynamicValue& value, const bool snapshotVectors) const {
     switch (value.getType ()) {
 	case DynamicValue::Null:
@@ -588,7 +595,7 @@ ScriptLayerHandle ScriptEngine::createLayerScript (
     JSValue seedProps = JS_NewObject (ctx);
 
     for (auto& [name, dynVal] : initialScriptProps) {
-	JS_SetPropertyStr (ctx, seedProps, name.c_str (), this->dynamicToJs (*dynVal->value));
+	JS_SetPropertyStr (ctx, seedProps, name.c_str (), this->scriptPropertyToJs (*dynVal));
     }
 
     JS_SetPropertyStr (ctx, globalObj, "__layerSeedProps", seedProps);
@@ -896,7 +903,7 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
     JSValue seedProps = JS_NewObject (this->m_context);
 
     for (const auto& [name, setting] : currentValue.getProperties ()) {
-	JS_SetPropertyStr (this->m_context, seedProps, name.c_str (), this->dynamicToJs (*setting->value));
+	JS_SetPropertyStr (this->m_context, seedProps, name.c_str (), this->scriptPropertyToJs (*setting));
     }
 
     JS_SetPropertyStr (this->m_context, this->m_globalThis, "__propScriptProps", seedProps);

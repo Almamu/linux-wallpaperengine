@@ -43,7 +43,7 @@ JSValue scriptproperties_property_get (JSContext* ctx, JSValueConst obj_val, JSA
 	    return JS_UNDEFINED;
 	}
 
-	return container->object.getEngine ().dynamicToJs (*it->second->value);
+	return container->object.getEngine ().scriptPropertyToJs (*it->second);
     } catch (const std::exception& e) {
 	return JS_ThrowInternalError (ctx, "%s", e.what ());
     }

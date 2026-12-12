@@ -3,6 +3,7 @@
 
 #include "UserSettingParser.h"
 #include "WallpaperEngine/Data/Model/DynamicValue.h"
+#include "WallpaperEngine/Data/Model/UserSetting.h"
 
 #include <sstream>
 
@@ -82,7 +83,12 @@ DynamicValueUniquePtr DynamicValueParser::parse (const json& data, const Propert
 
 	if (scriptPropsJson.has_value () && scriptPropsJson->is_object ()) {
 	    for (const auto& [key, propData] : scriptPropsJson->items ()) {
-		scriptProps[key] = UserSettingParser::parse (propData, properties);
+		auto setting = UserSettingParser::parse (propData, properties);
+		// Only scalar literals are immutable. Bound settings must still read their live value.
+		if (propData.is_number_float ()) {
+		    setting->scriptNumber = propData.get<double> ();
+		}
+		scriptProps[key] = std::move (setting);
 	    }
 	}
 

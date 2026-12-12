@@ -10,6 +10,25 @@ from scene_render import render_scene
 
 @unittest.skipUnless(os.environ.get('LWE_TEST_BINARY'), 'Set LWE_TEST_BINARY for graphics tests')
 class ScriptNumericVisibility(unittest.TestCase):
+    def test_script_slider_preserves_authored_decimal(self):
+        speed = 0.0024999999
+        script = '''
+            export const scriptProperties = createScriptProperties()
+                .addSlider({name: 'speed', value: 0.1, min: -1, max: 1}).finish();
+            export function init(value) {
+                console.log('LWE_SLIDER ' + JSON.stringify(scriptProperties.speed));
+                return value;
+            }'''
+        setting = dict(value=True, script=script, scriptproperties=dict(speed=speed))
+        scene = dict(camera={'eye': '0 0 1', 'center': '0 0 0', 'up': '0 1 0'},
+                     general={'orthogonalprojection': {'width': 320, 'height': 180}, 'clearcolor': '0 0 0'},
+                     objects=[dict(id=1, name='probe', solid=True, visible=setting)])
+        with tempfile.TemporaryDirectory(prefix='lwe-script-slider-') as directory:
+            _, output = render_scene(self, Path(directory), scene, frames=3)
+        values = [json.loads(line.split('LWE_SLIDER ', 1)[1])
+                  for line in output.splitlines() if 'LWE_SLIDER ' in line]
+        self.assertEqual(values, [speed], output)
+
     def test_numeric_updates_preserve_visibility_and_update_numeric_properties(self):
         settings = {'zero': (True, '0'), 'one': (False, '1'), 'half': (True, '0.5'),
                     'true': (False, 'true'), 'false': (True, 'false'), 'void': (True, 'undefined')}
