@@ -78,7 +78,7 @@ def layer(identifier, origin, size, **extra):
 
 
 def render(engine, root, mode, objects, textures, effect=False, check_source_size=True, direct_fullscreen=False,
-           canvas=(64, 40), extra_args=(), depth_layers=(), effect_target=None):
+           canvas=(64, 40), extra_args=(), depth_layers=(), effect_target=None, particle_child_depth=None):
     root.mkdir(parents=True)
     write_json(root / "project.json", {"title": "Scene resolution regression", "type": "scene",
                                        "file": "scene.json"})
@@ -169,6 +169,23 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
                 "shader": shader, "combos": {"TRANSFORM": 1},
                 "blending": "normal", "cullmode": "nocull",
                 "depthtest": "disabled", "depthwrite": "disabled"}]})
+
+    if particle_child_depth is not None:
+        for name, depth in (("particle_root", "disabled"),
+                            ("particle_child", "enabled" if particle_child_depth else "disabled")):
+            write_json(root / f"materials/{name}.json", {"passes": [{
+                "shader": "genericparticle", "textures": ["util/white"], "blending": "additive",
+                "cullmode": "nocull", "depthtest": depth, "depthwrite": "disabled"}]})
+        write_json(root / "particles/root.json", {
+            "maxcount": 1, "material": "materials/particle_root.json",
+            "children": [{"type": "static", "name": "particles/child.json"}]})
+        write_json(root / "particles/child.json", {
+            "maxcount": 1, "material": "materials/particle_child.json",
+            "emitter": [{"name": "sphererandom", "rate": 0, "instantaneous": 1,
+                         "distancemin": 0, "distancemax": 0}],
+            "initializer": [{"name": "lifetimerandom", "min": 20, "max": 20},
+                            {"name": "sizerandom", "min": 40, "max": 40}],
+            "renderer": [{"name": "sprite"}]})
 
     capture, control = root / "result.png", root / "control.sock"
     env = dict(os.environ, WPE_LOG_FILE=str(root / "engine.log"), WPE_CONTROL_SOCKET=str(control))
@@ -303,11 +320,34 @@ def run(engine, root):
               ]}
     background = layer(1, "320 180 0", "640 360")
     child = layer(2, "0 0 0", "160 160", parent=10)
-    image, _ = render(engine, root / "authored-composition-chain", "stretch", [background, parent, child],
-                      {1: Image.new("RGB", (8, 8), BLUE), 2: Image.new("RGB", (8, 8), RED)},
-                      effect="composition_chain", canvas=(640, 360), extra_args=("--render-scale", "1", "--msaa", "off"))
+    sibling = {"id": 20, "name": "first composition", "origin": "100 180 0", "size": "120 120",
+               "image": "models/util/composelayer.json", "copybackground": False}
+    sibling_child = layer(3, "0 0 0", "120 120", parent=20)
+    particle = {"id": 4, "name": "static particle root", "origin": "200 0 0",
+                "particle": "particles/root.json", "parent": 10}
+    composition_args = ("--render-scale", "1", "--msaa", "off")
+    image, stats = render(engine, root / "authored-composition-chain", "stretch",
+                          [background, sibling, sibling_child, parent, child, particle],
+                          {1: Image.new("RGB", (8, 8), BLUE), 2: Image.new("RGB", (8, 8), RED),
+                           3: Image.new("RGB", (8, 8), GREEN)},
+                          effect="composition_chain", canvas=(640, 360), extra_args=composition_args,
+                          particle_child_depth=False)
+    check("the earlier sibling occupies a 120x120 composition scratch target",
+          bool(re.search(r"_rt_compositionScratch_[^@;]+@120x120x", stats)), True)
     check("authored composition effects retain the child and copied background at scene pixels",
           [image.getpixel((160, 90)), image.getpixel((240, 90))], [BLUE, GREEN])
+    check("authored composition effects sample the earlier sibling",
+          image.getpixel((50, 90)), RED)
+    check("the depth-disabled static particle child contributes to the effect input",
+          min(image.getpixel((260, 90))) > 240, True)
+
+    # Depth in a descendant particle material must retain scene-space capture.
+    image, stats = render(engine, root / "composition-particle-depth", "stretch",
+                          [dict(parent, effects=[]), particle], {}, canvas=(640, 360),
+                          extra_args=composition_args, particle_child_depth=True)
+    check("a depth-tested static particle keeps the depth-capable composition target",
+          "_rt_compositionScratch_" in stats, False)
+    check("the depth-tested static particle is visible", min(image.getpixel((260, 90))) > 240, True)
 
     # A translated group clips its child at the authored edge without moving
     # the portion of the child that remains inside the group.

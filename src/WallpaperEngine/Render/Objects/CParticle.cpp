@@ -1520,6 +1520,19 @@ void CParticle::updateRopeTrailHistory (float dt) {
 
 const Particle& CParticle::getParticle () const { return m_particle; }
 
+bool CParticle::supportsLocalComposition () const {
+    // Only static, planar sprite trees can share an authored color-only capture.
+    if (!m_initialized || (m_particle.flags & (1 | 4)) != 0 || m_hasRefract || m_useRopeRenderer
+        || !m_followChildren.empty ()) return false;
+    return std::ranges::all_of (m_draws, [] (const auto& draw) {
+        return draw.pass->getPass ().shader == "genericparticle"
+            && draw.pass->getDepthtestMode () != DepthtestMode_Enabled
+            && draw.pass->getDepthwriteMode () != DepthwriteMode_Enabled;
+    }) && std::ranges::all_of (m_children, [] (const auto& child) {
+        return child.renderer->supportsLocalComposition ();
+    });
+}
+
 const float& CParticle::getBrightness () const { return m_overbright; }
 
 const float& CParticle::getUserAlpha () const { return getInstanceOverride ().alpha->value->getFloat (); }
@@ -4678,8 +4691,17 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     const bool canvasTrail = !reflection && !is3D && trail;
     // Match the native trail's canvas-space eye and emitter inverse. Folding
     // the canvas center into the inverse can shift a corner by one subpixel.
-    const bool canvasEye = canvasTrail && !m_useRopeRenderer && m_hasRefract && (m_particle.flags & 4) == 0;
-    m_modelMatrixInverse = glm::inverse (canvasEye ? emitter
+    const bool spriteTrail = canvasTrail && !m_useRopeRenderer && (m_particle.flags & 4) == 0;
+    const auto* group = spriteTrail && !worldSpace && m_particle.parent && getScene ().isRenderingToComposition ()
+        && getScene ().getCompositionRenderProjection (*getScene ().getActiveRenderTarget ())
+        ? dynamic_cast<const CImage*> (getScene ().getObject (*m_particle.parent)) : nullptr;
+    const bool localTrail = group && group->isCompositionLayer ();
+    const bool canvasEye = spriteTrail && (m_hasRefract || localTrail);
+    // Inside a captured group the sprite trail faces the canvas eye in
+    // group-local space. Its projected position still uses the full hierarchy.
+    const glm::mat4 trailEmitter = localTrail
+        ? flipY * glm::inverse (group->resolveWorldMatrix ()) * flipY * emitter : emitter;
+    m_modelMatrixInverse = glm::inverse (canvasEye ? trailEmitter
         : canvasTrail ? centeredCanvas * emitter : m_modelMatrix);
 
     const glm::mat4& view = reflection ? reflection->view : camera.getLookAt ();

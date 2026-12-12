@@ -339,6 +339,7 @@ public:
     [[nodiscard]] bool isPlaying () const { return m_emitting; }
 
     [[nodiscard]] const Particle& getParticle () const;
+    [[nodiscard]] bool supportsLocalComposition () const;
 
     [[nodiscard]] const float& getBrightness () const override;
     [[nodiscard]] const float& getUserAlpha () const override;

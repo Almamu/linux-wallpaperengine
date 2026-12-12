@@ -51,7 +51,8 @@ bool materialUsesDepth (const Material* material) {
     });
 }
 
-bool requiresSceneSpaceComposition (const Object& object) {
+bool requiresSceneSpaceComposition (const CObject& renderable) {
+    const auto& object = renderable.getObject ();
     if (const auto* child = dynamic_cast<const Image*> (&object)) {
         if (child->model->fullscreen || child->perspective->value->getBool ()
             || child->model->filename == "models/util/composelayer_depthtest.json"
@@ -65,8 +66,10 @@ bool requiresSceneSpaceComposition (const Object& object) {
         });
     }
     if (const auto* child = dynamic_cast<const Particle*> (&object)) {
-        return !child->children.empty ()
-            || (child->material && materialUsesDepth (child->material->material.get ()));
+        if (child->material && materialUsesDepth (child->material->material.get ())) return true;
+        if (child->children.empty ()) return false;
+        const auto* particles = dynamic_cast<const Objects::CParticle*> (&renderable);
+        return !particles || !particles->supportsLocalComposition ();
     }
     return object.is<Text> () || object.is<Shape> () || object.is<Model3D> ();
 }
@@ -1180,7 +1183,9 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
         clearColor = glm::ceil (glm::clamp (schemeColor, 0.0f, 1.0f) * 255.0f - 0.5f) / 255.0f;
     }
 
-    // bind the vertex array
+    // A prepared first frame can draw a composition background before
+    // CWallpaper's first presentation creates this context-local VAO.
+    if (m_vaoBuffer == GL_NONE) glGenVertexArrays (1, &m_vaoBuffer);
     glBindVertexArray (this->m_vaoBuffer);
     // Keep ordinary scene geometry multisampled, including after intermediate
     // scene-color reads. Post-processing uses the resolved single-sample target.
@@ -1268,7 +1273,7 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     if (hasAuthoredCompositionCapture && m_camera->isOrthogonal () && !isHdr ()) {
         for (const FrameRenderEntry& entry : renderOrder) {
             const auto& child = entry.object->getObject ();
-            if (!child.parent || !requiresSceneSpaceComposition (child)) continue;
+            if (!child.parent || !requiresSceneSpaceComposition (*entry.object)) continue;
             auto parent = child.parent;
             while (parent && sceneSpaceCompositions.insert (*parent).second) {
                 const auto* next = getObject (*parent);
@@ -1313,10 +1318,16 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
             const float longestEdge = std::max (authored.x, authored.y) * getRenderScale ();
             const auto extent = authored * std::min (1.0f, *captureMaxExtent / longestEdge);
             const auto pixels = calculateTargetSize (extent, getRenderScale ());
-            const std::string name = "_rt_compositionScratch_" + std::to_string (compositionDepth);
+            std::string name = "_rt_compositionScratch_" + std::to_string (compositionDepth);
             auto scratch = find (name);
-            // Keep the first admitted extent at this depth. Other sizes use
-            // their scene targets without replacing storage every frame.
+            // Keep the first allocation stable. A differently sized effect
+            // chain needs its own input resolution for masks and filtering.
+            // Share one additional target per depth, never one per size.
+            if (scratch && (scratch->getRealWidth () != pixels.x || scratch->getRealHeight () != pixels.y)
+                && composition->getImage ().effects.size () >= 2) {
+                name += "_effects";
+                scratch = find (name);
+            }
             if (!scratch) {
                 scratch = create (name, namedTarget->getFormat (), namedTarget->getFlags (), 1.0f, extent, extent);
             }
