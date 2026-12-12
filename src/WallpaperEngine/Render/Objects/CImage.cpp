@@ -3230,9 +3230,14 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     };
     uploadIfChanged (m_effectSpacePosition, sceneQuad ? sceneQuadTriangles (effectSpacePosition) : effectSpacePosition,
         m_cachedEffectSpacePosition);
-    uploadIfChanged (m_copySpacePosition, composition ? sceneQuadTriangles (copySpacePosition) : copySpacePosition,
+    // Scroll samples the cropped source via a separate copy. Use the scene
+    // diagonal there too, or filtering a padded texture can change a texel.
+    const bool scrollCopy = sceneQuad && !m_finalPassRouting->samplesSourceTexture
+        && m_finalPassRouting->pass->getPass ().shader == "effects/scroll";
+    const bool copyQuad = composition || scrollCopy;
+    uploadIfChanged (m_copySpacePosition, copyQuad ? sceneQuadTriangles (copySpacePosition) : copySpacePosition,
         m_cachedCopySpacePosition);
-    uploadIfChanged (m_texcoordCopy, composition ? sceneQuadTriangles (texcoordCopy) : texcoordCopy,
+    uploadIfChanged (m_texcoordCopy, copyQuad ? sceneQuadTriangles (texcoordCopy) : texcoordCopy,
         m_cachedTexcoordCopy);
     if (sceneQuad) {
 	const bool samplesSource = this->m_finalPassRouting->samplesSourceTexture;

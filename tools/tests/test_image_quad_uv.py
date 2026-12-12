@@ -81,6 +81,22 @@ class ImageQuadUV(unittest.TestCase):
             self.assertLess(frame.getpixel((160, 90))[0], 8)
             self.assertGreater(frame.crop((128, 58, 192, 122)).getextrema()[0][1], 235)
 
+            # Put the nonlinear vertex probe on the source copy. A zero-speed
+            # scroll reads that copy without changing the sampled position.
+            (root / 'models/probe.json').write_text(json.dumps({'material': 'materials/probe.json'}))
+            (root / 'shaders/effects').mkdir()
+            for stage in ('vert', 'frag'):
+                (root / f'shaders/effects/scroll.{stage}').write_text((root / f'shaders/copy.{stage}').read_text())
+            scroll = json.loads((root / 'materials/readback.json').read_text())
+            scroll['passes'][0]['shader'] = 'effects/scroll'
+            (root / 'materials/scroll.json').write_text(json.dumps(scroll))
+            (root / 'effects/probe.json').write_text(json.dumps({
+                'passes': [{'material': 'materials/scroll.json'}]}))
+            (root / 'frame.png').unlink()
+            frame, _ = render_scene(self, root, scene)
+            self.assertLess(frame.getpixel((160, 90))[0], 8)
+            self.assertGreater(frame.crop((128, 58, 192, 122)).getextrema()[0][1], 235)
+
             # A fullscreen post-process draws its last effect directly on the scene.
             (root / 'models/probe.json').write_text(json.dumps({
                 'material': 'materials/base.json', 'fullscreen': True, 'passthrough': True}))
