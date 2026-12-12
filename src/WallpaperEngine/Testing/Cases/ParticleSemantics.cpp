@@ -298,6 +298,29 @@ TEST_CASE ("turbulent velocity rounds the angle and scaled speed range before ro
     CHECK (rng () == 3890346734u);
 }
 
+TEST_CASE ("turbulent velocity preserves the rounded sine of the launch angle", "[particle][noise]") {
+    WallpaperEngine::Data::Model::Project project {};
+    const auto object = WallpaperEngine::Data::Parsers::ObjectParser::parse (
+        WallpaperEngine::Data::JSON::JSON::parse (R"({"id":1,"particle":{"initializer":[
+            {"name":"turbulentvelocityrandom","scale":0.1,"offset":-0.5}
+        ]}})"), project
+    );
+    const auto* particle = object->as<Particle> ();
+    REQUIRE (particle != nullptr);
+    REQUIRE (particle->initializers.size () == 1);
+    const auto* init = particle->initializers.front ()->as<TurbulentVelocityRandomInitializer> ();
+    REQUIRE (init != nullptr);
+
+    // Two Ember launches with opposite one-ULP errors in the horizontal velocity.
+    const auto horizontal = [&] (unsigned word, float time, float rate, float speed) {
+        std::mt19937 rng (123456789);
+        rng.discard (word);
+        return WallpaperEngine::Render::Objects::sampleParticleTurbulentVelocity (rng, *init, time, rate, speed).x;
+    };
+    CHECK (horizontal (10249, 0x1.547e28p+1f, .75f, .84f) == 0x1.91136ep+6f);
+    CHECK (horizontal (6358, 0x1.16a162p-2f, .58f, .69f) == 0x1.494786p+5f);
+}
+
 TEST_CASE ("turbulent velocity uses the native scalar time field", "[particle][noise]") {
     using WallpaperEngine::Render::Utils::simplexNoise1D;
     // Values independently decoded from native 14027b090 and its permutation.

@@ -2929,8 +2929,14 @@ glm::vec3 WallpaperEngine::Render::Objects::sampleParticleTurbulentVelocity (
     const float sample = (ownerTime + phase) * (init.timeScale->value->getFloat () * rate);
     const float angle = simplexNoise1D (sample) * glm::pi<float> () * init.scale->value->getFloat ()
         + init.offset->value->getFloat ();
-    const glm::vec3 direction = glm::mat3 (glm::rotate (glm::mat4 (1.0f), angle, init.right->value->getVec3 ()))
-        * init.forward->value->getVec3 ();
+    // Round the sine and cosine once on the way back to the float rotation matrix.
+    const float s = static_cast<float> (std::sin (static_cast<double> (angle)));
+    const float c = static_cast<float> (std::cos (static_cast<double> (angle)));
+    const glm::vec3 axis = glm::normalize (init.right->value->getVec3 ());
+    const glm::vec3 skew = s * axis;
+    const glm::mat3 rotation = glm::outerProduct (axis, (1.0f - c) * axis)
+        + glm::mat3 ({c, skew.z, -skew.y}, {-skew.z, c, skew.x}, {skew.y, -skew.x, c});
+    const glm::vec3 direction = rotation * init.forward->value->getVec3 ();
     // Preserve the authored forward magnitude and reflect Y only after rotation.
     return direction * glm::vec3 (1.0f, -1.0f, 1.0f) * speed;
 }
