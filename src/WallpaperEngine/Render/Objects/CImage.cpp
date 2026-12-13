@@ -1074,7 +1074,8 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTr
     const bool ropeAdmitted = !this->m_puppetPublishedSceneBones.empty ();
     // Skin in model space so projecting a vertex does not require a round
     // trip through normalized UVs and the baked edges of the layer.
-    const bool planarPuppet = stepRope && !ropeAdmitted && usesCanvasProjection ();
+    const bool planarPuppet = stepRope && !ropeAdmitted && usesCanvasProjection ()
+        && glm::mat3 (m_sceneModelMatrix) == glm::mat3 (1.0f);
     const bool virtualPuppet = stepRope && !ropeAdmitted && !scene.camera.projection.isPerspective
         && m_image.perspective->value->getBool () && !m_image.model->fullscreen;
     const bool localPuppet = virtualPuppet || planarPuppet;
@@ -3303,12 +3304,15 @@ glm::vec4 CImage::projectEffectOrigin (
 bool CImage::usesCanvasProjection () const {
     return !m_image.model->fullscreen && !m_image.perspective->value->getBool ()
         && !getScene ().getScene ().camera.projection.isPerspective && !getScene ().isRenderingToComposition ()
-        && glm::mat3 (m_sceneModelMatrix) == glm::mat3 (1.0f) && m_image.alignment == "center";
+        && m_image.alignment == "center";
 }
 
 void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
     if (this->m_size.x == 0.0f || this->m_size.y == 0.0f) return;
-    const bool canvasQuad = !m_hasPuppetMesh && usesCanvasProjection ();
+    const bool rotated = !m_localCompositionCapture && transform.angles.z != 0.0f
+        && transform.angles.x == 0.0f && transform.angles.y == 0.0f;
+    const bool canvasQuad = !m_hasPuppetMesh && usesCanvasProjection ()
+        && (rotated || glm::mat3 (m_sceneModelMatrix) == glm::mat3 (1.0f));
     // A child inherits its resolved scale before its corners are baked. Recovering
     // the scale from rounded edge positions can change the rasterized coverage.
     const glm::vec2 scale = canvasQuad ? glm::vec2 (transform.scale.x, -transform.scale.y)
@@ -3316,8 +3320,14 @@ void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
     m_effectSceneModel = glm::scale (glm::translate (m_sceneModelMatrix, m_sceneCenter), glm::vec3 (scale, 1.0f));
     m_effectSceneProjection = m_sceneViewProjectionMatrix * m_effectSceneModel;
     if (canvasQuad) {
+        // The local Z rotation belongs to the two basis vectors. Its pivot is
+        // the layer origin, so the origin itself receives only the camera offsets.
+        auto screen = m_modelViewProjectionScreen;
+        if (rotated) {
+            screen = glm::translate (m_sceneViewProjectionMatrix, glm::vec3 (resolveParallaxOffset (), transform.origin.z));
+        }
         m_effectSceneProjection[3] = projectEffectOrigin (
-            m_modelViewProjectionScreen, { getScene ().getWidth (), getScene ().getHeight () }, transform.origin
+            screen, { getScene ().getWidth (), getScene ().getHeight () }, transform.origin
         );
     }
     this->m_effectSceneProjectionInverse = glm::inverse (this->m_effectSceneProjection);
