@@ -1744,8 +1744,8 @@ void CText::rebuildTextureFrom (const std::string& text) {
     } else if (!m_usingMsdf) {
 	rasterSize = { static_cast<int> (width), static_cast<int> (height) };
 	pixels.resize (static_cast<size_t> (rasterSize.x) * rasterSize.y);
-        // Separated gray glyphs must be projected independently. A single large
-        // quad changes subpixel interpolation and can leak coverage past an edge.
+        // The atlas isolates each glyph with a transparent gutter even when
+        // their quads touch. Only the shared line bitmap needs a gap in layout.
         std::vector<glm::ivec2> pageOrigins;
         useGrayPage = hasInk && maximumSize >= TextGlyphPage::extent && m_lastSpacing == glm::vec2 (0.0f);
         TextGlyphSeparation gaps;
@@ -1773,7 +1773,7 @@ void CText::rebuildTextureFrom (const std::string& text) {
                     else useGrayPage = false;
                 }
                 separated = separated && gaps.add ({ originX, originY }, bitmapSize);
-                if (separated && bitmapSize.x != 0 && bitmapSize.y != 0) {
+                if ((useGrayPage || separated) && bitmapSize.x != 0 && bitmapSize.y != 0) {
                     const float left = static_cast<float> (originX + x0) + line.meshOffset;
                     const float top = static_cast<float> (originY + y0);
                     glyphPlacements.push_back ({ atlasOrigins.size (),
@@ -1783,12 +1783,11 @@ void CText::rebuildTextureFrom (const std::string& text) {
 		penX += glyph.advance + m_lastSpacing.x;
 	    }
 	}
-        if (!separated) {
-            glyphPlacements.clear ();
-            useGrayPage = false;
-        } else if (useGrayPage) {
+        if (useGrayPage) {
             atlasOrigins.swap (pageOrigins);
             rasterSize = glm::ivec2 (TextGlyphPage::extent);
+        } else if (!separated) {
+            glyphPlacements.clear ();
         }
     }
     FT_Set_Transform (m_ftFace, nullptr, nullptr);
