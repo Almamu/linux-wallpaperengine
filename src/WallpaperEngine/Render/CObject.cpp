@@ -103,7 +103,7 @@ glm::vec2 CObject::calculateParallaxOffset (
     // The native renderer subtracts the influenced cursor in canvas coordinates
     // from the root layer's origin, not from the canvas center. Omitting the
     // origin term makes off-center backgrounds expose clear color (Gojo).
-    return (rootOrigin - cursor) * depth * amount * glm::vec2 (1.0f, -1.0f);
+    return (rootOrigin - cursor) * amount * depth * glm::vec2 (1.0f, -1.0f);
 }
 
 glm::vec2 CObject::resolveParallaxOffset () const {

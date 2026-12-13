@@ -173,7 +173,7 @@ private:
     void renderPuppetAlbedo ();
     [[nodiscard]] const WallpaperEngine::Data::Model::MdlAnimationClip* findPuppetAnimationClip (uint32_t id) const;
     void selectPuppetAnimations (double sceneTime);
-    void updatePuppetPositionBuffer (const glm::vec2& size, bool stepRope = false);
+    void updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTransform* transform = nullptr);
     void updatePuppetClippingCommands (const PuppetClippingPlan& plan);
     [[nodiscard]] std::optional<ResolvedTransform> puppetAttachmentTransform (const std::string& name) const;
     void setupPuppetGeometryCallback (Effects::CPass* pass, bool samplesSourceTexture) const;
@@ -195,6 +195,7 @@ private:
 	const glm::vec3& origin, const glm::vec2& size, const glm::vec3& scale, float sceneWidth, float sceneHeight
     );
     void uploadGeometryBuffers (const glm::vec2& size);
+    bool usesCanvasProjection () const;
     void updateEffectSceneMatrix (const ResolvedTransform& transform);
     void ensureTargetQuad ();
     [[nodiscard]] bool shouldRenderFinalPass (bool isLastPass) const;

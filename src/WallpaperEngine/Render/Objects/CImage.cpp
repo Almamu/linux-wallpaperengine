@@ -974,7 +974,8 @@ void CImage::selectPuppetAnimations (const double sceneTime) {
     }
 }
 
-void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const bool stepRope) {
+void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTransform* transform) {
+    const bool stepRope = transform != nullptr;
     if (this->m_puppetRawPositions.empty ()) {
 	return;
     }
@@ -1071,12 +1072,18 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const bool stepR
 
     const bool hasSkinWeights = !this->m_puppetBlendWeights.empty ();
     const bool ropeAdmitted = !this->m_puppetPublishedSceneBones.empty ();
-    // A 2D puppet with a virtual camera is skinned in model space. Project
-    // the canvas corner before the layer origin, as for planar particles.
-    // The setup upload, rope overrides and actual 3D scenes use their own basis.
-    const bool localPuppet = stepRope && !ropeAdmitted && !scene.camera.projection.isPerspective
+    // Skin in model space so projecting a vertex does not require a round
+    // trip through normalized UVs and the baked edges of the layer.
+    const bool planarPuppet = stepRope && !ropeAdmitted && usesCanvasProjection ();
+    const bool virtualPuppet = stepRope && !ropeAdmitted && !scene.camera.projection.isPerspective
         && m_image.perspective->value->getBool () && !m_image.model->fullscreen;
-    if (localPuppet) {
+    const bool localPuppet = virtualPuppet || planarPuppet;
+    if (planarPuppet) {
+        const glm::vec2 canvasSize (getScene ().getWidth (), getScene ().getHeight ());
+        m_modelViewProjectionScreen[3] = projectEffectOrigin (m_modelViewProjectionScreen, canvasSize, transform->origin);
+        m_modelViewProjectionScreen = glm::scale (m_modelViewProjectionScreen, glm::vec3 (glm::vec2 (transform->scale), 1.0f));
+        m_modelViewProjectionScreenInverse = glm::inverse (m_modelViewProjectionScreen);
+    } else if (virtualPuppet) {
         const glm::vec2 halfCanvas (this->getScene ().getWidth () * 0.5f, this->getScene ().getHeight () * 0.5f);
         const auto canvas = glm::translate (m_modelViewProjectionScreen, glm::vec3 (-halfCanvas, 0.0f));
         const glm::vec2 stretch (m_pos.z - m_pos.x, m_pos.y - m_pos.w);
@@ -3293,11 +3300,15 @@ glm::vec4 CImage::projectEffectOrigin (
     return glm::translate (canvas, glm::vec3 (origin.x, -origin.y, 0.0f))[3];
 }
 
-void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
-    if (this->m_size.x == 0.0f || this->m_size.y == 0.0f) return;
-    const bool canvasQuad = !m_hasPuppetMesh && !m_image.model->fullscreen && !m_image.perspective->value->getBool ()
+bool CImage::usesCanvasProjection () const {
+    return !m_image.model->fullscreen && !m_image.perspective->value->getBool ()
         && !getScene ().getScene ().camera.projection.isPerspective && !getScene ().isRenderingToComposition ()
         && glm::mat3 (m_sceneModelMatrix) == glm::mat3 (1.0f) && m_image.alignment == "center";
+}
+
+void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
+    if (this->m_size.x == 0.0f || this->m_size.y == 0.0f) return;
+    const bool canvasQuad = !m_hasPuppetMesh && usesCanvasProjection ();
     // A child inherits its resolved scale before its corners are baked. Recovering
     // the scale from rounded edge positions can change the rasterized coverage.
     const glm::vec2 scale = canvasQuad ? glm::vec2 (transform.scale.x, -transform.scale.y)
@@ -3352,7 +3363,7 @@ void CImage::updateScreenSpacePosition (const ResolvedTransform& transform) {
 	    this->m_modelViewProjectionCopyInverse = this->m_modelViewProjectionScreenInverse;
 	}
 
-	if (this->m_hasPuppetMesh) this->updatePuppetPositionBuffer (this->m_size, true);
+	if (this->m_hasPuppetMesh) this->updatePuppetPositionBuffer (this->m_size, &transform);
 	return;
     }
 
@@ -3473,7 +3484,7 @@ void CImage::updateScreenSpacePosition (const ResolvedTransform& transform) {
     }
     // Rope vertices compensate against the completed draw model; setup still samples
     // without stepping, and each render update evaluates the puppet exactly once.
-    if (this->m_hasPuppetMesh) this->updatePuppetPositionBuffer (this->m_size, true);
+    if (this->m_hasPuppetMesh) this->updatePuppetPositionBuffer (this->m_size, &transform);
 }
 
 auto CImage::calculatePerspectiveSceneMatrices (const glm::mat4& world, const glm::mat4& viewProjection)

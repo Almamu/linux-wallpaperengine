@@ -303,6 +303,15 @@ TEST_CASE ("Orthographic parallax smooths the camera eye independently of mouse 
     CHECK (CScene::advanceParallaxCursor (center, extent, { 0, 1 }, 0.5f, 0, 0, eye) == glm::vec2 (216, 442));
 }
 
+TEST_CASE ("parallax applies camera amount before layer depth", "[parallax][regression]") {
+    // A one-ULP change in Y here moves a skinned corner across a subpixel boundary.
+    const auto offset = WallpaperEngine::Render::CObject::calculateParallaxOffset (
+        { 1913.17004f, 1865.18604f }, glm::vec2 (0.7f), { 1929.0233f, 1087.5542f }, 0.07f
+    );
+    CHECK (offset.x == -0.776810348033905f);
+    CHECK (offset.y == -38.10395812988281f);
+}
+
 TEST_CASE ("Off-center parallax layers use their root origin relative to the canvas cursor") {
     using WallpaperEngine::Render::CObject;
     // 3100265648's left background has only 14.89 authored pixels of left
