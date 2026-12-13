@@ -1934,6 +1934,25 @@ TEST_CASE ("orthographic particle projection preserves native dot products acros
     }
 }
 
+TEST_CASE ("water wave projection retains native dot products only for the built-in shader", "[shader][waterwaves]") {
+    const auto assets = shaderAssets ("");
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap combos;
+    const std::string source = "uniform mat4 g_ModelViewProjectionMatrix;\n"
+        "attribute vec3 a_Position;\n"
+        "void main() { gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix); }\n";
+    for (const auto* name : { "custom", "effects/waterwaves", "custom" }) {
+        CAPTURE (name);
+        ShaderUnit vertex (GLSLContext::UnitType_Vertex, name, source, *assets, constants, textures, textures,
+            combos, combos);
+        const auto& result = vertex.compile ();
+        const bool waves = std::string_view (name) == "effects/waterwaves";
+        CHECK ((result.find ("dot(rows[3], corner)") != std::string::npos) == waves);
+        CHECK ((result.find ("mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix)") != std::string::npos) == !waves);
+    }
+}
+
 TEST_CASE ("refractive sprites and trails reflect both off-diagonal entries only in 2D", "[shader][particle]") {
     const auto assets = shaderAssets ("");
     const ShaderConstantMap constants;
