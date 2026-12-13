@@ -2518,13 +2518,21 @@ void CImage::setupPasses () {
 	    // Native honors nopadding on the direct source quad only.
 	    const bool inset = this->m_texcoordScene != GL_NONE
 		&& (samplesSourceTexture ? !this->m_image.model->nopadding : !this->m_texture->isAnimated ());
+	    // A solid layer samples the full effect texture, with the same
+	    // triangle split as the intermediate targets and no source inset.
+	    GLuint sceneTexcoord = inset ? m_texcoordScene : texcoord;
+	    if (!samplesSourceTexture && m_image.model->solidlayer && !m_image.model->passthrough
+		&& !m_hasPuppetMesh && !m_image.model->fullscreen) {
+		ensureTargetQuad ();
+		sceneTexcoord = m_texcoordTarget;
+	    }
 	    this->m_finalPassRouting = FinalPassRouting {
 		.pass = pass,
 		.offscreenTarget = drawTo,
 		.input = asInput,
 		.offscreenPosition = spacePosition,
 		.offscreenTexcoord = texcoord,
-		.sceneTexcoord = inset ? this->m_texcoordScene : texcoord,
+		.sceneTexcoord = sceneTexcoord,
 		.offscreenProjection = projection,
 		.offscreenProjectionInverse = inverseProjection,
 		.samplesSourceTexture = samplesSourceTexture,
@@ -3237,7 +3245,10 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
 	-half.x, -half.y, 0, -half.x, half.y, 0, half.x, -half.y, 0,
 	half.x, -half.y, 0, -half.x, half.y, 0, half.x, half.y, 0
     };
-    uploadIfChanged (m_effectSpacePosition, sceneQuad ? sceneQuadTriangles (effectSpacePosition) : effectSpacePosition,
+    const bool solidEffect = m_finalPassDrawsToScene && m_image.model->solidlayer && m_texcoordTarget != GL_NONE
+        && m_finalPassRouting->sceneTexcoord == m_texcoordTarget;
+    uploadIfChanged (m_effectSpacePosition,
+        (sceneQuad || solidEffect) ? sceneQuadTriangles (effectSpacePosition) : effectSpacePosition,
         m_cachedEffectSpacePosition);
     // Scroll samples the cropped source via a separate copy. Use the scene
     // diagonal there too, or filtering a padded texture can change a texel.
