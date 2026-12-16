@@ -1,8 +1,8 @@
-#include <cmath>
 #include "WallpaperEngine/Render/Objects/CImage.h"
 #include "WallpaperEngine/Render/Objects/CParticle.h"
 #include "WallpaperEngine/Render/Objects/CSound.h"
 #include "WallpaperEngine/Render/Objects/CText.h"
+#include <cmath>
 
 #include "WallpaperEngine/Render/WallpaperState.h"
 
