@@ -1,4 +1,6 @@
 #include "CPass.h"
+#include <algorithm>
+#include <array>
 #include <sstream>
 #include <utility>
 
@@ -6,6 +8,8 @@
 
 #include "WallpaperEngine/Data/Model/Effect.h"
 #include "WallpaperEngine/Data/Model/Material.h"
+#include "WallpaperEngine/Data/Model/PointLight.h"
+#include "WallpaperEngine/Render/SceneTransform.h"
 
 #include "WallpaperEngine/Render/CFBO.h"
 #include "WallpaperEngine/Render/Objects/CImage.h"
@@ -361,7 +365,78 @@ void CPass::setupRenderReferenceUniforms () {
     }
 }
 
+bool CPass::usesPointLights () const {
+    return !this->m_pointLights.empty ();
+}
+
+void CPass::setImageLightTransform (const glm::mat4& model) {
+    // A zero-scale layer can still have a pass configured for it.
+    this->m_imageLightModel = glm::determinant (model) != 0.0f ? model : glm::mat4 (1.0f);
+    const glm::mat4 inverseModel = glm::inverse (this->m_imageLightModel);
+    this->m_imageLightViewProjection = *this->m_modelViewProjectionMatrix * inverseModel;
+    this->m_imageLightNormal = glm::transpose (glm::mat3 (inverseModel));
+}
+
+void CPass::uploadPointLights () const {
+    if (!this->usesPointLights ()) {
+        return;
+    }
+
+    const auto& scene = this->m_renderable.getScene ();
+    const glm::vec2 halfSize (scene.getWidth () / 2.0f, scene.getHeight () / 2.0f);
+    std::array<glm::vec4, 2 * PointLight::MaxPerPass> data;
+    int count = 0;
+
+    for (const auto* light : this->m_pointLights) {
+        const float radius = light->radius->value->getFloat ();
+        const float intensity = light->intensity->value->getFloat ();
+        if (!light->groupVisible->value->getBool () || radius <= 0.0f || intensity <= 0.0f) {
+            continue;
+        }
+
+        const auto origin = resolveTransform (scene, *light).origin;
+        const glm::vec3 worldPosition (origin.x - halfSize.x, halfSize.y - origin.y, origin.z);
+        data[2 * count] = glm::vec4 (worldPosition, radius);
+        data[2 * count + 1] = glm::vec4 (light->color->value->getVec3 (), intensity);
+        if (++count == PointLight::MaxPerPass) {
+            break;
+        }
+    }
+
+    if (this->m_pointLightCountLocation != -1) {
+        glUniform1i (this->m_pointLightCountLocation, count);
+        if (count > 0) {
+            glUniform4fv (this->m_pointLightDataLocation, 2 * count, glm::value_ptr (data.front ()));
+        }
+    }
+
+    if (this->m_legacyLightPositionLocation != -1) {
+        // The older image shader has four slots and uses inverse-square attenuation.
+        // Its fourth RGB value is packed into the alpha channels of the first three.
+        std::array<glm::vec3, 4> positions;
+        positions.fill (glm::vec3 (0.0f, 0.0f, 10000.0f));
+        std::array<glm::vec4, 3> colors;
+        colors.fill (glm::vec4 (0.0f));
+        for (int i = 0; i < std::min (count, 4); ++i) {
+            const auto& positionRadius = data[2 * i];
+            const auto& colorIntensity = data[2 * i + 1];
+            positions[i] = glm::vec3 (positionRadius);
+            const auto color = glm::vec3 (colorIntensity) * colorIntensity.w * positionRadius.w * positionRadius.w;
+            if (i < 3) {
+                colors[i] = glm::vec4 (color, 0.0f);
+            } else {
+                colors[0].w = color.r;
+                colors[1].w = color.g;
+                colors[2].w = color.b;
+            }
+        }
+        glUniform3fv (this->m_legacyLightPositionLocation, positions.size (), glm::value_ptr (positions.front ()));
+        glUniform4fv (this->m_legacyLightColorLocation, colors.size (), glm::value_ptr (colors.front ()));
+    }
+}
+
 void CPass::setupRenderUniforms () {
+    this->uploadPointLights ();
     // add uniforms
     for (const auto& value : this->m_uniforms | std::views::values) {
 	switch (value->type) {
@@ -546,6 +621,8 @@ std::optional<std::reference_wrapper<std::string>> CPass::getTarget () const { r
 Render::Shaders::Shader* CPass::getShader () const { return this->m_shader; }
 
 GLuint CPass::getProgramID () const { return this->m_programID; }
+
+GLuint CPass::getPosition () const { return this->a_Position; }
 
 void CPass::setGeometryCallback (
     GeometryCallback setupAttribs, GeometryCallback drawGeometry, GeometryCallback cleanupAttribs
@@ -853,12 +930,34 @@ void CPass::setupUniforms () {
     const auto& sceneData = this->m_renderable.getScene ().getScene ();
     const auto& recorder = this->m_renderable.getScene ().getAudioContext ().getRecorder ();
 
+    this->m_pointLightCountLocation = glGetUniformLocation (this->m_programID, "g_LwePointLightCount");
+    this->m_pointLightDataLocation = glGetUniformLocation (this->m_programID, "g_LwePointLightData[0]");
+    this->m_legacyLightPositionLocation = glGetUniformLocation (this->m_programID, "g_LightsPosition[0]");
+    this->m_legacyLightColorLocation = glGetUniformLocation (this->m_programID, "g_LightsColorPremultiplied[0]");
+    if (this->m_pointLightCountLocation != -1 || this->m_legacyLightPositionLocation != -1) {
+        for (const auto& object : sceneData.objects) {
+            if (object->is<PointLight> ()) {
+                this->m_pointLights.push_back (object->as<PointLight> ());
+            }
+        }
+    }
+
     // lighting variables
     this->addUniform ("g_LightAmbientColor", sceneData.colors.ambient->value->getVec3 ());
     this->addUniform ("g_LightSkylightColor", sceneData.colors.skylight->value->getVec3 ());
     // register variables like brightness and alpha with some default value
     this->addUniform ("g_Brightness", renderable.getBrightness ());
-    this->addUniform ("g_UserAlpha", renderable.getUserAlpha ());
+    // An effect can bind its own opacity to g_UserAlpha through a material parameter.
+    const auto hasUserAlphaConstant = [this] (const auto& constants) {
+        return std::ranges::any_of (constants, [this] (const auto& constant) {
+            const auto [vertex, fragment] = this->m_shader->findParameter (constant.first);
+            const auto* parameter = vertex != nullptr ? vertex : fragment;
+            return parameter != nullptr && parameter->getName () == "g_UserAlpha";
+        });
+    };
+    if (!hasUserAlphaConstant (this->m_override.constants) && !hasUserAlphaConstant (this->m_pass.constants)) {
+        this->addUniform ("g_UserAlpha", renderable.getUserAlpha ());
+    }
     this->addUniform ("g_Alpha", renderable.getAlpha ());
     this->addUniform ("g_Color", renderable.getColor ());
     this->addUniform ("g_Color4", renderable.getColor4 ());
@@ -872,10 +971,20 @@ void CPass::setupUniforms () {
     this->addUniform ("g_ModelViewProjectionMatrixInverse", &this->m_modelViewProjectionMatrixInverse);
     this->addUniform ("g_ModelViewProjectionMatrix", &this->m_modelViewProjectionMatrix);
     this->addUniform ("g_EffectModelViewProjectionMatrix", &this->m_modelViewProjectionMatrix);
-    this->addUniform ("g_ModelMatrix", &this->m_modelMatrix);
+    if (this->usesPointLights () && renderable.is<CImage> ()) {
+        this->addUniform ("g_ModelMatrix", &this->m_imageLightModel);
+        this->addUniform ("g_ViewProjectionMatrix", &this->m_imageLightViewProjection);
+        this->addUniform ("g_NormalModelMatrix", &this->m_imageLightNormal);
+        this->addUniform ("g_AltModelMatrix", &this->m_imageLightModel);
+        this->addUniform ("g_AltViewProjectionMatrix", &this->m_imageLightViewProjection);
+        this->addUniform ("g_AltNormalModelMatrix", &this->m_imageLightNormal);
+        this->addUniform ("g_EyePosition", &this->m_imageLightEye);
+    } else {
+        this->addUniform ("g_ModelMatrix", &this->m_modelMatrix);
+        this->addUniform ("g_NormalModelMatrix", glm::identity<glm::mat3> ());
+        this->addUniform ("g_ViewProjectionMatrix", &this->m_viewProjectionMatrix);
+    }
     this->addUniform ("g_EffectModelMatrix", &this->m_modelMatrix);
-    this->addUniform ("g_NormalModelMatrix", glm::identity<glm::mat3> ());
-    this->addUniform ("g_ViewProjectionMatrix", &this->m_viewProjectionMatrix);
     this->addUniform ("g_PointerPosition", scene.getMousePosition ());
     this->addUniform ("g_PointerPositionLast", scene.getMousePositionLast ());
     this->addUniform ("g_EffectTextureProjectionMatrix", glm::mat4 (1.0));

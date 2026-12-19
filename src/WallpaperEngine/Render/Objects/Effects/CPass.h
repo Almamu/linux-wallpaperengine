@@ -12,6 +12,10 @@
 #include "WallpaperEngine/Render/Shaders/Shader.h"
 #include "WallpaperEngine/Render/Shaders/Variables/ShaderVariable.h"
 
+namespace WallpaperEngine::Data::Model {
+class PointLight;
+}
+
 namespace WallpaperEngine::Render::Objects {
 class CRenderable;
 }
@@ -41,6 +45,8 @@ public:
     void setModelViewProjectionMatrix (const glm::mat4* projection);
     void setModelViewProjectionMatrixInverse (const glm::mat4* projection);
     void setModelMatrix (const glm::mat4* model);
+    [[nodiscard]] bool usesPointLights () const;
+    void setImageLightTransform (const glm::mat4& model);
     void setViewProjectionMatrix (const glm::mat4* viewProjection);
     void setBlendingMode (BlendingMode blendingmode);
     [[nodiscard]] BlendingMode getBlendingMode () const;
@@ -52,6 +58,7 @@ public:
     [[nodiscard]] std::optional<std::reference_wrapper<std::string>> getTarget () const;
     [[nodiscard]] Render::Shaders::Shader* getShader () const;
     [[nodiscard]] GLuint getProgramID () const;
+    [[nodiscard]] GLuint getPosition () const;
 
     // Custom geometry rendering support (for particles, etc.)
     using GeometryCallback = std::function<void ()>;
@@ -203,6 +210,17 @@ private:
     glm::vec4 m_texture0Resolution = {};
 
     GLuint m_programID;
+    GLint m_pointLightCountLocation = -1;
+    GLint m_pointLightDataLocation = -1;
+    std::vector<const PointLight*> m_pointLights;
+    GLint m_legacyLightPositionLocation = -1;
+    GLint m_legacyLightColorLocation = -1;
+    glm::mat4 m_imageLightModel { 1.0f };
+    glm::mat4 m_imageLightViewProjection { 1.0f };
+    glm::mat3 m_imageLightNormal { 1.0f };
+    glm::vec3 m_imageLightEye { 0.0f, 0.0f, 1000.0f };
+
+    void uploadPointLights () const;
 
     // shader variables used temporary
     GLint g_Texture0Rotation;
