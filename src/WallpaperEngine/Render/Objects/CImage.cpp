@@ -1097,10 +1097,14 @@ void CImage::updateScreenSpacePosition () {
     // Build rotation from angles (already in radians from scene.json — see CParticle.cpp:2119)
     // Negate X and Z rotations to account for Y-flipped coordinate system (CParticle.cpp:2120)
     const float angle = transform.angle;
+    // X/Y rotations (e.g. a -pi X flip used for reflections) mirror the quad
+    const glm::vec3 ownAngles = this->getImage ().angles->value->getVec3 ();
     glm::mat4 rotModel = glm::mat4 (1.0f);
-    if (angle != 0.0f) {
+    if (angle != 0.0f || ownAngles.x != 0.0f || ownAngles.y != 0.0f) {
 	rotModel = glm::translate (rotModel, this->m_sceneCenter);
 	rotModel = glm::rotate (rotModel, -angle, glm::vec3 (0.0f, 0.0f, 1.0f));
+	// on the ortho camera X/Y rotation of a flat layer is a cos() scale; a real rotation leaves the near plane
+	rotModel = glm::scale (rotModel, glm::vec3 (std::cos (ownAngles.y), std::cos (ownAngles.x), 1.0f));
 	rotModel = glm::translate (rotModel, -this->m_sceneCenter);
     }
 
