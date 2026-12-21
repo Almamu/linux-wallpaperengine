@@ -725,6 +725,11 @@ void WallpaperApplication::prepareOutputs () {
 	= std::make_unique<WallpaperEngine::Render::RenderContext> (*m_videoDriver, *this, *this->m_mediaSource);
     // create a new background for each screen
 
+    // with --clone-screens, screens showing the same background with the same scaling share one wallpaper,
+    // so the scene is rendered once per frame and only copied to the other screens
+    std::map<std::tuple<std::string, int, uint32_t>, std::shared_ptr<WallpaperEngine::Render::CWallpaper>> clones;
+    const auto& general = this->m_context.settings.general;
+
     // set all the specific wallpapers required (skip span group synthetic keys)
     for (const auto& [background, info] : this->m_backgrounds) {
 	if (background.rfind ("span:", 0) == 0) {
@@ -739,12 +744,35 @@ void WallpaperApplication::prepareOutputs () {
 	    ? clampIt->second
 	    : this->m_context.settings.render.window.clamp;
 
-	m_renderContext->setWallpaper (
-	    background,
-	    WallpaperEngine::Render::CWallpaper::fromWallpaper (
+	// web backgrounds and screens with playlists keep their own wallpaper
+	const auto pathIt = general.screenBackgrounds.find (background);
+	const bool canClone = general.cloneScreens && !info->wallpaper->is<WallpaperEngine::Data::Model::Web> ()
+	    && !general.screenPlaylists.contains (background) && pathIt != general.screenBackgrounds.end ();
+
+	if (!canClone) {
+	    m_renderContext->setWallpaper (
+		background,
+		WallpaperEngine::Render::CWallpaper::fromWallpaper (
+		    *info->wallpaper, *m_renderContext, *m_audioContext, m_browserContext.get (), scaling, clamp
+		)
+	    );
+	    continue;
+	}
+
+	const std::string path
+	    = pathIt->second.empty () ? general.defaultBackground.string () : pathIt->second.string ();
+	const auto key = std::make_tuple (path, static_cast<int> (scaling), clamp);
+	auto& shared = clones[key];
+
+	if (shared == nullptr) {
+	    shared = WallpaperEngine::Render::CWallpaper::fromWallpaper (
 		*info->wallpaper, *m_renderContext, *m_audioContext, m_browserContext.get (), scaling, clamp
-	    )
-	);
+	    );
+	} else {
+	    sLog.out ("Cloning the background of another screen to ", background);
+	}
+
+	m_renderContext->setWallpaper (background, shared);
     }
 
     // Set up span groups: one shared wallpaper per group, registered for each viewport

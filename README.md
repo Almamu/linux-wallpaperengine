@@ -183,6 +183,7 @@ If you're one of those developers, feel free to open an issue to get your projec
 | `--screen-root <screen>` | Set as background for specific screen |
 | `--screen-span <screen-1>,<screen-2>,...` | Stretch a single wallpaper across multiple screens |
 | `--bg <id/path>` | Assign a background to a specific screen (use after `--screen-root`/`--screen-span`) |
+| `--clone-screens` | Render a scene or video once and show it on every screen that uses it with the same scaling |
 | `--scaling <mode>` | Wallpaper scaling: `stretch`, `fit`, `fill`, or `default` |
 | `--clamping <mode>` | Set texture clamping: `clamp`, `border`, `repeat` |
 | `--assets-dir <path>` | Set custom path for assets |
@@ -220,6 +221,13 @@ linux-wallpaperengine \
 ```bash
 linux-wallpaperengine \
   --scaling fill --screen-span HDMI-A-1,DP-2,DP-3 --bg 1845706469
+```
+
+#### Show the same wallpaper on several monitors, rendering it only once
+```bash
+linux-wallpaperengine --clone-screens \
+  --scaling fill --screen-root DP-2 --bg 3554319148 \
+  --screen-root HDMI-A-2 --bg 3554319148
 ```
 
 #### Run in a window

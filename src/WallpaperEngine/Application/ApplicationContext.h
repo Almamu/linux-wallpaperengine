@@ -103,6 +103,8 @@ public:
 	    std::optional<PlaylistDefinition> defaultPlaylist;
 	    /** Span groups: multiple monitors sharing one stretched wallpaper */
 	    std::vector<SpanGroup> spanGroups;
+	    /** Render a background once and show it on every screen that uses the same one */
+	    bool cloneScreens;
 	} general;
 
 	/**
@@ -198,6 +200,7 @@ public:
             .screenPlaylists = {},
             .defaultPlaylist = std::nullopt,
             .spanGroups = {},
+            .cloneScreens = false,
         },
         .render = {
             .mode = NORMAL_WINDOW,
