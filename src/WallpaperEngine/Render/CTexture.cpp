@@ -101,6 +101,9 @@ CTexture::CTexture (RenderContext& context, TextureUniquePtr header) :
 		stbi_image_free (handle);
 	    }
 
+	    // OpenGL keeps its own copy of the pixels, only the mipmap metadata is used after upload
+	    mipmap->uncompressedData.reset ();
+
 	    level++;
 	}
     }

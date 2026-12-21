@@ -85,6 +85,9 @@ MipmapSharedPtr TextureParser::parseMipmap (const BinaryReader& file, const Text
 	if (bytes < 0) {
 	    sLog.exception ("Cannot decompress texture data, LZ4_decompress_safe returned an error");
 	}
+
+	// only the decompressed copy is used from here on
+	result->compressedData.reset ();
     } else {
 	file.next (result->uncompressedData.get (), result->uncompressedSize);
     }
