@@ -212,9 +212,7 @@ void CWallpaper::render (
     if (needsSceneRender) {
 	// the scene maps the mouse through these UVs, and a cloned wallpaper still has the ones of the last screen
 	// it was copied to
-	if (!this->m_spanInfo.has_value ()) {
-	    this->updateUVs (viewport, vflip);
-	}
+	this->updateUVs (sceneViewport, vflip);
 
 	this->renderFrame (sceneViewport);
 	this->m_lastRenderedFrame = currentFrame;
