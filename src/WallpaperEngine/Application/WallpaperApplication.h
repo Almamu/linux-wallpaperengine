@@ -131,6 +131,14 @@ private:
      */
     void prepareOutputs ();
     /**
+     * Creates the wallpaper of every screen that is not part of a span group
+     */
+    void prepareScreenWallpapers ();
+    /**
+     * @return The normalized background path if the screen can share its wallpaper with others, nullopt otherwise
+     */
+    [[nodiscard]] std::optional<std::string> getClonePath (const std::string& screen, const Project& project) const;
+    /**
      * Prepares output debugging for all opengl errors
      */
     void setupOpenGLDebugging ();

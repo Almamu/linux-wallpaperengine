@@ -604,6 +604,11 @@ void WallpaperApplication::takeScreenshot (const std::filesystem::path& filename
 	}
 
 	// Get the UV coordinates which define the visible portion based on scaling mode
+	// a cloned wallpaper still has the ones of the last screen it was copied to, so update them for this one
+	if (wallpaper->getSpanInfo () == nullptr) {
+	    wallpaper->updateUVs (viewport->viewport, vflip);
+	}
+
 	const auto [ustart, uend, vstart, vend] = wallpaper->getState ().getTextureUVs ();
 
 	captures.push_back (
@@ -719,11 +724,29 @@ void WallpaperApplication::setupAudio () {
     m_audioContext = std::make_unique<WallpaperEngine::Audio::AudioContext> (*m_audioDriver);
 }
 
-void WallpaperApplication::prepareOutputs () {
-    // initialize render context
-    m_renderContext
-	= std::make_unique<WallpaperEngine::Render::RenderContext> (*m_videoDriver, *this, *this->m_mediaSource);
-    // create a new background for each screen
+std::optional<std::string>
+WallpaperApplication::getClonePath (const std::string& screen, const Project& project) const {
+    const auto& general = this->m_context.settings.general;
+    const auto it = general.screenBackgrounds.find (screen);
+
+    // web backgrounds and screens with playlists keep their own wallpaper
+    if (!general.cloneScreens || project.wallpaper->is<Web> () || general.screenPlaylists.contains (screen)
+	|| it == general.screenBackgrounds.end ()) {
+	return std::nullopt;
+    }
+
+    // different spellings of the same path (trailing slash, symlinks...) must share the wallpaper too
+    const auto& selected = it->second.empty () ? general.defaultBackground : it->second;
+    std::error_code error;
+    const auto path = std::filesystem::weakly_canonical (selected, error);
+
+    return error ? selected.string () : path.string ();
+}
+
+void WallpaperApplication::prepareScreenWallpapers () {
+    // with --clone-screens, screens showing the same background with the same scaling share one wallpaper,
+    // so the scene is rendered once per frame and only copied to the other screens
+    std::map<std::tuple<std::string, int, uint32_t>, std::shared_ptr<WallpaperEngine::Render::CWallpaper>> clones;
 
     // set all the specific wallpapers required (skip span group synthetic keys)
     for (const auto& [background, info] : this->m_backgrounds) {
@@ -739,13 +762,34 @@ void WallpaperApplication::prepareOutputs () {
 	    ? clampIt->second
 	    : this->m_context.settings.render.window.clamp;
 
-	m_renderContext->setWallpaper (
-	    background,
-	    WallpaperEngine::Render::CWallpaper::fromWallpaper (
+	const auto clonePath = this->getClonePath (background, *info);
+	const auto key = std::make_tuple (clonePath.value_or (""), static_cast<int> (scaling), clamp);
+
+	if (clonePath.has_value () && clones.contains (key)) {
+	    sLog.out ("Cloning the background of another screen to ", background);
+	    m_renderContext->setWallpaper (background, clones[key]);
+	    continue;
+	}
+
+	std::shared_ptr<WallpaperEngine::Render::CWallpaper> wallpaper
+	    = WallpaperEngine::Render::CWallpaper::fromWallpaper (
 		*info->wallpaper, *m_renderContext, *m_audioContext, m_browserContext.get (), scaling, clamp
-	    )
-	);
+	    );
+
+	if (clonePath.has_value ()) {
+	    clones[key] = wallpaper;
+	}
+
+	m_renderContext->setWallpaper (background, wallpaper);
     }
+}
+
+void WallpaperApplication::prepareOutputs () {
+    // initialize render context
+    m_renderContext
+	= std::make_unique<WallpaperEngine::Render::RenderContext> (*m_videoDriver, *this, *this->m_mediaSource);
+    // create a new background for each screen
+    this->prepareScreenWallpapers ();
 
     // Set up span groups: one shared wallpaper per group, registered for each viewport
     for (const auto& spanGroup : this->m_context.settings.general.spanGroups) {

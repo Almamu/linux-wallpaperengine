@@ -210,6 +210,10 @@ void CWallpaper::render (
     glPushDebugGroup (GL_DEBUG_SOURCE_APPLICATION, 0, -1, "Rendering scene");
 #endif /* !NDEBUG */
     if (needsSceneRender) {
+	// the scene maps the mouse through these UVs, and a cloned wallpaper still has the ones of the last screen
+	// it was copied to
+	this->updateUVs (sceneViewport, vflip);
+
 	this->renderFrame (sceneViewport);
 	this->m_lastRenderedFrame = currentFrame;
     }
