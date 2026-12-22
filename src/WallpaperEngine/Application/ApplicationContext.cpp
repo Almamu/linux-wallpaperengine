@@ -582,7 +582,8 @@ void ApplicationContext::loadSettingsFromArgv () {
     configurationGroup.add_argument ("--clone-screens")
 	.help (
 	    "Renders each scene or video background once and shows it on every screen that uses it "
-	    "with the same scaling, instead of rendering it once per screen. Mouse effects follow the first screen"
+	    "with the same scaling, instead of rendering it once per screen. Mouse effects follow the "
+	    "screen that triggers each render"
 	)
 	.flag ()
 	.store_into (this->settings.general.cloneScreens);

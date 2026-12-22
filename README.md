@@ -183,7 +183,7 @@ If you're one of those developers, feel free to open an issue to get your projec
 | `--screen-root <screen>` | Set as background for specific screen |
 | `--screen-span <screen-1>,<screen-2>,...` | Stretch a single wallpaper across multiple screens |
 | `--bg <id/path>` | Assign a background to a specific screen (use after `--screen-root`/`--screen-span`) |
-| `--clone-screens` | Render a scene or video once and show it on every screen that uses it with the same scaling |
+| `--clone-screens` | Render a scene or video once and show it on every screen that uses it with the same scaling (mouse effects follow the screen that triggers each render) |
 | `--scaling <mode>` | Wallpaper scaling: `stretch`, `fit`, `fill`, or `default` |
 | `--clamping <mode>` | Set texture clamping: `clamp`, `border`, `repeat` |
 | `--assets-dir <path>` | Set custom path for assets |

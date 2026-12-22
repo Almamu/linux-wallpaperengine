@@ -759,9 +759,16 @@ void WallpaperApplication::prepareOutputs () {
 	    continue;
 	}
 
-	const std::string path
-	    = pathIt->second.empty () ? general.defaultBackground.string () : pathIt->second.string ();
-	const auto key = std::make_tuple (path, static_cast<int> (scaling), clamp);
+	// different spellings of the same path (trailing slash, symlinks...) must share the wallpaper too
+	const auto& selected = pathIt->second.empty () ? general.defaultBackground : pathIt->second;
+	std::error_code error;
+	auto path = std::filesystem::weakly_canonical (selected, error);
+
+	if (error) {
+	    path = selected;
+	}
+
+	const auto key = std::make_tuple (path.string (), static_cast<int> (scaling), clamp);
 	auto& shared = clones[key];
 
 	if (shared == nullptr) {
