@@ -386,6 +386,22 @@ vec3 lweWorleyProject(vec2 uv, vec2 p0, vec2 p1, vec2 p2, vec2 p3) {
     vertex.insert (vertex.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// Stock folds the grayscale Worley offset into the gain. Rounding the
+// distance plus 0.25 before the multiply can change a filtered puppet texel.
+void preserveWorleyGain (std::string& source) {
+    constexpr std::string_view tail = ") + vec3(0.25)) * 0.75;";
+    const auto distance = source.find ("values.w = minimum_dist;");
+    const auto start = source.find ("(vec3(", distance);
+    const auto end = source.find (tail, start);
+    if (end == std::string::npos || end > source.find (';', start)) return;
+
+    const auto size = end - start + tail.size ();
+    source.replace (start, size, "\n#ifdef GL_ARB_gpu_shader5\n"
+        "                vec3(fma(minimum_dist, 0.75, 0.1875));\n#else\n                "
+        + source.substr (start, size) + "\n#endif\n");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // Four-edge shine samples both signs of one ray and its perpendicular.
 // Rotate once so the two pairs land on the same texture sample boundaries.
 void preserveShineDirection (std::string& vertex) {
@@ -1147,6 +1163,13 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
     if (gaussian) cacheKey.append ("gaussian-v1:");
     const bool lensFlare = fragment.find ("// Processed shader workshop/2487531853/effects/lens_flare_sun\n") != std::string::npos;
     if (lensFlare) cacheKey.append ("flare-v2:");
+    const bool worley = vertex.find ("// LWE perspective Worley projection\n") != std::string::npos
+        && fragment.find ("\n#define PERSPSWITCH 1\n") != std::string::npos
+        && fragment.find ("\n#define AB_TYPECOLOR 3\n") != std::string::npos
+        && fragment.find ("\n#define AA_CATEGORY 1\n") == std::string::npos;
+    const bool worleyGain = worley && fragment.find ("\n#define AC_COLORMODE 0\n") != std::string::npos
+        && fragment.find ("\n#define WORLEYMIX 0\n") != std::string::npos;
+    if (worleyGain) cacheKey.append ("worley-gain-v1:");
     if (flipVertexY) cacheKey.append ("model-y:");
     cacheKey.append (std::to_string (vertex.size ())).push_back (':');
     cacheKey.append (vertex);
@@ -1254,12 +1277,8 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
             preserveFlareArithmetic (driverFragment);
         }
         auto driverVertex = vertexCompiler.compile ();
-        if (vertex.find ("// LWE perspective Worley projection\n") != std::string::npos
-            && fragment.find ("\n#define PERSPSWITCH 1\n") != std::string::npos
-            && fragment.find ("\n#define AB_TYPECOLOR 3\n") != std::string::npos
-            && fragment.find ("\n#define AA_CATEGORY 1\n") == std::string::npos) {
-            preserveWorleyProjection (driverVertex);
-        }
+        if (worley) preserveWorleyProjection (driverVertex);
+        if (worleyGain) preserveWorleyGain (driverFragment);
         if (vertex.find ("// Legacy arithmetic composelayer\n") != std::string::npos) {
             preserveCompositionProjection (driverVertex);
         }
