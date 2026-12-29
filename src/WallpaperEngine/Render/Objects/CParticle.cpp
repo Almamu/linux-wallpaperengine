@@ -4722,6 +4722,9 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     // Apply parallax in view space before projecting the canvas corner.
     // Rounding the projected eye and parallax separately moves ribbon edges.
     const bool sceneCanvas = !is3D && !reflection && !m_particleParent && (m_particle.flags & 4) == 0;
+    const bool sharedCanvas = m_particleParent && !is3D && !reflection && !trail && !m_followsWorldParticle
+	&& (m_particle.flags & 5) == 0 && (m_particleParent->m_particle.flags & 5) == 0
+	&& m_modelMatrix == m_particleParent->m_modelMatrix;
     if (sceneCanvas && worldSpace && spriteTrail) {
         // The native canvas maps Z from [-2000, 2000] to [0, 1]. OpenGL
         // clips against [-1, 1] before the viewport depth transform.
@@ -4747,9 +4750,7 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 	    canvas = camera.getProjection () * glm::translate (view, glm::vec3 (parallax, 0.0f)) * centeredCanvas;
 	}
 	m_mvpMatrix = canvas * emitter;
-    } else if (m_particleParent && !is3D && !reflection && !trail && !m_followsWorldParticle
-	&& (m_particle.flags & 5) == 0 && (m_particleParent->m_particle.flags & 5) == 0
-	&& m_modelMatrix == m_particleParent->m_modelMatrix) {
+    } else if (sharedCanvas) {
 	// An untransformed child sprite uses the same projected canvas as
 	// its emitter. Rebuilding it rounds the parallax translation twice.
 	m_mvpMatrix = m_particleParent->m_mvpMatrix;
@@ -4771,7 +4772,8 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     // The screen-facing sprite basis is built in emitter space. Project
     // the layer's up axis into the camera plane before applying the model
     // transpose. With a tilted layer the local tangents can also have depth.
-    if (!is3D && !worldSpace && !reflection && !m_particleParent && !m_particle.parent && !m_particle.attachment
+    if (!is3D && !worldSpace && !reflection && (!m_particleParent || sharedCanvas)
+        && !m_particle.parent && !m_particle.attachment
         && !trail && !m_useRopeRenderer && m_modelMatrix[2].z > 0.0f) {
         const glm::mat3 toLocal = glm::transpose (glm::mat3 (m_modelMatrix));
         const glm::vec3 up = toLocal * glm::vec3 (-glm::vec2 (m_modelMatrix[1]), 0.0f);
