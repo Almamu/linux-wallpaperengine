@@ -2115,6 +2115,32 @@ void main() {
     }
 }
 
+TEST_CASE ("refractive sprites and trails share the projected sample order", "[.][shader][sprite-refract]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const ComboMap overrides;
+    const TextureMap textures;
+    const ShaderConstantMap constants;
+    for (const int trail : { 0, 1 }) {
+        CAPTURE (trail);
+        ComboMap combos { { "SCENE_ORTHO", 1 }, { "REFRACT", 1 }, { "NORMALMAP", 1 },
+                          { "THICKFORMAT", 1 }, { "TRAILRENDERER", trail } };
+        auto translate = [&] {
+            Shader shader (assets, "genericparticle", combos, overrides, textures, textures, constants);
+            return GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ());
+        };
+        const auto first = translate ();
+        CHECK (translate () == first);
+        const auto active = first.second.substr (0, first.second.find ("#if 0"));
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("screenRefractionOffset = fma(v_ScreenTangents.zw"));
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("precise vec2 refractTexCoord = moved + vec2(0.5);"));
+        CHECK ((first.first.find ("-fma(eyeDirection.yzx, localVelocity.zxy, -product)") != std::string::npos) == (trail != 0));
+    }
+}
+
 TEST_CASE ("refractive sprites and trails reflect both off-diagonal entries only in 2D", "[shader][particle]") {
     const auto assets = shaderAssets ("");
     const ShaderConstantMap constants;

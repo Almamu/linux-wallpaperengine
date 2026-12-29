@@ -698,16 +698,15 @@ void preserveTrailArithmetic (std::string& vertex, std::string& fragment) {
     const auto screen = vertex.find (normalize, vertex.find ("void ComputeScreenRefractionTangents("));
     const auto shift = fragment.find (offset);
     const auto sample = fragment.find (uv);
-    if (axis == std::string::npos) return;
 
     auto replace = [] (std::string& source, size_t pos, std::string_view original, const char* replacement) {
         source.replace (pos, original.size (), std::string ("\n#ifdef GL_ARB_gpu_shader5\n    ") + replacement
             + "\n#else\n    " + std::string (original) + "\n#endif\n");
     };
     constexpr auto extension = "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n";
-    if (screen != std::string::npos && screen > axis && shift != std::string::npos
-        && sample != std::string::npos && sample > shift) {
-        replace (vertex, screen, normalize, "up = normalize(up);");
+    if (screen != std::string::npos && shift != std::string::npos && sample != std::string::npos && sample > shift) {
+        if (axis != std::string::npos && screen > axis)
+            replace (vertex, screen, normalize, "up = normalize(up);");
         replace (fragment, sample, uv,
             "precise vec2 moved = fma(v_ScreenCoord.xy / vec2(v_ScreenCoord.z), vec2(0.5), screenRefractionOffset);\n"
             "    precise vec2 refractTexCoord = moved + vec2(0.5);");
@@ -715,6 +714,7 @@ void preserveTrailArithmetic (std::string& vertex, std::string& fragment) {
             "screenRefractionOffset = fma(v_ScreenTangents.zw, vec2(normal.y), v_ScreenTangents.xy * normal.x);");
         fragment.insert (fragment.find ('\n') + 1, extension);
     }
+    if (axis == std::string::npos) return;
     replace (vertex, axis, cross,
         "precise vec3 product = eyeDirection.zxy * localVelocity.yzx;\n"
         "    right = -fma(eyeDirection.yzx, localVelocity.zxy, -product);\n"
