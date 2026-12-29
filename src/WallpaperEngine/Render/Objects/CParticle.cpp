@@ -1461,6 +1461,7 @@ void CParticle::finalizeParticleBirths (const uint32_t firstNewParticle, const u
         // inherited a positive step without advancing its control points.
         for (uint32_t i = firstNewParticle; i < m_particleCount; ++i) {
             auto& particle = m_particles[i];
+            if (std::exchange (particle.birthInWorldSpace, false)) continue;
             const auto& transform = i < firstManual ? m_commonControlPointTransform : m_pendingBirthTransform;
             particle.position = glm::vec3 (transform * glm::vec4 (particle.position, 1.0f));
             particle.previousPosition = glm::vec3 (transform * glm::vec4 (particle.previousPosition, 1.0f));
@@ -2139,10 +2140,16 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& definition) {
 	}
 
 	const glm::vec3 emitterOrigin = resolveEmitterOrigin (transformedEmitterOrigin);
-            glm::vec3 spawnOrigin = emitterOrigin;
-            if (controlPointIndex >= 0 && controlPointIndex < static_cast<int> (m_controlPoints.size ())) {
-                spawnOrigin += m_controlPoints[controlPointIndex].position;
-            }
+            const bool hasControlPoint = controlPointIndex >= 0 && controlPointIndex < static_cast<int> (m_controlPoints.size ());
+            const glm::vec3 pointOffset = hasControlPoint ? m_controlPoints[controlPointIndex].position : glm::vec3 (0.0f);
+            const glm::vec3 spawnOrigin = hasControlPoint ? emitterOrigin + pointOffset : emitterOrigin;
+            const glm::mat3 worldBasis (m_commonControlPointTransform);
+            // The origin bridge and final birth transform can use different bases.
+            const bool directWorldOrigin = (m_particle.flags & 1) != 0 && !m_initializingManualEmission
+                && transformedEmitterOrigin != glm::vec3 (0.0f) && pointOffset == glm::vec3 (0.0f)
+                && worldBasis == glm::mat3 (m_controlPointTransform) && glm::determinant (worldBasis) != 0.0f;
+            const glm::vec3 worldOrigin = directWorldOrigin
+                ? glm::vec3 (m_commonControlPointTransform[3]) + transformedEmitterOrigin : glm::vec3 (0.0f);
 	    // Native caches the origin before the birth loop; initializers may mutate it.
 	    for (uint32_t i = 0; i < toEmit && count < particles.size (); i++) {
                 const uint32_t slot = usesNativeParticleSlots () ? acquireRemapSlot () : 0;
@@ -2155,8 +2162,8 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& definition) {
                     ? m_controlPoints[controlPointIndex].orientation : glm::mat3 (1.0f);
                 const float speedScale = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
                 const auto sample = sampleParticleSphere (m_rng, emitter, orientation, speedScale);
-                p.position = spawnOrigin + sample.offset;
-                p.previousPosition = p.position;
+                const glm::vec3 birthPosition = spawnOrigin + sample.offset;
+                p.position = p.previousPosition = birthPosition;
                 p.velocity = birthVelocity (sample.velocity);
 
 	    p.acceleration = glm::vec3 (0.0f);
@@ -2187,6 +2194,12 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& definition) {
 	    }
 
             if (usesNativeParticleSlots ()) m_remapSlots[slot] = p;
+            // Keep the pre-transform initializer inputs and slot snapshot. Rotate
+            // only the sampled offset if both positions still hold the local birth.
+            if (directWorldOrigin && p.position == birthPosition && p.previousPosition == birthPosition) {
+                p.position = p.previousPosition = worldOrigin + worldBasis * sample.offset;
+                p.birthInWorldSpace = true;
+            }
 	    count++;
 	}
     };

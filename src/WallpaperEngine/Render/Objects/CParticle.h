@@ -152,6 +152,7 @@ struct ParticleInstance {
     } initial;
 
     bool alive { false };
+    bool birthInWorldSpace { false };
     uint32_t remapSlot { 0 };
     bool nativeSlotState { false };
     bool shouldSimulate () const { return alive || nativeSlotState; }
