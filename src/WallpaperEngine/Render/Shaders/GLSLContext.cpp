@@ -567,6 +567,36 @@ void preserveTrailArithmetic (std::string& vertex, std::string& fragment) {
     vertex.insert (vertex.find ('\n') + 1, extension);
 }
 
+// Match the fused texture-coordinate steps of the unmasked perspective caustics pass.
+void preserveCausticsCoordinates (std::string& fragment) {
+    if (fragment.find ("in vec3 v_TexCoordPerspective;") == std::string::npos
+        || fragment.find ("texture(g_Texture1,") != std::string::npos
+        || fragment.find ("dot(caustics, vec3(") == std::string::npos
+        || fragment.find ("ApplyBlending(32, param, param_1, param_2)") == std::string::npos) return;
+    const auto begin = fragment.find ("vec2 noiseCoords = causticsCoords;");
+    const auto end = fragment.find ("vec3 caustics = vec3(texture(", begin);
+    if (end == std::string::npos || end >= fragment.find ("\n}", begin)) return;
+    fragment.replace (begin, end - begin, R"(
+#ifdef GL_ARB_gpu_shader5
+    precise float time = fma(g_Time, u_speed, u_timeoffset);
+    precise vec2 noiseCoords = vec2(fma(causticsCoords.x, 0.02, time * 0.005), causticsCoords.y * 0.02);
+    precise vec2 noiseCoords2 = vec2(causticsCoords.x * 0.0333, fma(causticsCoords.y, 0.0333, time * 0.004111));
+    precise vec2 blendCoords = fma(causticsCoords, vec2(0.01333), vec2(time * 0.003777));
+    precise vec2 shiftCoords = fma(causticsCoords, vec2(0.05), vec2(time * 0.01));
+    vec2 first = fma(texture(g_Texture3, noiseCoords).xy, vec2(2.0), vec2(-1.0));
+    vec2 second = fma(texture(g_Texture3, noiseCoords2).xy, vec2(2.0), vec2(-1.0));
+    vec2 shift = fma(texture(g_Texture4, shiftCoords).xy, vec2(2.0), vec2(-1.0));
+    precise vec2 uv = fma(first * u_distortion, vec2(0.025), causticsCoords);
+    uv = fma(second * u_distortion, vec2(0.025), uv);
+    uv = fma(shift, vec2(u_distortion), uv);
+    causticsCoords = uv;
+    precise vec2 causticsCoordsLeft = vec2(fma(-u_chromatic, 0.01, uv.x), uv.y);
+    precise vec2 causticsCoordsRight = vec2(fma(u_chromatic, 0.01, uv.x), uv.y);
+#else
+    )" + fragment.substr (begin, end - begin) + "\n#endif\n    ");
+    fragment.insert (fragment.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // Reproduce the native geometry shader's independent smoothstep weights,
 // cubic multiply-add order and rounded UV endpoints for ordinary ropes.
 void preserveRopeCurve (std::string& vertex) {
@@ -1141,6 +1171,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         }
         if (vertex.find ("// Processed shader genericparticle\n") != std::string::npos) {
             preserveTrailArithmetic (driverVertex, driverFragment);
+        }
+        if (fragment.find ("// Legacy arithmetic effects/caustics\n") != std::string::npos) {
+            preserveCausticsCoordinates (driverFragment);
         }
         if (vertex.find ("// Processed shader genericropeparticle\n") != std::string::npos) {
             preserveRopeCurve (driverVertex);
