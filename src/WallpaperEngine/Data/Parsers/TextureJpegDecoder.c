@@ -1,6 +1,7 @@
 #include "TextureJpegDecoder.h"
 
 #include <limits.h>
+#include <string.h>
 #include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -26,8 +27,8 @@ static int decode (struct Decoder* decoder, const unsigned char* bytes, int size
     j_decompress_ptr jpeg = &decoder->jpeg;
     jpeg_create_decompress (jpeg);
     jpeg_mem_src (jpeg, bytes, (unsigned long) size);
-    // Retain only marker presence for the baseline subsampling check.
-    jpeg_save_markers (jpeg, JPEG_APP0 + 1, 1);
+    // Keep the EXIF identifier, not the full metadata payload.
+    jpeg_save_markers (jpeg, JPEG_APP0 + 1, 6);
     jpeg_save_markers (jpeg, JPEG_APP0 + 2, 1);
     if (jpeg_read_header (jpeg, TRUE) != JPEG_HEADER_OK || jpeg->data_precision != 8
 	|| jpeg->jpeg_color_space != JCS_YCbCr || jpeg->num_components != 3) return 0;
@@ -35,7 +36,14 @@ static int decode (struct Decoder* decoder, const unsigned char* bytes, int size
     const jpeg_component_info* components = jpeg->comp_info;
     // Compiled lower mips can start with a quantization table (DQT) instead of APP0/JFIF.
     const int startsWithDqt = size >= 4 && bytes[2] == 0xff && bytes[3] == 0xdb;
-    const int baseline = jpeg->is_baseline && !jpeg->saw_Adobe_marker && !jpeg->marker_list
+    jpeg_saved_marker_ptr marker = jpeg->marker_list;
+    // JFIF-first 4:2:0 textures can carry an additional EXIF segment.
+    // Keep EXIF-first and color-profile payloads on their existing paths.
+    const int jfifExif = jpeg->saw_JFIF_marker && size >= 20 && bytes[2] == 0xff && bytes[3] == JPEG_APP0
+	&& (bytes[4] != 0 || bytes[5] >= 16) && memcmp (bytes + 6, "JFIF\0", 5) == 0
+	&& components[0].v_samp_factor == 2 && marker && !marker->next && marker->marker == JPEG_APP0 + 1
+	&& marker->data_length >= 6 && memcmp (marker->data, "Exif\0\0", 6) == 0;
+    const int baseline = jpeg->is_baseline && !jpeg->saw_Adobe_marker && (!marker || jfifExif)
 	&& components[0].h_samp_factor == 2
 	&& ((components[0].v_samp_factor == 2 && (jpeg->saw_JFIF_marker || startsWithDqt))
 	    || (components[0].v_samp_factor == 1 && jpeg->saw_JFIF_marker));

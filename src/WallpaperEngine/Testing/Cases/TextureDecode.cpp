@@ -87,6 +87,11 @@ TEST_CASE ("compiled JPEG mips match native top-down RGBA", "[texture][jpeg]") {
 
     std::string payload (reinterpret_cast<const char*> (jpeg), sizeof (jpeg));
     SECTION ("with JFIF header") {}
+    SECTION ("JFIF followed by EXIF resolution metadata") {
+        // Big-endian TIFF with a single ResolutionUnit entry.
+        payload.insert (20, "\xff\xe1\x00\x22" "Exif\0\0" "MM\0\x2a\0\0\0\x08"
+            "\0\x01\x01\x28\0\x03\0\0\0\x01\0\x02\0\0\0\0\0\0", 36);
+    }
     SECTION ("compiled mip without JFIF header") {
         // Remove APP0, leaving the same 4:2:0 coefficients and quantization tables.
         payload.erase (2, 18);
@@ -214,6 +219,7 @@ TEST_CASE ("JPEGs outside the compiled decoder scope retain the previous pixels"
 	payload.insert (2, "\xff\xe1\x00\x22" "Exif\0\0" "II\x2a\0\x08\0\0\0"
 	    "\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0", 36);
     }
+    SECTION ("JFIF followed by non-EXIF APP1") { payload.insert (20, "\xff\xe1\x00\x08" "Other\0", 10); }
     SECTION ("APP2 ICC marker") { payload.insert (2, "\xff\xe2\x00\x10" "ICC_PROFILE\0\x01\x01", 18); }
     int width = 0, height = 0;
     const auto pixels = TextureParser::decodeCompiledImage (format, payload.data (), payload.size (), width, height);
