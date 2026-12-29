@@ -234,10 +234,19 @@ void ShaderUnit::preprocess () {
     }
 
     this->preprocessIncludes ();
-    const bool orthoParticle = m_type == GLSLContext::UnitType_Vertex && m_file == "genericparticle"
-        && m_combos.contains ("SCENE_ORTHO") && m_combos.at ("SCENE_ORTHO") == 1;
-    const bool perspectiveModel = m_type == GLSLContext::UnitType_Vertex && m_combos.contains (AuthoredModelClip)
+    const bool projectedParticle = m_type == GLSLContext::UnitType_Vertex && m_file == "genericparticle"
+        && m_combos.contains ("SCENE_ORTHO");
+    const bool orthoParticle = projectedParticle && m_combos.at ("SCENE_ORTHO") == 1;
+    const bool perspectivePass = m_combos.contains (AuthoredModelClip)
         && m_combos.contains ("SCENE_ORTHO") && m_combos.at ("SCENE_ORTHO") == 0;
+    if (perspectivePass && m_type == GLSLContext::UnitType_Fragment && m_file == "generic2"
+        && shaderSourceHash (m_content) == 0x6b4fbf8c6427ddd2ULL && shaderSourceHash (m_includes) == 0x5837a20c034eb8bfULL) {
+        // Stock squares attenuation before multiplying the diffuse contribution.
+        constexpr std::string_view diffuse = "return color * (saturate(lightDot) + rim) * lightAttn * lightAttn;";
+        if (const auto pos = m_preprocessed.find (diffuse); pos != std::string::npos)
+            m_preprocessed.replace (pos, diffuse.size (), "return color * (saturate(lightDot) + rim) * (lightAttn * lightAttn);");
+    }
+    const bool perspectiveModel = m_type == GLSLContext::UnitType_Vertex && perspectivePass;
     if (perspectiveModel && m_file == "generic2" && shaderSourceHash (m_content) == 0x027a327f68e067a4ULL
         && shaderSourceHash (m_includes) == 0x6fb3caddca32ba29ULL) {
         // Both transforms in the stock shader use X-first row dots. Even a
@@ -259,10 +268,10 @@ void ShaderUnit::preprocess () {
     const bool perspectiveImage = perspectiveModel && m_file == "fug_genericimage_1"
         && shaderSourceHash (m_content) == 0x0b7824a81ad92408ULL
         && shaderSourceHash (m_includes) == 0x6fb3caddca32ba29ULL;
-    if (orthoParticle || perspectiveImage || (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/waterwaves")) {
+    if (projectedParticle || perspectiveImage || (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/waterwaves")) {
         // Native DP4 accumulates X before Y. A column sum can move a rotated
         // wave quad or an expanded particle corner across a subpixel boundary.
-        const std::string position = orthoParticle ? "position" : "a_Position";
+        const std::string position = projectedParticle ? "position" : "a_Position";
         const std::string clip = "gl_Position = mul(vec4(" + position + ", 1.0), g_ModelViewProjectionMatrix);";
         if (const auto pos = m_preprocessed.find (clip); pos != std::string::npos)
             m_preprocessed.replace (pos, clip.size (),

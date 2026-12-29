@@ -768,6 +768,29 @@ void main() {
     }
 }
 
+TEST_CASE ("stock perspective models square diffuse attenuation before applying light", "[.][shader][model-light]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const TextureMap textures;
+    const ComboMap overrides;
+    const ShaderConstantMap constants;
+    for (const int ortho : { 0, 1, 0 }) {
+        for (const bool model : { false, true }) {
+            CAPTURE (ortho, model);
+            ComboMap combos { { "SCENE_ORTHO", ortho } };
+            if (model) combos.emplace (WallpaperEngine::Render::Shaders::AuthoredModelClip, 1);
+            Shader shader (assets, "generic2", combos, overrides, textures, textures, constants);
+            const auto& source = shader.fragment ();
+            const bool squared = model && !ortho;
+            CHECK ((source.find ("(saturate(lightDot) + rim) * (lightAttn * lightAttn);") != std::string::npos) == squared);
+            CHECK ((source.find ("(saturate(lightDot) + rim) * lightAttn * lightAttn;") != std::string::npos) == !squared);
+        }
+    }
+}
+
 TEST_CASE ("stock orthographic models use the projected position for the view vector", "[.][shader][model-view]") {
     const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
     if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
@@ -1973,7 +1996,7 @@ void main() {
     }
 }
 
-TEST_CASE ("orthographic particle projection preserves native dot products across cached variants", "[shader][particle]") {
+TEST_CASE ("particle projection preserves native dot products across cached variants", "[shader][particle]") {
     const auto assets = shaderAssets ("");
     const ShaderConstantMap constants;
     const TextureMap textures;
@@ -1987,7 +2010,7 @@ TEST_CASE ("orthographic particle projection preserves native dot products acros
             const ComboMap combos { { "SCENE_ORTHO", ortho } };
             ShaderUnit vertex (GLSLContext::UnitType_Vertex, name, source, *assets, constants, textures, textures,
                 combos, overrides);
-            const bool projected = ortho && std::string_view (name) == "genericparticle";
+            const bool projected = std::string_view (name) == "genericparticle";
             const auto& result = vertex.compile ();
             CHECK ((result.find ("dot(rows[3], corner)") != std::string::npos) == projected);
             CHECK ((result.find ("mul(vec4(position, 1.0), g_ModelViewProjectionMatrix)") != std::string::npos)
