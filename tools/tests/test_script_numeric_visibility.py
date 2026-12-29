@@ -23,11 +23,17 @@ class ScriptNumericVisibility(unittest.TestCase):
         scene = dict(camera={'eye': '0 0 1', 'center': '0 0 0', 'up': '0 1 0'},
                      general={'orthogonalprojection': {'width': 320, 'height': 180}, 'clearcolor': '0 0 0'},
                      objects=[dict(id=1, name='probe', solid=True, visible=setting)])
-        with tempfile.TemporaryDirectory(prefix='lwe-script-slider-') as directory:
-            _, output = render_scene(self, Path(directory), scene, frames=3)
-        values = [json.loads(line.split('LWE_SLIDER ', 1)[1])
-                  for line in output.splitlines() if 'LWE_SLIDER ' in line]
-        self.assertEqual(values, [speed], output)
+        project = dict(type='scene', file='scene.json', title='Slider',
+                       general=dict(properties=dict(strength=dict(type='slider', value=0.1, min=0, max=1))))
+        bound = dict(user='strength', value=0.2)
+        for source, args, expected in ((speed, (), speed), (bound, (), 0.1),
+                                       (bound, ('--set-property', 'strength=0.3'), 0.3)):
+            with self.subTest(source=source, args=args), tempfile.TemporaryDirectory(prefix='lwe-script-slider-') as directory:
+                setting['scriptproperties']['speed'] = source
+                _, output = render_scene(self, Path(directory), scene, frames=3, project=project, extra_args=args)
+                values = [json.loads(line.split('LWE_SLIDER ', 1)[1])
+                          for line in output.splitlines() if 'LWE_SLIDER ' in line]
+                self.assertEqual(values, [expected], output)
 
     def test_numeric_updates_preserve_visibility_and_update_numeric_properties(self):
         settings = {'zero': (True, '0'), 'one': (False, '1'), 'half': (True, '0.5'),

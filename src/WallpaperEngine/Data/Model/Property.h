@@ -41,13 +41,23 @@ public:
 
 class PropertySlider final : public Property, SliderData {
 public:
-    PropertySlider (PropertyData data, SliderData sliderData, const float value) :
-	Property (std::move (data)), SliderData (sliderData) {
-	this->Property::update (value, UpdateSource::Initialization);
+    PropertySlider (PropertyData data, SliderData sliderData, const double value) :
+	Property (std::move (data)), SliderData (sliderData), m_scriptValue (value) {
+	this->Property::update (static_cast<float> (value), UpdateSource::Initialization);
     }
 
     using Property::update;
-    void update (const std::string& value, UpdateSource source) override { this->update (std::stof (value), source); }
+    void update (const std::string& value, UpdateSource source) override {
+	const float number = std::stof (value);
+	m_scriptValue = std::stod (value);
+	this->Property::update (number, source);
+    }
+
+    // SceneScript reads a JS number. Keep the decimal only while it still
+    // represents the connected value, including after runtime updates.
+    [[nodiscard]] double scriptValue (float current) const {
+	return static_cast<float> (m_scriptValue) == current ? m_scriptValue : current;
+    }
 
     [[nodiscard]] std::string dump () const override {
 	std::stringstream ss;
@@ -61,6 +71,9 @@ public:
 
 	return ss.str ();
     }
+
+private:
+    double m_scriptValue;
 };
 
 class PropertyBoolean final : public Property {

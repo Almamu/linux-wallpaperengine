@@ -144,16 +144,16 @@ PropertySharedPtr PropertyParser::parseBoolean (const JSON& it, const std::strin
 
 PropertySharedPtr PropertyParser::parseSlider (const JSON& it, const std::string& name) {
     const auto value = it.require ("value", "Property must have a value");
-    const float number = [&value] {
+    const double number = [&value] {
 	if (const auto* text = value.get_ptr<const std::string*> (); text != nullptr) {
-	    float parsed = 0.0f;
+	    double parsed = 0.0;
 	    const auto end = text->data () + text->size ();
 	    const auto result = std::from_chars (text->data (), end, parsed);
-	    if (result.ec == std::errc {} && result.ptr == end && std::isfinite (parsed)) {
+	    if (result.ec == std::errc {} && result.ptr == end && std::isfinite (static_cast<float> (parsed))) {
 		return parsed;
 	    }
 	}
-	return value.get<float> ();
+	return value.get<double> ();
     } ();
     return std::make_shared<PropertySlider> (
 	PropertyData {

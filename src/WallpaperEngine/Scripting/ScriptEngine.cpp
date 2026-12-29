@@ -102,6 +102,11 @@ JSValue ScriptEngine::scriptPropertyToJs (const UserSetting& setting) const {
     if (setting.scriptNumber) {
 	return JS_NewFloat64 (this->m_context, *setting.scriptNumber);
     }
+    if (!setting.condition && setting.value->getType () == DynamicValue::Float) {
+	if (const auto* slider = dynamic_cast<const PropertySlider*> (setting.property.get ())) {
+	    return JS_NewFloat64 (this->m_context, slider->scriptValue (setting.value->getFloat ()));
+	}
+    }
     return this->dynamicToJs (*setting.value);
 }
 
