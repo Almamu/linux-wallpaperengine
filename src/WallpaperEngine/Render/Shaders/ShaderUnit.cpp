@@ -308,7 +308,8 @@ void ShaderUnit::preprocess () {
     // Native applies aspect before the second grain octave's frequency.
     // Reversing the two multiplications moves repeating noise across texel boundaries.
     if (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/filmgrain"
-        && shaderSourceHash (m_content) == 0x941ca21320f58181ULL) {
+        && (shaderSourceHash (m_content) == 0x941ca21320f58181ULL
+            || shaderSourceHash (m_content) == 0x426f3d9dcbce2666ULL)) {
         constexpr std::string_view octave = " * 0.52";
         constexpr std::string_view aspect = "v_TexCoordNoise *= vec4(aspect, 1.0, aspect, 1.0);";
         const auto scale = m_preprocessed.find (octave);
@@ -2777,12 +2778,16 @@ const std::string& ShaderUnit::compile () {
              || (m_file == "effects/waterripple"
                  && (shaderSourceHash (m_content) == 0x122eeac400270174ULL
                      || shaderSourceHash (m_content) == 0xeeca18996ac33888ULL
-                     || shaderSourceHash (m_content) == 0x53342d61b331d3d8ULL))
+                     || shaderSourceHash (m_content) == 0x53342d61b331d3d8ULL
+                     || shaderSourceHash (m_content) == 0xcd53e75b9820eb93ULL))
              || (m_file == "effects/shake" && shaderSourceHash (m_content) == 0xfdc74314feb0998bULL)
              || (m_file == "effects/foliagesway" && shaderSourceHash (m_content) == 0xa0e0edfad609d44bULL
                  && m_link && shaderSourceHash (m_link->m_content) == 0xafbe314004e39aeaULL)
-             || (m_file == "effects/filmgrain" && shaderSourceHash (m_content) == 0x3e45cc08b8c4cd88ULL
-                 && m_link && shaderSourceHash (m_link->m_content) == 0x941ca21320f58181ULL)
+             || (m_file == "effects/filmgrain" && m_link
+                 && ((shaderSourceHash (m_content) == 0x3e45cc08b8c4cd88ULL
+                         && shaderSourceHash (m_link->m_content) == 0x941ca21320f58181ULL)
+                     || (shaderSourceHash (m_content) == 0x86eb8b823fa2766fULL
+                         && shaderSourceHash (m_link->m_content) == 0x426f3d9dcbce2666ULL)))
              || (m_file == "effects/caustics" && shaderSourceHash (m_content) == 0x97e287cc4b557fa4ULL
                  && m_link && shaderSourceHash (m_link->m_content) == 0xbcdb8fde81450a67ULL)
              || (m_file == "effects/shine_cast" && shaderSourceHash (m_content) == 0x56f8c6d3b18667fbULL)))
