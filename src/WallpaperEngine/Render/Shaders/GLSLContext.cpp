@@ -51,8 +51,8 @@ void preserveGaussianArithmetic (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
-// The dark half of the stock film grain soft-light curve uses a MAD.
-// Preserve its rounding after the GLSL 330 translation.
+// Stock soft-light uses MAD in both branches. Keep precise off the bright
+// branch so it does not change the rounding of the square root.
 void preserveFilmGrain (std::string& source) {
     constexpr std::string_view blend = "vec3 ApplyBlending(int blendMode, vec3 A, vec3 B, float opacity)\n{";
     const auto begin = source.find (blend);
@@ -60,7 +60,7 @@ void preserveFilmGrain (std::string& source) {
     source.insert (begin + blend.size (), R"(
 #ifdef GL_ARB_gpu_shader5
     precise vec3 low = fma(A + A, B, (1.0 - 2.0 * B) * (A * A));
-    vec3 high = sqrt(A) * (2.0 * B - 1.0) + (A + A) * (1.0 - B);
+    vec3 high = fma(sqrt(A), 2.0 * B - 1.0, (A + A) * (1.0 - B));
     return mix(A, mix(high, low, lessThan(B, vec3(0.5))), vec3(opacity));
 #endif
 )");
