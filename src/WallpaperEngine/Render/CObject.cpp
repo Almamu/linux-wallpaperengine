@@ -229,23 +229,21 @@ glm::mat4 CObject::resolveWorldMatrix () const {
     glm::mat4 world = glm::mat4 (1.0f);
 
     for (int i = count - 1; i >= 0; --i) {
-	world = world * localMatrix (*chain[i], time);
+	auto local = localMatrix (*chain[i], time);
+	// A puppet socket is part of the child transform. Folding it into the parent
+	// first loses precision at subpixel boundaries on attached layers.
+	if (i + 1 < count && chain[i]->attachment) {
+	    const auto* parent = m_scene.getObject (chain[i + 1]->id);
+	    if (const auto attachment = parent->getAttachmentTransform (*chain[i]->attachment)) {
+		if (chain[i + 1]->is<Image> ()) local = *attachment * local;
+		else world *= *attachment;
+	    }
+	}
+	world *= local;
 	if (i == count - 1 && i > 0 && m_scene.getSceneFrame () <= 2) {
 	    const auto* child = dynamic_cast<const Objects::CImage*> (m_scene.getObject (chain[i - 1]->id));
 	    if (child) {
 		if (const auto origin = child->initialPuppetParentOrigin ()) world[3] = glm::vec4 (*origin, 1.0f);
-	    }
-	}
-
-	// Attachments live on the parent and are inserted between that parent's local
-	// transform and the attached child's local transform.
-	if (i > 0 && chain[i - 1]->attachment.has_value ()) {
-	    const CObject* parent = this->m_scene.getObject (chain[i]->id);
-	    if (parent != nullptr) {
-		const auto attachment = parent->getAttachmentTransform (*chain[i - 1]->attachment);
-		if (attachment.has_value ()) {
-		    world *= *attachment;
-		}
 	    }
 	}
     }

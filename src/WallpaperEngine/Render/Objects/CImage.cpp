@@ -3497,6 +3497,12 @@ void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
         const auto& scene = getScene ();
         const auto& camera = scene.getCamera ();
         const auto& state = scene.getState ();
+        if (!m_localCompositionCapture && (transform.angles.x != 0.0f || transform.angles.y != 0.0f)) {
+            // Tilted copies need the full layer basis. Project the canvas before
+            // applying the hierarchy so neither the pivot nor the scale is baked into rounded edges.
+            const auto canvas = compositionCanvasTransform (scene, resolveParallaxOffset ());
+            m_effectSceneProjection = (m_sceneViewProjectionMatrix * canvas) * resolveLayerModelMatrix ();
+        }
         m_modelViewProjectionCopy = m_effectSceneProjection;
         if (state.getTextureUVsScaling () == Render::WallpaperState::TextureUVsScaling::ZoomFillUVs
             && camera.getZoom () == 1.0f && glm::mat3 (camera.getLookAt ()) == glm::mat3 (1.0f)
