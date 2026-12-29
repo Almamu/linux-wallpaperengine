@@ -1088,6 +1088,10 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	}
     }
 
+    for (auto* object : m_objectsByRenderOrder) {
+	if (auto* particle = dynamic_cast<Objects::CParticle*> (object)) particle->prepareWorldBirths ();
+    }
+
     // Scripts observe the previous automatic slot; draws use this update's slot.
     this->getScriptEngine ().tick ();
     const float textureDelta = this->m_textureAnimationResumeTime

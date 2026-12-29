@@ -324,6 +324,7 @@ public:
 
     void setup () override;
     void render () override;
+    void prepareWorldBirths ();
     void renderReflection (const glm::mat4& view, const glm::vec3& eye);
     void rebaseRenderTime (double offset) override;
     void update (float dt);
@@ -463,6 +464,7 @@ private:
     bool m_instanceParameterTimelines = false;
     glm::mat4 m_controlPointTransform { 1.0f };
     glm::mat4 m_commonControlPointTransform { 1.0f };
+    std::optional<glm::mat4> m_parentedBirthMatrix;
     struct ChildSystem {
 	// The renderer holds references into the definition and must die first.
 	ObjectUniquePtr definition;

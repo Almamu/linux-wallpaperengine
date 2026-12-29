@@ -758,6 +758,14 @@ void CParticle::rebaseRenderTime (double offset) {
 	for (auto& instance : child.instances) instance.renderer->rebaseRenderTime (offset);
 }
 
+void CParticle::prepareWorldBirths () {
+    // Native samples the emitter before scripts move the parent. Socket poses
+    // and particle-system children are resolved by their own update paths.
+    if ((m_particle.flags & 1) != 0 && m_particle.parent && !m_particle.attachment) {
+        m_parentedBirthMatrix = resolveWorldMatrix ();
+    }
+}
+
 bool CParticle::updateForRender () {
     m_frameSimulationDelta = 0.0f;
     if (!m_initialized) {
@@ -778,7 +786,9 @@ bool CParticle::updateForRender () {
     // Native common refresh reads the previous system+3a0 publication, then
     // the layer update publishes its current matrix even while integration is held.
     const glm::mat4 pointReflection = glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f));
-    m_commonControlPointTransform = pointReflection * particleWorldMatrix () * pointReflection;
+    const auto emitter = m_parentedBirthMatrix ? *m_parentedBirthMatrix : particleWorldMatrix ();
+    m_parentedBirthMatrix.reset ();
+    m_commonControlPointTransform = pointReflection * emitter * pointReflection;
     if (!visible) return false;
 
     // All systems in this scene frame share one double driver sample. Narrow only
