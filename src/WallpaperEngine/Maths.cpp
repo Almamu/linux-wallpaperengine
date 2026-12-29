@@ -2,8 +2,28 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 using namespace WallpaperEngine::Maths;
+
+// The Windows float sin/cos pair reduces to the nearest quadrant and evaluates
+// short Taylor polynomials in double. A one-bit difference can move a silhouette.
+std::pair<float, float> WallpaperEngine::Maths::rotationSinCos (float radians) {
+    if (radians == 0.0f) return { 0.0f, 1.0f };
+    // Avoid loss of range-reduction precision on unbounded scripted spins.
+    if (std::abs (radians) > 0x1p20f) return { std::sin (radians), std::cos (radians) };
+    int quadrant = 0;
+    const double x = std::remquo (static_cast<double> (radians), std::numbers::pi / 2, &quadrant);
+    const double u = x * x;
+    const float s = x + x * u * (((u / 362880 - 1.0 / 5040) * u + 1.0 / 120) * u - 1.0 / 6);
+    const float c = (1 - u / 2) + u * u * (((1.0 / 40320 - u / 3628800) * u - 1.0 / 720) * u + 1.0 / 24);
+    switch (quadrant & 3) {
+	case 1: return { c, -s };
+	case 2: return { -s, -c };
+	case 3: return { -c, s };
+	default: return { s, c };
+    }
+}
 
 float WallpaperEngine::Maths::randomFloat (std::mt19937& rng, float min, float max) {
     // Each range consumes one word, even when the two endpoints are equal.

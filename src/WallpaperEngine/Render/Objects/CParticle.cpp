@@ -11,7 +11,6 @@
 #include "WallpaperEngine/Maths.h"
 #include "WallpaperEngine/Render/Utils/CanvasProjection.h"
 #include "WallpaperEngine/Render/Utils/NoiseUtils.h"
-#include "WallpaperEngine/Render/Utils/Rotation.h"
 
 #include <GL/glew.h>
 #include <algorithm>
@@ -2012,7 +2011,7 @@ ParticleSphereSample WallpaperEngine::Render::Objects::sampleParticleSphere (
     const float radius = particleRadiusFraction (draw ());
     const float radial = radius * std::sqrt (1.0f - axial * axial);
     // Native sphere azimuth uses the same scalar sine and cosine as layer rotations.
-    const auto [sine, cosine] = rotationSinCos (angle);
+    const auto [sine, cosine] = Maths::rotationSinCos (angle);
     glm::vec3 sample = glm::vec3 (radius * axial, sine * radial, cosine * radial) * emitter.directions;
     const float length = std::sqrt (squared (sample));
     if (length > 0.0f) sample *= particleReciprocal (length);
@@ -2984,9 +2983,7 @@ glm::vec3 WallpaperEngine::Render::Objects::sampleParticleTurbulentVelocity (
     const float sample = (ownerTime + phase) * (init.timeScale->value->getFloat () * rate);
     const float angle = simplexNoise1D (sample) * glm::pi<float> () * init.scale->value->getFloat ()
         + init.offset->value->getFloat ();
-    // Round the sine and cosine once on the way back to the float rotation matrix.
-    const float s = static_cast<float> (std::sin (static_cast<double> (angle)));
-    const float c = static_cast<float> (std::cos (static_cast<double> (angle)));
+    const auto [s, c] = Maths::rotationSinCos (angle);
     const glm::vec3 axis = glm::normalize (init.right->value->getVec3 ());
     const glm::vec3 skew = s * axis;
     const glm::mat3 rotation = glm::outerProduct (axis, (1.0f - c) * axis)

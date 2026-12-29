@@ -12,6 +12,7 @@
 #include "WallpaperEngine/Assets/AssetLocator.h"
 #include "WallpaperEngine/Data/JSON.h"
 #include "WallpaperEngine/Data/Model/Project.h"
+#include "WallpaperEngine/Maths.h"
 
 using namespace WallpaperEngine::Data::Parsers;
 
@@ -21,11 +22,12 @@ constexpr size_t SECTION_HEADER_SIZE = 9;
 // MDLA bone keys round each half-angle function to float before the
 // quaternion products. A one-bit error here can move a skinned edge.
 glm::quat boneKeyRotation (const glm::vec3& euler) {
-    const glm::dvec3 half = glm::dvec3 (euler) * 0.5;
-    const glm::vec3 c (glm::cos (half)), s (glm::sin (half));
+    const auto [sx, cx] = WallpaperEngine::Maths::rotationSinCos (euler.x * 0.5f);
+    const auto [sy, cy] = WallpaperEngine::Maths::rotationSinCos (euler.y * 0.5f);
+    const auto [sz, cz] = WallpaperEngine::Maths::rotationSinCos (euler.z * 0.5f);
     return glm::quat (
-        c.x * c.y * c.z + s.x * s.y * s.z, s.x * c.y * c.z - c.x * s.y * s.z,
-        c.x * s.y * c.z + s.x * c.y * s.z, c.x * c.y * s.z - s.x * s.y * c.z
+        cx * cy * cz + sx * sy * sz, sx * cy * cz - cx * sy * sz,
+        cx * sy * cz + sx * cy * sz, cx * cy * sz - sx * sy * cz
     );
 }
 

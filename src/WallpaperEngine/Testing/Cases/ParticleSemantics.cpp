@@ -408,12 +408,13 @@ TEST_CASE ("turbulent velocity preserves the rounded sine of the launch angle", 
     WallpaperEngine::Data::Model::Project project {};
     const auto object = WallpaperEngine::Data::Parsers::ObjectParser::parse (
         WallpaperEngine::Data::JSON::JSON::parse (R"({"id":1,"particle":{"initializer":[
-            {"name":"turbulentvelocityrandom","scale":0.1,"offset":-0.5}
+            {"name":"turbulentvelocityrandom","scale":0.1,"offset":-0.5},
+            {"name":"turbulentvelocityrandom","scale":0.5}
         ]}})"), project
     );
     const auto* particle = object->as<Particle> ();
     REQUIRE (particle != nullptr);
-    REQUIRE (particle->initializers.size () == 1);
+    REQUIRE (particle->initializers.size () == 2);
     const auto* init = particle->initializers.front ()->as<TurbulentVelocityRandomInitializer> ();
     REQUIRE (init != nullptr);
 
@@ -425,6 +426,17 @@ TEST_CASE ("turbulent velocity preserves the rounded sine of the launch angle", 
     };
     CHECK (horizontal (10249, 0x1.547e28p+1f, .75f, .84f) == 0x1.91136ep+6f);
     CHECK (horizontal (6358, 0x1.16a162p-2f, .58f, .69f) == 0x1.494786p+5f);
+
+    // A one-step difference in either axis accumulates under turbulent motion.
+    const auto* star = particle->initializers[1]->as<TurbulentVelocityRandomInitializer> ();
+    REQUIRE (star != nullptr);
+    const auto launch = [&] (unsigned word, float time) {
+        std::mt19937 rng (123456789);
+        rng.discard (word);
+        return WallpaperEngine::Render::Objects::sampleParticleTurbulentVelocity (rng, *star, time, 1.0f, 0x1.70a3d8p-3f);
+    };
+    CHECK (launch (189236, 0x1.221d7ep+3f).x == 0x1.bb6836p+3f);
+    CHECK (launch (152127, 0x1.ae9932p+2f).y == -0x1.a5f764p+4f);
 }
 
 TEST_CASE ("turbulent velocity uses the native scalar time field", "[particle][noise]") {

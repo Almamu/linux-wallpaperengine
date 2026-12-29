@@ -190,6 +190,14 @@ TEST_CASE ("MDLA bone keys round trigonometry before float quaternion products",
     CHECK (a.z == -0.009792787f);
     const auto b = rotation ({ -0.2680816f, 0.19665055f, -0.046074588f });
     CHECK (b.w == 0.9862837f);
+
+    // These two Z-only keys straddle rounding boundaries for sine and cosine.
+    const auto c = rotation ({ 0.0f, 0.0f, -0x1.824874p+0f });
+    CHECK (c.z == -0x1.5eaa82p-1f);
+    CHECK (c.w == 0x1.751096p-1f);
+    const auto d = rotation ({ 0.0f, 0.0f, -0x1.cab968p+0f });
+    CHECK (d.z == -0x1.8fc510p-1f);
+    CHECK (d.w == 0x1.3fe340p-1f);
 }
 
 TEST_CASE ("MDL bone controls retain their extra animation pose tracks", "[mdl][animation][solver-track-mask]") {
