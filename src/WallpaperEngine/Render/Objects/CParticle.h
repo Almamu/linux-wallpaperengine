@@ -170,8 +170,14 @@ struct ParticleInstance {
 
     [[nodiscard]] float getSequencePhase (float multiplier) const;
 
+    // Simulation retires a slot only after its endpoint has been drawn.
+    // Zero lifetime marks an empty slot, including at age zero.
+    bool occupiesSlot () const {
+        return alive && lifetime != 0.0f && !(lifetime < age);
+    }
+
     bool isAlive () const {
-        return alive && (nativeSlotState ? lifetime != 0.0f && !(lifetime < age) : age < lifetime);
+        return nativeSlotState ? occupiesSlot () : alive && age < lifetime;
     }
 };
 

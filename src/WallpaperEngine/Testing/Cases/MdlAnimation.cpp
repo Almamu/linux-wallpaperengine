@@ -2954,6 +2954,32 @@ TEST_CASE ("MDLS rigid mode preserves native admission and priority", "[mdl][rig
     CHECK (parsed.bones[5].spring->translation);
 }
 
+TEST_CASE ("Spring bones publish the final Euler basis to both pose and history", "[mdl][spring]") {
+    // Native 140204d0a uses each full angle. The half-angle quaternion path
+    // misses one sine bit at both of these wrapped Falling Deeper angles.
+    struct Case { int steps; float sine; float cosine; };
+    for (const auto [steps, sine, cosine] : {
+        Case { -44264, -0x1.59ce5cp-7f, 0x1.fff8b4p-1f },
+        Case { 4917, 0x1.334ffcp-10f, 0x1.ffffe8p-1f }
+    }) {
+        CAPTURE (steps);
+        // Pin the final angle to isolate the published basis from integration.
+        const glm::vec3 angles (0, 0, steps * 0x1p-22f);
+        MdlAnimationData data;
+        data.bones = { { .spring = MdlBoneSpring { .rotation = true, .tip = { 1, 0, 0 },
+            .limitAngles = true, .minAngles = angles, .maxAngles = angles } } };
+        MdlPhysicsState state;
+        state.bones.resize (1);
+        state.previousWorld = { glm::mat4 (1) };
+        MdlPhysicsStep physics { .state = state, .deltaTime = 1 / 60.0f };
+        const auto pose = MdlAnimationEvaluator::evaluate (data, {}, &physics);
+        CHECK (state.bones[0].angles == angles);
+        CHECK (pose.worldBones[0][0] == glm::vec4 (cosine, sine, 0, 0));
+        CHECK (pose.worldBones[0][1] == glm::vec4 (-sine, cosine, 0, 0));
+        CHECK (state.previousWorld[0] == pose.worldBones[0]);
+    }
+}
+
 TEST_CASE ("Rigid bones omit stiffness and clamp before disabled rotation axes", "[mdl][rigid]") {
     for (const bool rigid : { false, true }) {
         CAPTURE (rigid);

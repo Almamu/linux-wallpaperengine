@@ -82,6 +82,23 @@ TEST_CASE ("sphere births preserve the random stream before initializers", "[par
     }
 }
 
+TEST_CASE ("Particle slots retain the last sample at the exact lifetime", "[particle][lifetime]") {
+    ParticleInstance particle;
+    particle.alive = true;
+    particle.age = particle.lifetime = 0.0f;
+    CHECK_FALSE (particle.occupiesSlot ());
+
+    particle.age = particle.lifetime = 1.0f;
+    CHECK (particle.occupiesSlot ());
+    CHECK_FALSE (particle.isAlive ());
+    particle.nativeSlotState = true;
+    CHECK (particle.isAlive ());
+
+    particle.age = std::nextafter (particle.lifetime, 2.0f);
+    CHECK_FALSE (particle.occupiesSlot ());
+    CHECK_FALSE (particle.isAlive ());
+}
+
 TEST_CASE ("particle lifetime floors the final scaled sample", "[particle][lifetime]") {
     using WallpaperEngine::Render::Objects::calculateParticleLifetime;
     // This scaled interval straddles two reciprocal estimates on the fade path.

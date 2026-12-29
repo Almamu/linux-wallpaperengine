@@ -984,7 +984,8 @@ glm::mat4 stepSpring (
 	state.velocity -= std::min (dt * spring.translationFriction, 1.0f) * state.velocity;
     }
 
-    return glm::translate (glm::mat4 (1.0f), toLocal * state.offset) * glm::mat4_cast (glm::quat (state.angles));
+    // Use the full angles here. The rounded basis feeds the next frame's lagging tip.
+    return glm::translate (glm::mat4 (1.0f), toLocal * state.offset) * glm::eulerAngleZYX (state.angles.z, state.angles.y, state.angles.x);
 }
 
 /** Same playhead and interpolation as the bones, on a scalar track instead of a pose. */

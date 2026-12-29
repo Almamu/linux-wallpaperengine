@@ -1260,7 +1260,7 @@ void CParticle::update (float dt) {
         } else {
             particle.age += dt;
         }
-	if (particle.isAlive ()) {
+	if (particle.occupiesSlot ()) {
 	    if (writeIdx != readIdx) m_particles[writeIdx] = std::move (particle);
 	    ++writeIdx;
 	} else if (!usesNativeParticleSlots ()) {
@@ -4722,6 +4722,11 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     // Apply parallax in view space before projecting the canvas corner.
     // Rounding the projected eye and parallax separately moves ribbon edges.
     const bool sceneCanvas = !is3D && !reflection && !m_particleParent && (m_particle.flags & 4) == 0;
+    if (sceneCanvas && worldSpace && spriteTrail) {
+        // The native canvas maps Z from [-2000, 2000] to [0, 1]. OpenGL
+        // clips against [-1, 1] before the viewport depth transform.
+        m_viewProjectionMatrix[2].z = 1.0f / 2000.0f;
+    }
     const bool restingCanvas = sceneCanvas && !m_useRopeRenderer && glm::mat3 (view) == glm::mat3 (1.0f)
         && glm::vec2 (m_viewProjectionMatrix[3]) == glm::vec2 (0.0f);
     // Project the parallax shift separately from the centered origin for
@@ -5082,15 +5087,13 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
 	glBlitFramebuffer (0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
 
-    // The shader's ComputeParticleTrailTangents produces a right vector with a Z component
-    // (from cross(eyeDirection, velocity) where eyeDirection has XY offset from model transform).
-    // For 2D/ortho particles at z≈0, the ortho near plane sits at ndc.z=-1 — any Z offset from
-    // the right vector pushes vertices past the near plane, causing half the quad to be clipped.
-    // GL_DEPTH_CLAMP prevents near/far clipping by clamping depth instead.
-    glEnable (GL_DEPTH_CLAMP);
-
+    const bool clipCanvasTrails = !reflection && !is3D && !m_particleParent
+        && (m_particle.flags & 1) != 0 && (m_particle.flags & 4) == 0;
     for (const auto& draw : m_draws) {
         if (reflection && !draw.trail) continue;
+        // Clip the expanded quad, including trails that straddle the depth limit.
+        if (clipCanvasTrails && draw.trail) glDisable (GL_DEPTH_CLAMP);
+        else glEnable (GL_DEPTH_CLAMP);
         updateMatrices (reflection, draw.rendererIndex);
         if (localFollower) {
             m_mvpMatrix = glm::translate (m_mvpMatrix, anchor);
