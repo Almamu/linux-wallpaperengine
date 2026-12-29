@@ -500,6 +500,43 @@ void main() {
     }
 }
 
+TEST_CASE ("legacy foliage uses the measured displacement only with its mask", "[shader][legacy-foliage]") {
+    for (int mask : { 0, 1 }) {
+        const auto shaders = compileLinked ("void main() { gl_Position = vec4(0.0); }", R"(
+uniform sampler2D g_Texture0;
+uniform sampler2D g_Texture1;
+uniform sampler2D g_Texture2;
+uniform float _lweFragment_g_Speed;
+uniform float _lweFragment_g_Strength;
+uniform float g_Time;
+uniform vec2 g_Friction;
+varying vec2 v_Bounds;
+varying vec4 v_TexCoord;
+void main() {
+    vec3 noise = texSample2D(g_Texture2, v_TexCoord.xy).xyz;
+    float flowPhase = noise.z * 6.28318548;
+    vec2 flowColors = normalize(noise.xy);
+    float time = _lweFragment_g_Speed * g_Time + flowPhase;
+    float amplitude = _lweFragment_g_Strength * 0.01;
+#if MASK
+    amplitude *= texSample2D(g_Texture1, v_TexCoord.zw).x;
+#endif
+    float weight = clamp((sin(time) - v_Bounds.x) * v_Bounds.y, 0.0, 1.0);
+    vec2 texCoordOffset = flowColors * (amplitude * pow(weight, g_Friction.x));
+    gl_FragColor = texSample2D(g_Texture0, texCoordOffset + v_TexCoord.xy);
+}
+)", { { "MASK", mask } });
+        for (bool legacy : { false, true }) {
+            auto fragment = shaders.second;
+            if (legacy) fragment.insert (fragment.find ('\n') + 1, "// Legacy arithmetic effects/foliagesway\n");
+            const auto driver = GLSLContext::get ().toGlsl (shaders.first, fragment);
+            const auto active = driver.second.substr (0, driver.second.find ("#if 0"));
+            CHECK ((active.find ("centered + centered") != std::string::npos) == (legacy && mask));
+            CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("texCoordOffset + v_TexCoord.xy"));
+        }
+    }
+}
+
 TEST_CASE ("foliage keeps the stock phase and multiply-add order together", "[shader][foliage]") {
     auto container = std::make_unique<Container> ();
     container->getVFS ().add ("shaders/effects/foliagesway.vert", "void main() { gl_Position = vec4(0.0); }");

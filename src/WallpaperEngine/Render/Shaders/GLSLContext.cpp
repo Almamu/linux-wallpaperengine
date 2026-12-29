@@ -414,6 +414,33 @@ void preserveGradeArithmetic (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// Legacy masked foliage uses a single wave with asymmetric friction.
+// Stock centers the normalized noise in a MAD before doubling it.
+void preserveLegacyFoliage (std::string& source) {
+    const auto start = source.find ("vec2 flowColors = normalize(_noise.xy);");
+    constexpr std::string_view last = "out_FragColor = texture(g_Texture0, texCoordOffset + v_TexCoord.xy);";
+    const auto end = source.find (last, start);
+    if (end == std::string::npos || source.find ("float time = (_lweFragment_g_Speed * g_Time) + flowPhase;", start) >= end
+        || source.find ("amplitude *= texture(g_Texture1, v_TexCoord.zw).x;", start) >= end) return;
+    const auto size = end + last.size () - start;
+    source.replace (start, size, R"(
+#ifdef GL_ARB_gpu_shader5
+    precise float time = fma(_lweFragment_g_Speed, g_Time, flowPhase);
+    precise float angle = fract(time * 0.15915493667125702) * 6.2831854820251465;
+    precise float wave = fma(sin(angle), 0.498, 0.5);
+    precise float falling = 1.0 - exp2(log2(1.0 - wave) * g_Friction.x);
+    precise float rising = exp2(log2(wave) * g_Friction.y);
+    precise float offset = fma(step(0.0, cos(time)), rising - falling, falling);
+    precise float weight = clamp((offset - v_Bounds.x) * v_Bounds.y, 0.0, 1.0);
+    precise float amplitude = (_lweFragment_g_Strength * 0.01) * texture(g_Texture1, v_TexCoord.zw).x;
+    precise vec2 centered = fma(_noise.xy, vec2(inversesqrt(dot(_noise.xy, _noise.xy))), vec2(-0.5));
+    precise vec2 uv = fma(vec2(amplitude * weight), centered + centered, v_TexCoord.xy);
+    out_FragColor = texture(g_Texture0, uv);
+#else
+    )" + source.substr (start, size) + "\n#endif\n");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // The stock foliage shader fuses the phase, sums the four harmonics in
 // order, then fuses the UV offset. Changing only the last step shifts other texels.
 void preserveFoliageArithmetic (std::string& source) {
@@ -1084,7 +1111,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         if (fragment.find ("// Processed shader workshop/2795521260/effects/color_grading\n") != std::string::npos) {
             preserveGradeArithmetic (driverFragment);
         }
-        if (fragment.find ("// Processed shader effects/foliagesway\n") != std::string::npos) {
+        if (fragment.find ("// Legacy arithmetic effects/foliagesway\n") != std::string::npos) {
+            preserveLegacyFoliage (driverFragment);
+        } else if (fragment.find ("// Processed shader effects/foliagesway\n") != std::string::npos) {
             preserveFoliageArithmetic (driverFragment);
         }
         if (fragment.find ("flowPhase") != std::string::npos) {

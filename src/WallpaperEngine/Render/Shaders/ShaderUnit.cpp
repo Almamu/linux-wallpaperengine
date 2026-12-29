@@ -2705,6 +2705,8 @@ const std::string& ShaderUnit::compile () {
              || (m_file == "effects/waterripple"
                  && (shaderSourceHash (m_content) == 0x122eeac400270174ULL
                      || shaderSourceHash (m_content) == 0xeeca18996ac33888ULL))
+             || (m_file == "effects/foliagesway" && shaderSourceHash (m_content) == 0xa0e0edfad609d44bULL
+                 && m_link && shaderSourceHash (m_link->m_content) == 0xafbe314004e39aeaULL)
              || (m_file == "effects/shine_cast" && shaderSourceHash (m_content) == 0x56f8c6d3b18667fbULL)))
         || (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/waterripple"
             && shaderSourceHash (m_content) == 0xef5fcf0575faf9bcULL && m_link
