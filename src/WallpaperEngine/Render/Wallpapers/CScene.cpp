@@ -1057,7 +1057,7 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     this->m_sceneDeltaTime = calculateSceneDeltaTime (currentTime, this->m_previousSceneTime);
     this->m_previousSceneTime = currentTime;
     // Legacy image shaders sample point lights at the preceding scene time.
-    if (this->m_sceneFrame > 1) this->updateLegacyImagePointLights ();
+    this->updateLegacyImagePointLights ();
     this->m_sceneElapsedTime += this->m_sceneDeltaTime;
     // Native scene time resets after its float projection exceeds five days.
     // Local animation anchors keep the stable elapsed clock above.
@@ -1189,8 +1189,6 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 
     // Render light-space depth before any material pass samples _rt_shadowAtlas.
     this->updateLightState ();
-    // The first draw has no preceding scene tick to sample.
-    if (this->m_sceneFrame == 1) this->updateLegacyImagePointLights ();
     this->renderShadowAtlas ();
 
     // update every cached texture instead of walking image objects: textures that
