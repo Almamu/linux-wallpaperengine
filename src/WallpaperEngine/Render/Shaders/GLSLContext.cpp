@@ -326,6 +326,66 @@ void preserveCompositionProjection (std::string& vertex) {
     vertex.insert (vertex.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// Match the cofactor calculation and shared reciprocal of the stock
+// perspective noise shader. GLSL inverse() rounds the corner UVs differently.
+void preserveWorleyProjection (std::string& vertex) {
+    const auto entry = vertex.find ("void main()");
+    const auto start = vertex.find ("v_PerspCoord = ", entry);
+    const auto end = vertex.find (';', start);
+    if (end == std::string::npos) return;
+    const auto size = end - start + 1;
+    vertex.replace (start, size, R"(
+#ifdef GL_ARB_gpu_shader5
+    v_PerspCoord = lweWorleyProject(a_TexCoord, g_Point0, g_Point1, g_Point2, g_Point3) * vec3(v_Scale, 1.0);
+#else
+    )" + vertex.substr (start, size) + "\n#endif\n");
+    vertex.insert (entry, R"(
+#ifdef GL_ARB_gpu_shader5
+float lweWorleyDot3(vec3 a, vec3 b) {
+    precise float result = fma(a.z, b.z, fma(a.y, b.y, a.x * b.x));
+    return result;
+}
+
+vec3 lweWorleyProject(vec2 uv, vec2 p0, vec2 p1, vec2 p2, vec2 p3) {
+    precise vec2 sum = ((p0 - p1) + p2) - p3;
+    precise vec2 d1 = p1 - p2;
+    precise vec2 d2 = p3 - p2;
+    precise float det = fma(d1.x, d2.y, -(d2.x * d1.y));
+    bool affine = det == 0.0 || all(equal(sum, vec2(0.0)));
+
+    precise float g = 0.0;
+    precise float h = 0.0;
+    precise vec2 a = p1 - p0;
+    precise vec2 b = p2 - p1;
+    if (!affine) {
+        precise float reciprocal = 1.0 / det;
+        g = reciprocal * fma(sum.x, d2.y, -(sum.y * d2.x));
+        h = fma(d1.x, sum.y, -(sum.x * d1.y)) * reciprocal;
+        a = fma(vec2(g), p1, a);
+        b = fma(vec2(h), p3, p3 - p0);
+    }
+
+    precise vec3 rowX = vec3(fma(-h, p0.y, b.y),
+                             fma(p0.x, h, -b.x),
+                             fma(p0.y, b.x, -(b.y * p0.x)));
+    precise vec3 rowY = vec3(fma(p0.y, g, -a.y),
+                             fma(-p0.x, g, a.x),
+                             fma(-p0.y, a.x, a.y * p0.x));
+    precise vec3 rowZ = vec3(fma(a.y, h, -(b.y * g)),
+                             fma(-h, a.x, b.x * g),
+                             fma(b.y, a.x, -(b.x * a.y)));
+    precise float cofactor = lweWorleyDot3(vec3(a, g), rowX);
+    precise float reciprocal = 1.0 / cofactor;
+    vec3 p = vec3(uv, 1.0);
+    return vec3(lweWorleyDot3(p, rowX * reciprocal),
+                lweWorleyDot3(p, rowY * reciprocal),
+                lweWorleyDot3(p, rowZ * reciprocal));
+}
+#endif
+)");
+    vertex.insert (vertex.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // Four-edge shine samples both signs of one ray and its perpendicular.
 // Rotate once so the two pairs land on the same texture sample boundaries.
 void preserveShineDirection (std::string& vertex) {
@@ -1194,6 +1254,12 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
             preserveFlareArithmetic (driverFragment);
         }
         auto driverVertex = vertexCompiler.compile ();
+        if (vertex.find ("// LWE perspective Worley projection\n") != std::string::npos
+            && fragment.find ("\n#define PERSPSWITCH 1\n") != std::string::npos
+            && fragment.find ("\n#define AB_TYPECOLOR 3\n") != std::string::npos
+            && fragment.find ("\n#define AA_CATEGORY 1\n") == std::string::npos) {
+            preserveWorleyProjection (driverVertex);
+        }
         if (vertex.find ("// Legacy arithmetic composelayer\n") != std::string::npos) {
             preserveCompositionProjection (driverVertex);
         }

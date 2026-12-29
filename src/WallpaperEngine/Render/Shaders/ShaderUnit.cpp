@@ -2745,6 +2745,10 @@ const std::string& ShaderUnit::compile () {
         || (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/shine_cast"
             && shaderSourceHash (m_content) == 0xd5c29613e61910ddULL))
         m_final += "// Legacy arithmetic " + m_file + "\n";
+    if (m_type == GLSLContext::UnitType_Vertex && m_file == "workshop/2906937488/effects/procedural_noise"
+        && shaderSourceHash (m_content) == 0xf3b3aa6f4975fd88ULL
+        && m_link && shaderSourceHash (m_link->m_content) == 0x9679222233add3b7ULL)
+        m_final += "// LWE perspective Worley projection\n";
     const bool authoredModelClip = m_combos.contains (AuthoredModelClip);
     this->m_final += authoredModelClip ? "#define HLSL 1\n#define HLSL_SM40 1\n\n" : "#define GLSL 1\n\n";
 
