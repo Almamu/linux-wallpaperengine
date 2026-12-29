@@ -371,6 +371,10 @@ TEST_CASE ("legacy image lighting preserves point light and skinning order", "[.
 
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("vec3 diffuse = lwe_Diffuse(F, metallic);"));
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("vec3(x * (x2 * x2))"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(vec3(metallic), color.xyz - f0, f0)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring (" * vec2(1.0, g_Screen.z) * 0.15;"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(v_ScreenPos.xy / vec2(v_ScreenPos.z)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("screenUV = fma(fma(tangent, vec2(normal.x), bitangent * normal.y)"));
 
     combos["LIGHTING"] = 0;
     const auto unlit = translate ();

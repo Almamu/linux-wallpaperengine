@@ -99,6 +99,13 @@ void preserveImagePointLighting (std::string& source) {
     replace ("return baseReflectance + ((vec3(1.0) - baseReflectance) * pow(max(1.0 - lightTheta, 0.001000000047497451305389404296875), 5.0));",
              "float x = max(1.0 - lightTheta, 0.001);\n    float x2 = x * x;\n"
              "    return fma(vec3(1.0) - baseReflectance, vec3(x * (x2 * x2)), baseReflectance);");
+    replace ("f0 = mix(f0, color.xyz, vec3(metallic));", "f0 = fma(vec3(metallic), color.xyz - f0, f0);");
+    replace (" * vec2(0.1500000059604644775390625, 0.1500000059604644775390625 * g_Screen.z);",
+             " * vec2(1.0, g_Screen.z) * 0.15;");
+    replace ("((v_ScreenPos.xy / vec2(v_ScreenPos.z)) * 0.5) + vec2(0.5)",
+             "fma(v_ScreenPos.xy / vec2(v_ScreenPos.z), vec2(0.5), vec2(0.5))");
+    replace ("screenUV += (((tangent * normal.x) + (bitangent * normal.y)) * fresnelTerm);",
+             "screenUV = fma(fma(tangent, vec2(normal.x), bitangent * normal.y), vec2(fresnelTerm), screenUV);");
     replace ("((diffuse * albedo) / vec3(3.1415927410125732421875)) + specular",
              "fma(diffuse * albedo, vec3(0.31830987334251404), specular)");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n"
