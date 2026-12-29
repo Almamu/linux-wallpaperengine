@@ -153,9 +153,13 @@ void preserveGgxArithmetic (std::string& source, bool model) {
 
 // Stock shake squares amplitude before scaling and uses MAD for phase,
 // wave remapping and the final texture offset. Keep GLSL 330 as the fallback.
-void preserveShakeArithmetic (std::string& source) {
-    constexpr std::string_view displacement = "vec2 texCoordOffset = flowMask * ((offset * g_Amp) * g_Amp);";
-    constexpr std::string_view sample = "texture(g_Texture0, texCoordOffset + v_TexCoord.xy)";
+void preserveShakeArithmetic (std::string& source, bool legacy) {
+    const std::string_view displacement = legacy
+        ? "vec2 texCoord = (flowMask * ((offset * g_Amp) * g_Amp)) + v_TexCoord.xy;"
+        : "vec2 texCoordOffset = flowMask * ((offset * g_Amp) * g_Amp);";
+    const std::string_view sample = legacy
+        ? "texture(g_Texture0, texCoord)"
+        : "texture(g_Texture0, texCoordOffset + v_TexCoord.xy)";
     const auto at = source.find (displacement);
     if (at == std::string::npos) return;
     const auto read = source.find (sample, at);
@@ -168,7 +172,7 @@ void preserveShakeArithmetic (std::string& source) {
         "    vec2 texCoordOffset = flowMask * lwe_ShakeScale;\n"
         "    vec2 lwe_ShakeUV = lwe_ShakeAdd(flowMask, lwe_ShakeScale, v_TexCoord.xy);\n"
         "#else\n    " + std::string (displacement) + "\n"
-        "    vec2 lwe_ShakeUV = texCoordOffset + v_TexCoord.xy;\n"
+        "    vec2 lwe_ShakeUV = " + (legacy ? "texCoord" : "texCoordOffset + v_TexCoord.xy") + ";\n"
         "#endif");
     constexpr std::string_view wave = "offset = (offset * 0.4979999959468841552734375) + 0.5;";
     if (const auto pos = source.find (wave); pos != std::string::npos)
@@ -1319,7 +1323,8 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
             preserveFoliageArithmetic (driverFragment);
         }
         if (fragment.find ("flowPhase") != std::string::npos) {
-            preserveShakeArithmetic (driverFragment);
+            preserveShakeArithmetic (driverFragment,
+                fragment.find ("// Legacy arithmetic effects/shake\n") != std::string::npos);
         }
         if (fragment.find ("// Legacy arithmetic genericimage2\n") != std::string::npos)
             preserveImagePointLighting (driverFragment);

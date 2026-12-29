@@ -782,6 +782,33 @@ void main() {
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("((offset * g_Amp) * g_Amp)"));
 }
 
+TEST_CASE ("legacy shake fuses the direct UV only on the measured revision", "[shader][shake-uv]") {
+    const auto sources = compileLinked ("void main() { gl_Position = vec4(0.0); }", R"(
+varying vec4 v_TexCoord;
+uniform sampler2D g_Texture0;
+uniform float g_Amp;
+uniform float g_Time;
+uniform float g_Speed;
+void main() {
+    float flowPhase = v_TexCoord.z;
+    vec2 flowMask = v_TexCoord.zw;
+    float time = g_Speed * g_Time + flowPhase;
+    float offset = sin(time);
+    vec2 texCoord = offset * g_Amp * g_Amp * flowMask + v_TexCoord.xy;
+    gl_FragColor = texSample2D(g_Texture0, texCoord);
+}
+)", {});
+    for (bool legacy : { false, true }) {
+        auto fragment = sources.second;
+        if (legacy) fragment.insert (fragment.find ('\n') + 1, "// Legacy arithmetic effects/shake\n");
+        const auto driver = GLSLContext::get ().toGlsl (sources.first, fragment).second;
+        const auto active = driver.substr (0, driver.find ("#if 0"));
+        CHECK ((active.find ("texture(g_Texture0, lwe_ShakeUV)") != std::string::npos) == legacy);
+        CHECK ((active.find ("fma(g_Speed, g_Time, flowPhase)") != std::string::npos) == legacy);
+        if (legacy) CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("vec2 lwe_ShakeUV = texCoord;"));
+    }
+}
+
 TEST_CASE ("only unmasked water ripples use the direct UV multiply-add", "[shader][ripple-uv]") {
     const std::string vertex = R"(
 varying vec4 v_TexCoordRipple;
