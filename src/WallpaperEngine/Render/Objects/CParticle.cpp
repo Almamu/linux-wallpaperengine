@@ -4747,6 +4747,12 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 	    canvas = camera.getProjection () * glm::translate (view, glm::vec3 (parallax, 0.0f)) * centeredCanvas;
 	}
 	m_mvpMatrix = canvas * emitter;
+    } else if (m_particleParent && !is3D && !reflection && !trail && !m_followsWorldParticle
+	&& (m_particle.flags & 5) == 0 && (m_particleParent->m_particle.flags & 5) == 0
+	&& m_modelMatrix == m_particleParent->m_modelMatrix) {
+	// An untransformed child sprite uses the same projected canvas as
+	// its emitter. Rebuilding it rounds the parallax translation twice.
+	m_mvpMatrix = m_particleParent->m_mvpMatrix;
     } else if (!is3D && !worldSpace) {
 	m_mvpMatrix = m_viewProjectionMatrix * m_worldModelMatrix * emitter;
     } else {
