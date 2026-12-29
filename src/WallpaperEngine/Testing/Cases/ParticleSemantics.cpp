@@ -84,6 +84,8 @@ TEST_CASE ("sphere births preserve the random stream before initializers", "[par
 
 TEST_CASE ("particle lifetime floors the final scaled sample", "[particle][lifetime]") {
     using WallpaperEngine::Render::Objects::calculateParticleLifetime;
+    // This scaled interval straddles two reciprocal estimates on the fade path.
+    CHECK (calculateParticleLifetime (1.0f, 5.5f, 1.0f, 0x1.9856b0p-1f, 2.1f) == 0x1.345ffep+3f);
     const struct { float minimum, maximum, exponent, fraction, multiplier, expected; } cases[] = {
         { 0, 0, 1, .5f, 1, .001f },
         { -1, -1, 1, .5f, 1, .001f },

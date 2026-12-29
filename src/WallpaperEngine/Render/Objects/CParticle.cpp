@@ -82,7 +82,11 @@ float WallpaperEngine::Render::Objects::calculateParticleLifetime (
     const float minimum, const float maximum, const float exponent, float fraction, const float multiplier
 ) {
     if (exponent != 1.0f) fraction = std::pow (fraction, exponent);
-    const float lifetime = (minimum + (maximum - minimum) * fraction) * multiplier;
+    // Birth opcode 1 samples a pre-scaled interval. Scaling after the
+    // interpolation can push the reciprocal used by alpha fades into another bin.
+    const float low = minimum * multiplier;
+    const float high = maximum * multiplier;
+    const float lifetime = low + (high - low) * fraction;
     // Native birth opcode 1 floors the final, instance-scaled sample (14023b637).
     return lifetime <= 0.001f ? 0.001f : lifetime;
 }
