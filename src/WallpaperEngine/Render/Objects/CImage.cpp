@@ -3479,6 +3479,13 @@ void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
         : glm::vec2 (m_pos.z - m_pos.x, m_pos.w - m_pos.y) / m_size;
     m_effectSceneModel = glm::scale (glm::translate (m_sceneModelMatrix, m_sceneCenter), glm::vec3 (scale, 1.0f));
     m_effectSceneProjection = m_sceneViewProjectionMatrix * m_effectSceneModel;
+    if (m_image.attachment && m_image.perspective->value->getBool () && !m_hasPuppetMesh
+        && !m_image.model->fullscreen && getScene ().getCamera ().isOrthogonal ()) {
+        // Perspective effects on attachments use the socket basis, not the
+        // rounded extent of the screen quad.
+        const auto canvas = compositionCanvasTransform (getScene (), resolveParallaxOffset ());
+        m_effectSceneProjection = (m_sceneViewProjectionMatrix * canvas) * resolveLayerModelMatrix ();
+    }
     if (canvasQuad) {
         // The local Z rotation belongs to the two basis vectors. Its pivot is
         // the layer origin, so the origin itself receives only the camera offsets.
@@ -3601,7 +3608,7 @@ void CImage::updateScreenSpacePosition (const ResolvedTransform& transform) {
 	// Native image draws use the same virtual camera as mixed-scene models.
 	// The quad is already centered and Y-flipped; retain its existing transforms.
 	const float fov = glm::radians (glm::clamp (camera.getFov (), 0.1f, 179.9f));
-	const float focal = m_hasPuppetMesh ? cameraFocalLength (fov) : 1.0f / std::tan (fov * 0.5f);
+	const float focal = cameraFocalLength (fov);
 	const float distance = m_hasPuppetMesh ? focal / camera.getProjection ()[1][1]
 	    : 1.0f / (std::tan (fov * 0.5f) * camera.getProjection ()[1][1]);
 	glm::mat4 view = camera.getLookAt ();
@@ -3609,7 +3616,7 @@ void CImage::updateScreenSpacePosition (const ResolvedTransform& transform) {
 	const auto& output = this->getScene ().getOutputSize ();
 	auto projection = glm::perspective (fov, output.x / output.y, 5.0f,
 	    glm::max (15000.0f, distance + 1000.0f));
-	if (m_hasPuppetMesh) {
+	if (m_hasPuppetMesh || m_image.attachment) {
 	    projection[1][1] = focal;
 	    projection[0][0] = focal / (output.x / output.y);
 	}
