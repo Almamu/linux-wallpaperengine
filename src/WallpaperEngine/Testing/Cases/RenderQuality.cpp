@@ -3,6 +3,7 @@
 
 #include "WallpaperEngine/Render/FBOProvider.h"
 #include "WallpaperEngine/Render/Depth.h"
+#include "WallpaperEngine/Render/Objects/CParticle.h"
 #include "WallpaperEngine/Render/Utils/Rotation.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include "WallpaperEngine/Render/FrameRateCounter.h"
@@ -156,10 +157,17 @@ TEST_CASE ("Object rotation keeps the fixed axis and native sine rounding", "[re
 
 TEST_CASE ("Canvas particle perspective uses the same focal length as the scene camera", "[particle][camera]") {
     const float focal = WallpaperEngine::Render::cameraFocalLength (glm::radians (95.0f));
-    const float projectionY = 1.0f / (2160.0f / (2.0f * 1.05f));
     CHECK (std::bit_cast<uint32_t> (focal) == 0x3f6a94adU);
     CHECK (std::bit_cast<uint32_t> (focal / (640.0f / 360.0f)) == 0x3f03f3a1U);
-    CHECK (std::bit_cast<uint32_t> (focal / projectionY) == 0x446ba0c6U);
+}
+
+TEST_CASE ("virtual particle eye preserves canvas scaling and lens rounding", "[particle][camera][virtual-eye]") {
+    using WallpaperEngine::Render::Objects::particleCanvasEyeDistance;
+    const float fov = glm::radians (95.0f);
+    CHECK (std::bit_cast<uint32_t> (particleCanvasEyeDistance (fov, 1080, 1.0f)) == 0x43f768d0U);
+    CHECK (std::bit_cast<uint32_t> (particleCanvasEyeDistance (fov, 2160, 1.05f)) == 0x446ba0c6U);
+    CHECK (std::bit_cast<uint32_t> (particleCanvasEyeDistance (fov, 960, 1.0f)) == 0x43dbeb62U);
+    CHECK (std::bit_cast<uint32_t> (particleCanvasEyeDistance (fov, 1080, 1.1f)) == 0x43e0eaedU);
 }
 
 TEST_CASE ("Scene camera projection preserves the native float coefficients", "[reverse-depth][camera]") {

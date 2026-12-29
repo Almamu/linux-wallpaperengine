@@ -262,6 +262,54 @@ void preserveRayNoise (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// Water flow uses four staggered phases. Keep the UV addition fused so a
+// sample does not round onto the adjacent filtering step.
+void preserveWaterFlow (std::string& source) {
+    const auto start = source.find ("vec4 cycles = vec4(fract(g_Time * g_FlowSpeed)");
+    constexpr std::string_view last = "out_FragColor = mix(albedo, flowAlbedo, vec4(flowAmount));";
+    const auto end = source.find (last, start);
+    if (end == std::string::npos || source.find ("vec4 flowUVOffset2 = ", start) >= end
+        || source.find ("float flowPhase = texture(g_Texture2, v_TexCoord.xy * g_FlowPhaseScale).x;") >= start
+        || source.find ("float flowAmount = length(flowMask);") >= start) return;
+    const auto size = end + last.size () - start;
+    source.replace (start, size, R"(
+#ifdef GL_ARB_gpu_shader5
+    precise vec4 cycles = fract(fma(vec4(g_Time), vec4(g_FlowSpeed), vec4(0.0, 0.5, 0.25, 0.75))) - 0.5;
+    precise vec2 scale = (flowMask * g_FlowAmp) * 0.1;
+    precise vec4 uvA = fma(scale.xyxy, cycles.xxyy, v_TexCoord.xyxy);
+    precise vec4 uvB = fma(scale.xyxy, cycles.zzww, v_TexCoord.xyxy);
+    vec4 a = texture(g_Texture0, uvA.xy);
+    vec4 b = texture(g_Texture0, uvB.xy);
+    precise vec4 first = fma(vec4(2.0 * abs(cycles.x)), texture(g_Texture0, uvA.zw) - a, a);
+    precise vec4 second = fma(vec4(2.0 * abs(cycles.z)), texture(g_Texture0, uvB.zw) - b, b);
+    precise float phase = clamp(fma(flowPhase, 1.0 / 0.6, -0.2 * (1.0 / 0.6)), 0.0, 1.0);
+    precise float t = (phase * phase) * fma(-2.0, phase, 3.0);
+    precise vec4 albedo = fma(vec4(t), second - first, first);
+    vec4 original = texture(g_Texture0, v_TexCoord.xy);
+    out_FragColor = mix(original, albedo, vec4(flowAmount));
+#else
+    )" + source.substr (start, size) + "\n#endif\n");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
+// Four-edge shine samples both signs of one ray and its perpendicular.
+// Rotate once so the two pairs land on the same texture sample boundaries.
+void preserveShineDirection (std::string& vertex) {
+    constexpr std::string_view ratio = "float ratio = g_Texture0Resolution.x / g_Texture0Resolution.y;";
+    const auto start = vertex.find (ratio);
+    const auto end = vertex.find ("v_TexCoord23.z = 0.0;", start);
+    if (end == std::string::npos || vertex.find ("vec2(-baseDirection.y, baseDirection.x)", start) >= end) return;
+    const auto begin = start + ratio.size ();
+    vertex.replace (begin, end - begin, R"(
+#ifdef GL_ARB_gpu_shader5
+    vec2 cs = vec2(cos(g_Direction), sin(g_Direction));
+    precise vec2 ray = fma(vec2(-baseDirection.y, baseDirection.y), cs.yx, baseDirection.xx * cs);
+    v_TexCoord01.zw = ray;
+    v_TexCoord23.xy = vec2(-ray.y, ray.x);
+#else)" + vertex.substr (begin, end - begin) + "\n#endif\n    ");
+    vertex.insert (vertex.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // Keep sample weight and final gain separate. Combining either factor
 // with the tap first can change the rounded opacity of a light shaft.
 void preserveGodrayCast (std::string& source) {
@@ -542,22 +590,26 @@ void preserveFlareArithmetic (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
-void preserveRippleArithmetic (std::string& source) {
-    // Only the unmasked ripple uses a single MAD to offset the source UV.
+void preserveRippleArithmetic (std::string& source, bool stockMask) {
+    // The masked variant rounds the displacement before applying the mask.
     constexpr std::string_view ripple =
-        "float mask = 1.0;\n"
-        "    vec3 n1 = (texture(g_Texture2, v_TexCoordRipple.xy).xyz * 2.0) - vec3(1.0);\n"
+        "vec3 n1 = (texture(g_Texture2, v_TexCoordRipple.xy).xyz * 2.0) - vec3(1.0);\n"
         "    vec3 n2 = (texture(g_Texture2, v_TexCoordRipple.zw).xyz * 2.0) - vec3(1.0);\n"
         "    vec3 normal = normalize(vec3(n1.xy + n2.xy, n1.z));\n"
         "    texCoord += (((normal.xy * g_Strength) * g_Strength) * mask);";
     const auto at = source.find (ripple);
     if (at == std::string::npos) return;
+    const std::string_view prefix (source.data (), at);
+    const bool masked = stockMask && prefix.ends_with ("float mask = texture(g_Texture1, v_TexCoord.zw).x;\n    ");
+    if (!masked && !prefix.ends_with ("float mask = 1.0;\n    ")) return;
     source.replace (at, ripple.size (),
         "\n#ifdef GL_ARB_gpu_shader5\n"
         "    vec3 n1 = texture(g_Texture2, v_TexCoordRipple.xy).xyz * 2.0 - 1.0;\n"
         "    precise vec2 xy = fma(texture(g_Texture2, v_TexCoordRipple.zw).xy, vec2(2.0), n1.xy) - 1.0;\n"
         "    vec3 normal = normalize(vec3(xy, n1.z));\n"
-        "    precise vec2 rippleUV = fma(normal.xy, vec2(g_Strength * g_Strength), texCoord);\n"
+        + std::string (masked
+            ? "    precise vec2 rippleUV = fma(normal.xy * (g_Strength * g_Strength), vec2(mask), texCoord);\n"
+            : "    precise vec2 rippleUV = fma(normal.xy, vec2(g_Strength * g_Strength), texCoord);\n") +
         "    texCoord = rippleUV;\n"
         "#else\n    " + std::string (ripple) + "\n#endif");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
@@ -913,6 +965,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
 	fragmentCompiler.set_common_options (options);
 
         auto driverFragment = fragmentCompiler.compile ();
+        if (fragment.find ("// Legacy arithmetic effects/waterflow\n") != std::string::npos) {
+            preserveWaterFlow (driverFragment);
+        }
         if (gaussian) preserveGaussianArithmetic (driverFragment);
         if (fragment.find ("// Processed shader effects/depthparallax\n") != std::string::npos) {
             preserveDepthProjection (driverFragment);
@@ -945,12 +1000,16 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
             preserveGgxArithmetic (driverFragment, vertex.find ("lwe_MulRows(") != std::string::npos);
         }
         if (fragment.find ("v_TexCoordRipple") != std::string::npos) {
-            preserveRippleArithmetic (driverFragment);
+            preserveRippleArithmetic (driverFragment,
+                fragment.find ("// Legacy arithmetic effects/waterripple\n") != std::string::npos);
         }
         if (lensFlare) {
             preserveFlareArithmetic (driverFragment);
         }
         auto driverVertex = vertexCompiler.compile ();
+        if (vertex.find ("// Legacy arithmetic effects/shine_cast\n") != std::string::npos) {
+            preserveShineDirection (driverVertex);
+        }
         if (vertex.find ("// Processed shader genericparticle\n") != std::string::npos) {
             preserveTrailRefraction (driverVertex, driverFragment);
         }

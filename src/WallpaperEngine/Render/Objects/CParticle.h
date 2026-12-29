@@ -89,6 +89,7 @@ constexpr uint32_t DEFAULT_MAX_PARTICLES = 1000;
     glm::vec2 distances, glm::vec2 speeds, float centerForce, glm::vec4 ring,
     float rawDt, float forceDt, float lifetimeWeight
 );
+[[nodiscard]] float particleCanvasEyeDistance (float fov, float height, float zoom);
 [[nodiscard]] glm::mat4 calculateParticleCanvasProjection (
     glm::mat4 projection, glm::vec2 extent, glm::vec2 zoom, glm::vec2 parallax
 );

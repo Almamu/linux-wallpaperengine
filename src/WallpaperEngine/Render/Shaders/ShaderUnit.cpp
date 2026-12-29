@@ -2698,6 +2698,14 @@ const std::string& ShaderUnit::compile () {
     }
 
     this->m_final = SHADER_HEADER (this->m_file);
+    // Legacy workshop effects share names with newer and customized shaders.
+    // Only the measured revisions use the fused driver translations.
+    if ((m_type == GLSLContext::UnitType_Fragment
+         && ((m_file == "effects/waterflow" && shaderSourceHash (m_content) == 0x4d09e108d021cb27ULL)
+             || (m_file == "effects/waterripple" && shaderSourceHash (m_content) == 0x122eeac400270174ULL)))
+        || (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/shine_cast"
+            && shaderSourceHash (m_content) == 0xd5c29613e61910ddULL))
+        m_final += "// Legacy arithmetic " + m_file + "\n";
     const bool authoredModelClip = m_combos.contains (AuthoredModelClip);
     this->m_final += authoredModelClip ? "#define HLSL 1\n#define HLSL_SM40 1\n\n" : "#define GLSL 1\n\n";
 

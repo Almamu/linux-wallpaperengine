@@ -187,6 +187,15 @@ glm::vec3 WallpaperEngine::Render::Objects::calculateControlPointAttraction (
     return (toCenter * particleReciprocal (distance)) * (magnitude * lifetimeWeight);
 }
 
+float WallpaperEngine::Render::Objects::particleCanvasEyeDistance (float fov, float height, float zoom) {
+    // Stock scales the orthographic span before deriving the virtual lens.
+    // Preserve the three rounded divisions: a one-ULP change in W can move a
+    // sprite corner across a rasterizer boundary.
+    const float projectionY = (2.0f / height) * zoom;
+    const float halfHeight = 1.0f / projectionY;
+    return 1.0f / (std::tan (fov * 0.5f) / halfHeight);
+}
+
 glm::mat4 WallpaperEngine::Render::Objects::calculateParticleCanvasProjection (
     glm::mat4 projection, glm::vec2 extent, glm::vec2 zoom, glm::vec2 parallax
 ) {
@@ -4860,16 +4869,15 @@ void CParticle::updateParticleViewProjection (bool trail) {
     if ((m_particle.flags & 4) != 0) {
 	// Native flag-4 draws replace the projection in both scene modes. The
 	// perspective producer derives its virtual FOV from the ordinary Y scale.
-	const float projectionY = perspective ? glm::abs (camera.getProjection ()[1][1])
-	    : camera.getProjection ()[1][1];
+	const float projectionY = glm::abs (camera.getProjection ()[1][1]);
 	const float fov = perspective ? 2.0f * std::atan (1.0f / (projectionY * 2000.0f))
 	    : glm::radians (glm::clamp (camera.getFov (), 0.1f, 179.9f));
 	const auto& output = getScene ().getOutputSize ();
 	const float aspect = output.x / output.y;
-	// The virtual lens for a flat canvas uses the scene camera focal length
-	// for both the eye distance and the horizontal/vertical clip scales.
 	const float focal = perspective ? 0.0f : cameraFocalLength (fov);
-	const float distance = perspective ? 1.0f / (std::tan (fov * 0.5f) * projectionY) : focal / projectionY;
+	const float distance = perspective ? 1.0f / (std::tan (fov * 0.5f) * projectionY)
+	    : particleCanvasEyeDistance (fov, camera.getHeight () / camera.getViewportScale ().y,
+		  glm::max (camera.getZoom (), 0.0001f));
 	glm::mat4 view = camera.getLookAt ();
 	view[3][2] = -distance;
 	const float farZ = glm::max (15000.0f, distance + 1000.0f);
