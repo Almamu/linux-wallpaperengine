@@ -2730,7 +2730,7 @@ void CImage::setupPasses () {
 	    const bool samplesSourceTexture = isFirstPass && this->m_puppetAlbedoFBO == nullptr;
 	    // Native honors nopadding on the direct source quad only.
 	    const bool inset = this->m_texcoordScene != GL_NONE
-		&& (samplesSourceTexture ? !this->m_image.model->nopadding : !this->m_texture->isAnimated ());
+		&& (!samplesSourceTexture || !this->m_image.model->nopadding);
 	    // A solid layer samples the full effect texture, with the same
 	    // triangle split as the intermediate targets and no source inset.
 	    GLuint sceneTexcoord = inset ? m_texcoordScene : texcoord;
@@ -2864,9 +2864,14 @@ void CImage::updateFinalPassVisibility (const bool force) {
     pass->setModelViewProjectionMatrix (projection, usesReverseProjection (projection));
     pass->setModelViewProjectionMatrixInverse (inverseProjection);
 
-    if (!route.samplesSourceTexture && !this->m_hasPuppetMesh && !this->getImage ().model->passthrough) {
-	// Vertex effects deform local image coordinates before layer scale/rotation.
-	// Scene-space vertices bake those transforms too early and reverse Y offsets.
+    // Project point-sampled pixel art from its local corners. Baking the layer
+    // transform into the vertices can round the edge onto a different texel.
+    const bool pointImage = route.samplesSourceTexture && m_texcoordScene != GL_NONE
+        && route.sceneTexcoord == m_texcoordScene && usesCanvasProjection ()
+        && (m_texture->getFlags () & TextureFlags_NoInterpolation) && !m_texture->isAnimated ()
+        && pass->getPass ().shader == "genericimage4" && pass->getPass ().combos.empty ();
+    if ((!route.samplesSourceTexture || pointImage) && !m_hasPuppetMesh && !model.passthrough) {
+	// Vertex effects also deform local image coordinates before layer scale/rotation.
 	pass->setPosition (this->m_effectSpacePosition);
 	pass->setModelMatrix (&this->m_effectSceneModel);
 	pass->setModelViewProjectionMatrix (&this->m_effectSceneProjection, usesReverseProjection (&m_effectSceneProjection));

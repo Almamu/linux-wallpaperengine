@@ -23,6 +23,38 @@ void main() {
 
 @unittest.skipUnless(os.environ.get('LWE_TEST_BINARY'), 'Set LWE_TEST_BINARY for graphics tests')
 class ImageQuadUV(unittest.TestCase):
+    def test_point_sampled_child_projects_authored_local_corners(self):
+        with tempfile.TemporaryDirectory(prefix='lwe-image-quad-point-') as directory:
+            root = Path(directory)
+            for folder in ('models', 'materials'):
+                (root / folder).mkdir()
+            red, green = (255, 0, 0), (0, 255, 0)
+            pixels = (bytes((*red, 255)) * 55 + bytes((*green, 255)) * 125) * 40
+            # Point sampling and clamp-to-edge on a single, unpadded mip.
+            (root / 'materials/source.tex').write_bytes(
+                b'TEXV0005\0TEXI0001\0' + struct.pack('<7I', 0, 3, 180, 40, 180, 40, 0)
+                + b'TEXB0001\0' + struct.pack('<5I', 1, 1, 180, 40, len(pixels)) + pixels)
+            (root / 'models/probe.json').write_text(json.dumps({'material': 'materials/probe.json'}))
+            (root / 'materials/probe.json').write_text(json.dumps({'passes': [{
+                'shader': 'genericimage4', 'textures': ['source'], 'blending': 'translucent',
+                'cullmode': 'nocull', 'depthtest': 'disabled', 'depthwrite': 'disabled'}]}))
+            layer = {'image': 'models/probe.json', 'size': '180 40'}
+            scene = {'camera': {'eye': '0 0 0', 'center': '0 0 -1', 'up': '0 1 0'},
+                     'general': {'orthogonalprojection': {'width': 1920, 'height': 1080},
+                                 'clearcolor': '0 0 0', 'bloom': False, 'camerafade': False},
+                     'objects': [
+                         {'id': 1, 'name': 'Parent', 'origin': '290.146515 540 0',
+                          'scale': '1.4375 1 1'},
+                         {**layer, 'id': 2, 'name': 'Child', 'parent': 1, 'origin': '20 0 0'},
+                         {**layer, 'id': 3, 'name': 'Control', 'origin': '1200 540 0'},
+                     ]}
+            frame, _ = render_scene(self, root, scene, window_geometry='0x0x640x360')
+            # At screen X=89.5, the 0.15-texel inset and corners at ±90 put
+            # U*180 at 54.99594 with local projection, or 55.00408 with baked
+            # positions, when the viewport rounds to 1/256 pixel.
+            self.assertEqual([frame.getpixel((x, 180)) for x in (88, 89, 90)], [red, red, green])
+            self.assertEqual([frame.getpixel((x, 180)) for x in (375, 400)], [red, green])
+
     def test_scene_quad_interpolates_across_the_authored_diagonal(self):
         with tempfile.TemporaryDirectory(prefix='lwe-image-diagonal-') as directory:
             root = Path(directory)
@@ -169,7 +201,9 @@ class ImageQuadUV(unittest.TestCase):
                 ('solidlayer', {'solidlayer': True}, False, False, (128, 121), (1, 190, 0)),
                 ('direct-nopadding', {'nopadding': True}, False, False, (128, 121), (1, 190, 0)),
                 ('effect-nopadding', {'nopadding': True}, True, False, (128, 121), (7, 244, 16)),
-                ('repeat-sheet', {}, False, True, (128, 121), (1, 190, 0)),
+                ('repeat-sheet', {}, False, 'repeat', (128, 121), (1, 190, 0)),
+                ('atlas-direct', {'nopadding': True}, False, 'atlas', (128, 121), (2, 253)),
+                ('atlas-effect', {'nopadding': True}, True, 'atlas', (128, 121), (7, 244)),
             ):
                 with self.subTest(name=name):
                     root = Path(directory) / name
@@ -177,10 +211,15 @@ class ImageQuadUV(unittest.TestCase):
                         (root / folder).mkdir(parents=True, exist_ok=True)
                     # Six by three authored pixels in an eight by four allocation.
                     pixels = bytes([255]) * (8 * 4 * 4)
-                    (root / 'materials/source.tex').write_bytes(
-                        b'TEXV0005\0TEXI0001\0' + struct.pack('<7I', 0, 0 if sheet else 2, 8, 4, 6, 3, 0)
+                    flags = {'repeat': 0, 'atlas': 7}.get(sheet, 2)
+                    data = (
+                        b'TEXV0005\0TEXI0001\0' + struct.pack('<7I', 0, flags, 8, 4, 6, 3, 0)
                         + b'TEXB0001\0' + struct.pack('<5I', 1, 1, 8, 4, len(pixels)) + pixels)
-                    if sheet:
+                    if sheet == 'atlas':
+                        data += b'TEXS0003\0' + struct.pack('<3I', 1, 6, 3)
+                        data += struct.pack('<If6f', 0, 100, 0, 0, 6, 0, 0, 3)
+                    (root / 'materials/source.tex').write_bytes(data)
+                    if sheet == 'repeat':
                         (root / 'materials/source.tex-json').write_text(json.dumps({
                             'spritesheetsequences': [{'frames': 2, 'width': 3, 'height': 3}]}))
                     (root / 'models/probe.json').write_text(json.dumps({
