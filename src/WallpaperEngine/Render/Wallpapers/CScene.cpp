@@ -85,6 +85,20 @@ CScene::CScene (
     );
     this->alias ("_alias_lightCookie", "_rt_shadowAtlas");
 
+    // the Dec 2026 asset shaders (genericparticle, genericimage4, billboard4, ...) declare a
+    // sampler defaulting to _rt_FullDepthBuffer no matter if the combo that uses it is enabled,
+    // so every particle pass errors on a missing FBO without it. There is no scene depth to put
+    // in it: cleared to white so samplers read "far away" and layers render at full opacity,
+    // which is what pre-Dec-2026 assets did. shortcut: no real depth pre-pass, upgrade if a
+    // wallpaper ever needs true soft-particle depth fading
+    const auto fullDepthBuffer = this->create (
+	"_rt_FullDepthBuffer", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0, { sceneWidth, sceneHeight },
+	{ sceneWidth, sceneHeight }
+    );
+    glBindFramebuffer (GL_FRAMEBUFFER, fullDepthBuffer->getFramebuffer ());
+    glClearColor (1.0f, 1.0f, 1.0f, 1.0f);
+    glClear (GL_COLOR_BUFFER_BIT);
+
     // set clear color
     const glm::vec3 clearColor = scene->colors.clear->value->getVec3 ();
 
