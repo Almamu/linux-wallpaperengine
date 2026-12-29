@@ -37,6 +37,8 @@ struct PropertyAnimation {
     std::string mode;
     /** Whether channel values offset the base property value instead of replacing it */
     bool relative;
+    /** Point light origins add the live base to each relative key before curve interpolation. */
+    bool offsetKeysBeforeSampling = false;
     struct Event {
 	float frame;
 	std::string name;

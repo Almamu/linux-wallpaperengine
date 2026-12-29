@@ -89,6 +89,29 @@ TEST_CASE ("Legacy point lights retain positions and clear unused slots", "[ligh
     }
 }
 
+TEST_CASE ("Relative point light keys follow live origin writes on partially animated lights", "[lighting][property-animation]") {
+    using namespace WallpaperEngine::Data::Model;
+    using WallpaperEngine::Data::Parsers::ObjectParser;
+    using WallpaperEngine::Data::JSON::JSON;
+    const Project project {};
+    const auto light = ObjectParser::parse (JSON::parse (R"({
+	"id":1, "name":"Lamp", "light":"lpoint", "origin":{
+	    "value":"10 123.4 30", "animation":{
+		"relative":true, "options":{"fps":1,"length":2,"mode":"loop"},
+		"c0":[{"frame":0,"value":2},{"frame":2,"value":6}], "c2":[]
+	    }
+	}
+    })"), project);
+    const auto& origin = *light->origin;
+    REQUIRE (origin.animation != nullptr);
+    CHECK (origin.evaluateVec3 (0.28).y == 123.4f);
+    // A different layer can set this light's origin even if it has no script of its own.
+    origin.value->update (glm::vec3 (100, 40, 123.4f), DynamicValue::UpdateSource::User);
+    CHECK (origin.evaluateVec3 (0.0) == glm::vec3 (102, 40, 123.4f));
+    CHECK (origin.evaluateVec3 (0.5) == glm::vec3 (103, 40, 123.4f));
+    CHECK (origin.evaluateVec3 (0.28).z == 123.4f);
+}
+
 TEST_CASE ("Relative point light origins offset keys before the Bezier bake", "[lighting][property-animation]") {
     using namespace WallpaperEngine::Data::Model;
     using WallpaperEngine::Data::Parsers::ObjectParser;

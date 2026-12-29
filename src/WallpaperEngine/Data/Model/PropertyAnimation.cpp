@@ -198,12 +198,15 @@ float PropertyAnimation::evaluateFrame (int channel, float frame, float fallback
 	return fallback;
     }
 
+    const auto sampleKey = [this, fallback] (const PropertyKeyframe& key) {
+	return offsetKeysBeforeSampling ? key.value + fallback : key.value;
+    };
     const auto& keyframes = it->second;
     if (frame <= keyframes.front ().frame) {
-	return keyframes.front ().value;
+	return sampleKey (keyframes.front ());
     }
     if (frame >= keyframes.back ().frame) {
-	return keyframes.back ().value;
+	return sampleKey (keyframes.back ());
     }
 
     for (size_t i = 1; i < keyframes.size (); i++) {
@@ -216,12 +219,14 @@ float PropertyAnimation::evaluateFrame (int channel, float frame, float fallback
 
 	const float span = next.frame - previous.frame;
 	if (span <= 0.0f) {
-	    return next.value;
+	    return sampleKey (next);
 	}
 
+	const float start = sampleKey (previous);
+	const float end = sampleKey (next);
 	const float amount = (frame - previous.frame) / span;
 	if (!previous.outgoing.enabled && !next.incoming.enabled) {
-	    return previous.value + (next.value - previous.value) * amount;
+	    return start + (end - start) * amount;
 	}
 
 	// Property animations share the native camera-path curve format. Handle X
@@ -246,12 +251,10 @@ float PropertyAnimation::evaluateFrame (int channel, float frame, float fallback
 	    parameter = updated;
 	}
 
-	return cubicBezier (
-	    previous.value, previous.value + outgoing.y, next.value + incoming.y, next.value, parameter
-	);
+	return cubicBezier (start, start + outgoing.y, end + incoming.y, end, parameter);
     }
 
-    return keyframes.back ().value;
+    return sampleKey (keyframes.back ());
 }
 
 float PropertyAnimation::evaluateFloat (const float base, const double time) const {
@@ -263,6 +266,12 @@ glm::vec3 PropertyAnimation::evaluateVec3 (const glm::vec3& base, double time) c
     glm::vec3 result = base;
 
     for (int channel = 0; channel < 3; channel++) {
+        if (offsetKeysBeforeSampling) {
+            const auto it = channels.find (channel);
+            if (it != channels.end () && !it->second.empty ())
+                result[channel] = evaluateChannel (channel, time, base[channel]);
+            continue;
+        }
         const float fallback = this->relative ? 0.0f : result [channel];
         const float value = this->evaluateChannel (channel, time, fallback);
 
