@@ -431,12 +431,7 @@ ModelData::~ModelData () {
 
 CModel::CModel (Wallpapers::CScene& scene, const Model3D& model) :
     CObject (scene, model), CRenderable (scene, model, **model.materials.begin ()), ScriptableObject (scene, model),
-    m_model (model), m_modelData (scene.findModelData (model.modelDataToken)),
-    m_size (model.mesh.hasBoundingBox ? model.mesh.boundingBoxMax - model.mesh.boundingBoxMin : glm::vec3 (0.0f)) {
-    // Some older Workshop scenes bind the editor's 2D pivot script to a 3D model.
-    // Expose its authored bounds as a vector-like size so those published scripts can
-    // keep calculating their pivot even though current IModelLayer docs omit the field.
-    this->registerProperty ("size", this->m_size);
+    m_model (model), m_modelData (scene.findModelData (model.modelDataToken)) {
     this->registerProperty ("castshadow", *model.castShadow->value);
     this->registerProperty ("perspective", *model.perspective->value);
     if (m_modelData) {

@@ -31,7 +31,11 @@ TEST_CASE ("Model pose weights sample the authored blend timeline", "[model-anim
     auto& curve = *settings.blend->animation;
     CHECK (layer.evaluateBlend (8.0) == 0.0f);
     curve.play (8.0);
-    CHECK (layer.evaluateBlend (8.0 + 5.0 / 30.0) == Catch::Approx (0.5f));
+    // The first bisection is already within the native 0.01-frame tolerance.
+    // Both handles are horizontal, so the weight follows the smoothstep cubic.
+    constexpr float t = 0.999f * 0.5f;
+    constexpr float middle = t * t * (3.0f - 2.0f * t);
+    CHECK (layer.evaluateBlend (8.0 + 5.0 / 30.0) == Catch::Approx (middle));
     CHECK (layer.evaluateBlend (9.0) == Catch::Approx (1.0f));
     layer.blendWrite = { 9.0, 0.0f }; // On this update, the attached blend script returned zero.
     CHECK (layer.evaluateBlend (9.0) == 0.0f);
@@ -45,7 +49,7 @@ TEST_CASE ("Model pose weights sample the authored blend timeline", "[model-anim
     CHECK (layer.evaluateBlend (20.0) == 0.0f);
     CHECK (layer.evaluateBlend (20.0 + 1.0 / 30.0) == Catch::Approx (1.0f));
     curve.play (20.0);
-    CHECK (layer.evaluateBlend (20.0 + 55.0 / 30.0) == Catch::Approx (0.5f));
+    CHECK (layer.evaluateBlend (20.0 + 55.0 / 30.0) == Catch::Approx (1.0f - middle));
     CHECK (layer.evaluateBlend (22.0) == 0.0f);
     CHECK (layer.evaluateBlend (24.0) == 0.0f);
     curve.play (24.0);

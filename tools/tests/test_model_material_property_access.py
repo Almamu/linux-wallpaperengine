@@ -39,6 +39,9 @@ void main() { gl_FragColor=vec4(uTint*uGain,1.); }
     if (!readback || readback.x !== color.x || readback.y !== color.y || readback.z !== color.z)
         throw Error('Scoped material readback failed');
     if (thisLayer.tint !== undefined) throw Error('Pass uniform leaked onto layer');
+    if (thisLayer.size !== undefined) throw Error('Model bounds leaked onto layer');
+    const pivot = new Vec3(thisLayer.size);
+    if (pivot.x !== 0 || pivot.y !== 0 || pivot.z !== 0) throw Error('Expected an unshifted model pivot');
 }'''.replace('COLOR', color)
         passes.append({'shader':'probe', 'blending':'normal', 'depthtest':'disabled', 'depthwrite':'disabled',
                        'cullmode':'nocull', 'constantshadervalues': {

@@ -142,8 +142,6 @@ private:
     std::vector<uint64_t> m_materialShapeIds;
     uint64_t m_structureRevision = UINT64_MAX;
     uint64_t m_materialRevision = 0;
-    /** Legacy SceneScript compatibility: published model layers read thisLayer.size. */
-    Data::Model::DynamicValue m_size;
     // Stable addresses for the timelines registered with SceneScript. Controllers
     // retain keys, so removal never leaves JavaScript holding a dangling pointer.
     std::vector<std::unique_ptr<AnimationLayer>> m_animationLayers;
