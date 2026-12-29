@@ -308,6 +308,24 @@ void preserveWaterFlow (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// The stock background copy accumulates X before Y in each projected row.
+// Rounding both products first can move a rotated quad across a texel boundary.
+void preserveCompositionProjection (std::string& vertex) {
+    const auto start = vertex.find ("v_ScreenCoord = ");
+    const auto end = vertex.find (';', start);
+    if (end == std::string::npos) return;
+    const auto size = end - start + 1;
+    vertex.replace (start, size, R"(
+#ifdef GL_ARB_gpu_shader5
+    precise vec3 screen = g_ModelViewProjectionMatrix[0].xyw * a_Position.x;
+    screen = fma(g_ModelViewProjectionMatrix[1].xyw, vec3(a_Position.y), screen);
+    screen = fma(g_ModelViewProjectionMatrix[2].xyw, vec3(a_Position.z), screen);
+    v_ScreenCoord = screen + g_ModelViewProjectionMatrix[3].xyw;
+#else
+    )" + vertex.substr (start, size) + "\n#endif\n");
+    vertex.insert (vertex.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // Four-edge shine samples both signs of one ray and its perpendicular.
 // Rotate once so the two pairs land on the same texture sample boundaries.
 void preserveShineDirection (std::string& vertex) {
@@ -1176,6 +1194,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
             preserveFlareArithmetic (driverFragment);
         }
         auto driverVertex = vertexCompiler.compile ();
+        if (vertex.find ("// Legacy arithmetic composelayer\n") != std::string::npos) {
+            preserveCompositionProjection (driverVertex);
+        }
         if (vertex.find ("// Legacy arithmetic effects/waterripple\n") != std::string::npos) {
             preserveRippleScroll (driverVertex);
         }
