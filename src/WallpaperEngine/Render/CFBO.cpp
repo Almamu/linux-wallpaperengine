@@ -630,7 +630,9 @@ precise vec4 loadByte(int i) {
     return fp16(rawByte(i) * fp16(vec4(1.0 / 255.0)));
 }
 uint encode(vec4 c) {
-    uvec4 bytes = uvec4(roundEven(fp16(c * 255.0)));
+    // The texture sample can retain extra precision until it is packed.
+    // Round the tile input and the scaled value separately, as in the native filter.
+    uvec4 bytes = uvec4(roundEven(fp16(fp16(c) * 255.0)));
     return bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
 }
 vec4 lerp16(vec4 a, vec4 b, float w) {

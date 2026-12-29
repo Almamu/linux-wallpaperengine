@@ -457,6 +457,30 @@ TEST_CASE ("the planar reflection target retains single-sample D16 storage", "[.
     CHECK (glGetError () == GL_NO_ERROR);
 }
 
+TEST_CASE ("reflection tiles round the filtered sample before scaling to bytes", "[.][gl][texture][fbo][reflection][dark-mips]") {
+    TextureGLContext context;
+    if (!GLEW_VERSION_4_3 && !glfwExtensionSupported ("GL_ARB_compute_shader")) SKIP ("Compute shaders unavailable");
+
+    CFBO target ("_rt_MipMappedFrameBuffer", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0f, 64, 64, 64, 64);
+    std::array<unsigned char, 64 * 64 * 4> stripes {};
+    for (size_t i = 0; i < stripes.size (); ++i)
+        stripes[i] = static_cast<unsigned char> (8 + 2 * (i % 4) + (i / 4) % 2);
+    glBindTexture (GL_TEXTURE_2D, target.getTextureID (0));
+    glTexSubImage2D (GL_TEXTURE_2D, 0, 0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, stripes.data ());
+    target.generateMipmaps ();
+
+    // At a half-byte boundary the native tile rounds the normalized sample
+    // to half precision before multiplying by 255, independently of mip 1.
+    std::array<unsigned char, 16 * 16 * 4> mip {};
+    glBindTexture (GL_TEXTURE_2D, target.getTextureID (0));
+    glGetTexImage (GL_TEXTURE_2D, 2, GL_RGBA, GL_UNSIGNED_BYTE, mip.data ());
+    REQUIRE (glGetError () == GL_NO_ERROR);
+    CHECK (mip[0] == 9);
+    CHECK (mip[1] == 11);
+    CHECK (mip[2] == 13);
+    CHECK (mip[3] == 15);
+}
+
 TEST_CASE ("odd reflection levels interpolate from the tile origin", "[.][gl][texture][fbo][reflection][odd-mips]") {
     TextureGLContext context;
     if (!GLEW_VERSION_4_3 && !glfwExtensionSupported ("GL_ARB_compute_shader")) SKIP ("Compute shaders unavailable");
