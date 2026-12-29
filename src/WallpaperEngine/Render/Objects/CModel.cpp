@@ -1305,6 +1305,8 @@ void CModel::updateMatrices () {
     } else if (!perspective) {
 	this->m_eyePosition = camera.getEye ();
     }
+    m_mainViewVisible = !m_renderBounds
+        || modelAnimationVolumeIntersects (*m_renderBounds, m_modelMatrix, camera.getProjection () * camera.getLookAt ());
 }
 
 const std::vector<RenderSortClass>& CModel::getRenderSortClasses () const { return this->m_renderSortClasses; }
@@ -1329,16 +1331,13 @@ void CModel::prepareRender () {
     this->m_frameVisible = this->m_initialized && this->m_model.groupVisible->value->getBool ()
 	&& this->isVisibleThroughParents ();
     if (!this->m_frameVisible) return;
-    this->updateMatrices ();
-    this->updateMorphBuffers ();
     const auto& mesh = m_modelData ? m_modelData->mesh : m_model.mesh;
     const auto bounds = m_modelData ? std::optional<MdlAnimationBounds> {} : m_animationBounds;
     const auto volume = bounds.value_or (MdlAnimationBounds { mesh.boundingBoxMin, mesh.boundingBoxMax });
-    const auto& camera = getScene ().getCamera ();
     m_renderBounds = (bounds || mesh.hasBoundingBox) && volume.minimum.x < volume.maximum.x
         ? std::optional<MdlAnimationBounds> (volume) : std::nullopt;
-    m_mainViewVisible = !m_renderBounds
-        || modelAnimationVolumeIntersects (*m_renderBounds, m_modelMatrix, camera.getProjection () * camera.getLookAt ());
+    this->updateMatrices ();
+    this->updateMorphBuffers ();
     this->m_posedShadowBounds = this->m_shadowBounds.evaluate (this->m_gpuSkinBones);
     // Rest-pose bounds cannot reject geometry displaced by an active morph.
     if (m_morphActive) m_posedShadowBounds = {};
@@ -1349,8 +1348,13 @@ void CModel::prepareRender () {
 }
 
 void CModel::renderPasses (const std::optional<RenderSortClass> renderClass) {
-    if (!this->m_frameVisible || (!m_mainViewVisible && !this->getScene ().isRenderingLegacyReflection ())
-        || (m_modelData && m_structureRevision != m_modelData->structureRevision)) return;
+    if (!this->m_frameVisible || (m_modelData && m_structureRevision != m_modelData->structureRevision)) return;
+
+    // An image parent can publish its opening translation after model preparation.
+    // Resolve the socket and its culling bounds at the first ordinary draw.
+    const bool reflection = getScene ().isRenderingLegacyReflection ();
+    if (!reflection && m_model.attachment && getScene ().getSceneFrame () == 1) updateMatrices ();
+    if (!m_mainViewVisible && !reflection) return;
 
 #if !NDEBUG
     const std::string debugName

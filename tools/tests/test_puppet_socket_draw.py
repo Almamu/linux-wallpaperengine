@@ -83,6 +83,26 @@ def write_fixture(root):
 
 @unittest.skipUnless(os.environ.get('LWE_TEST_BINARY'), 'Set LWE_TEST_BINARY for graphics integration tests')
 class PuppetSocketDraw(unittest.TestCase):
+    def test_model_follows_first_puppet_draw_under_moving_image(self):
+        with tempfile.TemporaryDirectory(prefix='lwe-puppet-first-') as directory:
+            root = Path(directory) / 'puppet-socket-model'
+            scene = write_fixture(root)
+            (root / 'models/root.json').write_text(json.dumps({
+                'material': 'materials/puppet.json', 'width': 10, 'height': 10}))
+            scene['objects'][0].update(parent=3, origin='35 40 0', visible=True)
+            scene['objects'].insert(0, {
+                'id': 3, 'name': 'Moving parent', 'image': 'models/root.json', 'size': '10 10',
+                'origin': {'value': '20 20 0', 'script': 'export function update(v) { v.x = 60; return v; }'}})
+            frame, _ = render_scene(self, root, scene, frames=1, fps=15)
+
+        # Root draws at its scripted X. The puppet and attachment both retain
+        # their prepared transform at 20 + 35 + 100 on this opening draw.
+        for row, center in ((160, 60), (120, 155), (60, 155)):
+            columns = [x for y in range(row - 8, row + 8) for x in range(frame.width)
+                       if min(frame.getpixel((x, y))) > 96]
+            self.assertGreater(len(columns), 15)
+            self.assertAlmostEqual((min(columns) + max(columns) + 1) / 2, center, delta=1.0)
+
     def test_model_uses_matching_parent_pose(self):
         with tempfile.TemporaryDirectory(prefix='lwe-puppet-socket-') as directory:
             root = Path(directory) / 'puppet-socket-model'
