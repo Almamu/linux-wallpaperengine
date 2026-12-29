@@ -2264,14 +2264,16 @@ void CImage::setup () {
     };
     // Precise blur writes its private scratch and then the layer texture.
     // A following tint samples the latter and its own mask at scene resolution.
-    const bool blurTint = m_passes.size () == 4 && terminal->getPass ().shader == "effects/tint"
-        && terminal->getShader () && terminal->getBinds ().empty ()
+    const bool preciseBlur = m_passes.size () >= 3
         && m_passes[1]->getPass ().shader == "effects/blur_precise_gaussian" && m_passes[1]->getBinds ().empty ()
         && m_passes[1]->getTarget () && m_passes[1]->getTarget ()->get () == "_rt_FullCompoBuffer1"
         && m_passes[2]->getPass ().shader == "effects/blur_precise_gaussian" && !m_passes[2]->getTarget ()
         && usesPrevious (*m_passes[2], "_rt_FullCompoBuffer1")
         && m_passes[1]->getShader () && !fragmentComboEnabled (*m_passes[1], "VERTICAL")
         && m_passes[2]->getShader () && fragmentComboEnabled (*m_passes[2], "VERTICAL");
+    const bool blurTint = preciseBlur && m_passes.size () == 4 && terminal->getPass ().shader == "effects/tint"
+        && terminal->getShader () && terminal->getBinds ().empty ();
+    const bool terminalBlur = preciseBlur && m_passes.size () == 3;
     const auto supportedTerminal = [&] {
         const auto& pass = terminal->getPass ();
         if (pass.shader == "effects/waterripple") return m_passes.size () == 2;
@@ -2311,7 +2313,7 @@ void CImage::setup () {
         });
     };
     const bool directComposition = isCompositionLayer () && !m_compositionFBO && m_image.copyBackground
-        && ((!m_image.parent && !dynamicEffects) || blurTint)
+        && ((!dynamicEffects && (!m_image.parent || terminalBlur)) || blurTint)
         && !scene.camera.projection.isPerspective && !getScene ().isHdr ()
         && !m_image.perspective->value->getBool () && !m_hasPuppetMesh
         && !m_image.ledSource->value->getBool () && dependencies.empty () && m_swapCommands.empty ()

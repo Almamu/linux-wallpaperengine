@@ -368,6 +368,14 @@ def run(engine, root):
             check("vertical blur reads both the horizontal target and the background",
                   {image.getpixel((x, 90))[1:] for x in range(40, 280)}, {(255, 255)})
 
+    # A static parent changes the blur's placement, not its final sampling resolution.
+    image, _ = render(engine, root / "parented-blur", "stretch",
+                      [layer(1, "32 20 0", "64 40"), dict(water, parent=1, origin="0 0 0")],
+                      {1: Image.new("RGB", (8, 8), GREEN)}, effect="precise_blur")
+    scan = [image.getpixel((x, 90)) for x in range(40, 280)]
+    check("parented vertical blur retains bands at scene pixels",
+          (set(scan), sum(a != b for a, b in zip(scan, scan[1:]))), ({(0, 255, 255), (255, 255, 255)}, 23))
+
     # A parented layer with optional effects keeps the two blur draws local.
     # Tint draws the red bands on the scene while sampling both blur inputs.
     visible = {"value": True, "script": "export function update(value) { return value; }"}
