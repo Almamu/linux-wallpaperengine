@@ -229,7 +229,30 @@ void ShaderUnit::preprocess () {
     this->preprocessIncludes ();
     const bool orthoParticle = m_type == GLSLContext::UnitType_Vertex && m_file == "genericparticle"
         && m_combos.contains ("SCENE_ORTHO") && m_combos.at ("SCENE_ORTHO") == 1;
-    if (orthoParticle || (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/waterwaves")) {
+    const bool perspectiveModel = m_type == GLSLContext::UnitType_Vertex && m_combos.contains (AuthoredModelClip)
+        && m_combos.contains ("SCENE_ORTHO") && m_combos.at ("SCENE_ORTHO") == 0;
+    if (perspectiveModel && m_file == "generic2" && shaderSourceHash (m_content) == 0x027a327f68e067a4ULL
+        && shaderSourceHash (m_includes) == 0x6fb3caddca32ba29ULL) {
+        // Both transforms in the stock shader use X-first row dots. Even a
+        // last-bit change in clip W can move the edge of a textured triangle.
+        constexpr std::string_view world = "mul(vec4(a_Position, 1.0), g_ModelMatrix)";
+        constexpr std::string_view clip = "mul(worldPos, g_ViewProjectionMatrix)";
+        const auto a = m_preprocessed.find (world);
+        const auto b = m_preprocessed.find (clip);
+        if (a < b && b != std::string::npos) {
+            m_preprocessed.replace (b, clip.size (), "lwe_ModelRows(g_ViewProjectionMatrix, worldPos)");
+            m_preprocessed.replace (a, world.size (), "lwe_ModelRows(g_ModelMatrix, vec4(a_Position, 1.0))");
+            m_preprocessed.insert (0,
+                "vec4 lwe_ModelRows(mat4 m, vec4 v) {\n"
+                "    mat4 rows = transpose(m);\n"
+                "    return vec4(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v), dot(rows[3], v));\n"
+                "}\n");
+        }
+    }
+    const bool perspectiveImage = perspectiveModel && m_file == "fug_genericimage_1"
+        && shaderSourceHash (m_content) == 0x0b7824a81ad92408ULL
+        && shaderSourceHash (m_includes) == 0x6fb3caddca32ba29ULL;
+    if (orthoParticle || perspectiveImage || (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/waterwaves")) {
         // Native DP4 accumulates X before Y. A column sum can move a rotated
         // wave quad or an expanded particle corner across a subpixel boundary.
         const std::string position = orthoParticle ? "position" : "a_Position";
