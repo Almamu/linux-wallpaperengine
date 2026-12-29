@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstddef>
 #include <optional>
+#include <vector>
 
 using namespace WallpaperEngine;
 using namespace WallpaperEngine::Render;
@@ -42,11 +43,12 @@ public:
 
     // Material passes and SceneScript read the same slot of the primary texture.
     [[nodiscard]] size_t getTextureAnimationFrame (const std::shared_ptr<const TextureProvider>& texture) const;
+    void advanceDetachedTextureAnimation (float deltaTime);
     void advanceTextureAnimation (float deltaTime);
     [[nodiscard]] std::optional<std::chrono::milliseconds> getTextureAnimationRefreshDelay () const;
 
     void setup () override;
-    virtual void rebaseRenderTime (double offset);
+    virtual void rebaseRenderTime (double) { }
 
     [[nodiscard]] virtual const float& getBrightness () const = 0;
     [[nodiscard]] virtual const float& getUserAlpha () const = 0;
@@ -71,12 +73,13 @@ protected:
 	uint32_t sceneFrame = 0;
 	double sceneCarry = 0.0;
 	uint32_t frame = 0;
-	double anchorTime = 0.0;
-	double anchorRenderTime = 0.0;
+	float carry = 0.0f;
+
+	void advanceDetached (const std::vector<FrameSharedPtr>& frames, float deltaTime);
     };
 
     [[nodiscard]] double getTextureAnimationRenderTime () const;
-    [[nodiscard]] double getControlledTextureAnimationTime () const;
+    [[nodiscard]] double getDriverTextureAnimationTime () const;
     void detachTextureAnimationClock ();
 
     TextureAnimationPlayback m_textureAnimationPlayback = {};

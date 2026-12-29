@@ -1,6 +1,7 @@
 #include "CModel.h"
 #include "ModelAnimationVolume.h"
 #include "WallpaperEngine/Data/Model/MdlAnimationBounds.h"
+#include "WallpaperEngine/Render/Utils/ModelProjection.h"
 #include "WallpaperEngine/Render/Utils/NormalMatrix.h"
 
 #include <algorithm>
@@ -28,21 +29,6 @@ using namespace WallpaperEngine::Render::Objects;
 using WallpaperEngine::Render::RenderSortClass;
 
 namespace {
-glm::mat4 modelClipTransform (const glm::mat4& vp, const glm::mat4& model, bool orthographic) {
-    if (orthographic) return vp * model;
-
-    // Stock perspective shader constants use affine model columns. Add Z, Y, X
-    // in that order and include the VP translation only for the origin.
-    glm::mat4 clip;
-    for (int column = 0; column < 3; ++column) {
-	const auto& v = model[column];
-	clip[column] = (vp[2] * v.z + vp[1] * v.y) + vp[0] * v.x;
-    }
-    const auto& origin = model[3];
-    clip[3] = ((vp[2] * origin.z + vp[3]) + vp[1] * origin.y) + vp[0] * origin.x;
-    return clip;
-}
-
 constexpr std::array<std::pair<const char*, const char*>, 11> foliageShadowUniforms {{
     { "g_SpeedLeaves", "foliagespeedleaves" }, { "g_SpeedBase", "foliagespeedbase" },
     { "g_StrengthLeaves", "strengthleaves" }, { "g_StrengthBase", "strengthbase" },
@@ -1310,7 +1296,7 @@ void CModel::updateMatrices () {
 	this->m_viewProjectionMatrix = projection * view;
 	this->m_eyePosition = glm::vec3 (glm::inverse (view)[3]);
     }
-    this->m_modelViewProjectionMatrix = modelClipTransform (m_viewProjectionMatrix, m_modelMatrix, camera.isOrthogonal ());
+    this->m_modelViewProjectionMatrix = Render::Utils::modelClipTransform (m_viewProjectionMatrix, m_modelMatrix, camera.isOrthogonal ());
     this->m_modelViewProjectionMatrixInverse = glm::inverse (this->m_modelViewProjectionMatrix);
     this->m_normalMatrix = Render::Utils::calculateNormalModelMatrix (this->m_modelMatrix);
     if (!perspective && camera.isOrthogonal ()) {
@@ -1418,7 +1404,7 @@ void CModel::renderReflection (const glm::mat4& view, const glm::vec3& eye) {
 	this->m_canvasOffset = ordinaryOffset;
     });
     this->m_viewProjectionMatrix = viewProjection;
-    this->m_modelViewProjectionMatrix = modelClipTransform (m_viewProjectionMatrix, m_modelMatrix, camera.isOrthogonal ());
+    this->m_modelViewProjectionMatrix = Render::Utils::modelClipTransform (m_viewProjectionMatrix, m_modelMatrix, camera.isOrthogonal ());
     this->m_modelViewProjectionMatrixInverse = glm::inverse (this->m_modelViewProjectionMatrix);
     this->m_eyePosition = eye;
     this->m_canvasOffset = glm::vec3 (0.0f);

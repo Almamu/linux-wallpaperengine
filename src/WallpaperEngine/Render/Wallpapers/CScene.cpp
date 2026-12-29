@@ -862,6 +862,12 @@ void CScene::addObjectToRenderOrder (const Object& object) {
 ScriptEngine& CScene::getScriptEngine () const { return *this->m_scriptEngine; }
 Camera& CScene::getCamera () const { return *this->m_camera; }
 
+const CameraTransform& CScene::getScriptCameraTransform () const {
+    // A later callback can read or extend a partial write before the next draw.
+    if (this->m_pendingScriptCameraTransform) return *this->m_pendingScriptCameraTransform;
+    return this->m_camera->getUnshakenTransform ();
+}
+
 void CScene::setScriptCameraTransform (const CameraTransform& transform) {
     static const bool traceScripts = std::getenv ("WPE_SCRIPT_TRACE") != nullptr;
     if (traceScripts) {
@@ -869,7 +875,7 @@ void CScene::setScriptCameraTransform (const CameraTransform& transform) {
 	    "setScriptCameraTransform eye=", transform.eye.x, ",", transform.eye.y, ",", transform.eye.z
 	);
     }
-    this->m_scriptCameraTransform = transform;
+    this->m_pendingScriptCameraTransform = transform;
 }
 
 const CScene::SceneFog& CScene::getFog () const { return this->m_fog; }
@@ -1046,6 +1052,13 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     this->m_sceneTime += this->m_sceneDeltaTime;
     if (static_cast<float> (this->m_sceneTime) > 432000.0f) this->m_sceneTime = 0.0;
 
+    // Stock builds the view before the script tick. Keep writes from this
+    // frame out of the second camera evaluation after scripts run.
+    if (this->m_pendingScriptCameraTransform) {
+	this->m_scriptCameraTransform = this->m_pendingScriptCameraTransform;
+	this->m_pendingScriptCameraTransform.reset ();
+    }
+
     // Camera layers are ordinary scriptable objects. Resolve their parent chain
     // before paths and mouse projection so a scripted camera rig supplies the
     // resting eye/orientation rather than the editor's top-level viewport.
@@ -1097,15 +1110,17 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     };
     const auto objectCount = m_objects.size ();
     prepareSockets ();
-    for (auto* object : m_objectsByRenderOrder) {
-	if (auto* particle = dynamic_cast<Objects::CParticle*> (object)) particle->prepareWorldBirths ();
-    }
-
-    // Scripts observe the previous automatic slot; draws use this update's slot.
-    this->getScriptEngine ().tick ();
     const float textureDelta = this->m_textureAnimationResumeTime
 	? calculateSceneDeltaTime (currentTime, this->m_textureAnimationResumeTime) : this->getDeltaTime ();
     this->m_textureAnimationResumeTime.reset ();
+    for (auto* object : m_objectsByRenderOrder) {
+	if (auto* particle = dynamic_cast<Objects::CParticle*> (object)) particle->prepareWorldBirths ();
+	if (auto* image = dynamic_cast<Objects::CImage*> (object)) image->advanceDetachedTextureAnimation (textureDelta);
+    }
+
+    // Scripts read the updated private cursor but the previous automatic slot.
+    // A seek inside the callback must survive until the draw.
+    this->getScriptEngine ().tick ();
     for (auto* object : this->m_objects | std::views::values) {
 	if (auto* renderable = dynamic_cast<Objects::CRenderable*> (object)) {
 	    renderable->advanceTextureAnimation (textureDelta);
@@ -1116,7 +1131,7 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     // Apply camera-rig movement from this tick to the frame being rendered. A
     // non-empty path still owns the final transform, but uses this pose as its
     // live fallback for any channels it does not animate.
-    const bool cameraObjectActive = this->updateCameraObject ();
+    this->updateCameraObject ();
     const bool pathOwnsCamera
 	= this->m_activeCameraPathSource != nullptr && this->m_activeCameraPathIndex.has_value ();
     if (pathOwnsCamera) {
@@ -1125,15 +1140,6 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	    path.evaluate (this->m_cameraPoseElapsed, this->m_camera->getDefaultTransform ())
 	);
     }
-    // Native gives visible camera layers priority even when their path list is
-    // empty. Keep the script pose as a persistent fallback for free-camera mode.
-    if (this->m_scriptCameraTransform.has_value () && !cameraObjectActive && !pathOwnsCamera) {
-	CameraTransform transform = *this->m_scriptCameraTransform;
-	// CameraTransforms owns eye/center/up/zoom; FOV remains a scene or camera-layer property.
-	transform.fov = this->m_camera->getDefaultTransform ().fov;
-	this->m_camera->setTransform (transform);
-    }
-
 
     // Fog colors and ranges can be SceneScript- or user-property-driven.
     this->updateFogState ();
@@ -1804,7 +1810,7 @@ const CameraPathSource* CScene::findActiveCameraPathSource () const {
     return active;
 }
 
-bool CScene::updateCameraObject () {
+void CScene::updateCameraObject () {
     const CObject* active = nullptr;
     const SceneData::Camera::ObjectProjection* activeProjection = nullptr;
     for (const int id : this->getScene ().camera.objectIds) {
@@ -1842,17 +1848,18 @@ bool CScene::updateCameraObject () {
 	this->m_camera->setDefaultTransform (transform, false);
 	const bool pathActive = this->m_activeCameraPathSource != nullptr
 	    && this->m_activeCameraPathIndex.has_value ();
-	if (!pathActive && this->m_scriptCameraTransform.has_value () && projection.zoom->animation != nullptr) {
-	    // Refresh the animated projection before scripts read the camera. A
-	    // controller that copies eye/center must not pin the zoom to the value
-	    // returned on its first tick (the 2887099508 entrance combines both).
-	    this->m_scriptCameraTransform->zoom = transform.zoom;
-	    this->m_camera->setTransform (*this->m_scriptCameraTransform);
+	if (!pathActive) {
+	    if (this->m_scriptCameraTransform) {
+		// A follow controller must see live animated zoom and the scene's FOV.
+		auto& pose = *this->m_scriptCameraTransform;
+		if (projection.zoom->animation != nullptr) pose.zoom = transform.zoom;
+		pose.fov = transform.fov;
+		this->m_camera->setTransform (pose);
+	    } else {
+		this->m_camera->resetTransform ();
+	    }
 	}
-	if (!pathActive && !this->m_scriptCameraTransform.has_value ()) {
-	    this->m_camera->resetTransform ();
-	}
-	return false;
+	return;
     }
 
     const double sceneTime = this->getElapsedTime ();
@@ -1870,7 +1877,6 @@ bool CScene::updateCameraObject () {
     // A selected layer supplies the pose even if a hidden free-camera script
     // keeps submitting transforms. Its path, when present, is evaluated next.
     this->m_camera->setDefaultTransform (transform, !pathActive);
-    return true;
 }
 
 // Playback modes, straight off the reference runtime's advance step. A path

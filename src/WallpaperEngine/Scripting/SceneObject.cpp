@@ -338,7 +338,7 @@ static JSValue make_script_vec3 (JSContext* ctx, ScriptEngine& engine, const glm
 
 JSValue scene_get_camera_transforms (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     auto* container = get_opaque (this_val);
-    const auto& transform = container->getScene ().getCamera ().getUnshakenTransform ();
+    const auto& transform = container->getScene ().getScriptCameraTransform ();
 
     auto& engine = container->getEngine ();
     JSValue result = JS_NewObject (ctx);
@@ -437,9 +437,7 @@ JSValue set_scene_field (JSContext* ctx, JSValueConst this_val, int argc, JSValu
     return JS_UNDEFINED;
 }
 
-// thisScene.setCameraTransforms({eye, center, up, zoom}) -> hands the camera to the script for
-// this frame. This is how stock 3D scenes implement mouse-drag orbiting: a controller layer
-// reads input.cursorScreenPosition/cursorLeftDown, integrates it, and pushes the result here.
+// Writes are readable immediately and supply the next free-camera view.
 // Fields are optional; anything omitted keeps the value getCameraTransforms would have returned.
 JSValue scene_set_camera_transforms (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     if (argc < 1 || !JS_IsObject (argv[0])) {
@@ -448,7 +446,7 @@ JSValue scene_set_camera_transforms (JSContext* ctx, JSValueConst this_val, int 
 
     auto* container = get_opaque (this_val);
     auto& scene = container->getScene ();
-    CameraTransform transform = scene.getCamera ().getUnshakenTransform ();
+    CameraTransform transform = scene.getScriptCameraTransform ();
 
     const auto readInto = [ctx, &argv] (const char* name, glm::vec3& target) {
 	JSValue value = JS_GetPropertyStr (ctx, argv[0], name);

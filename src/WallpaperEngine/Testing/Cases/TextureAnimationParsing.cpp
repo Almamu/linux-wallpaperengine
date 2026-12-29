@@ -1,6 +1,7 @@
 #include "WallpaperEngine/Data/Assets/Texture.h"
 #include "WallpaperEngine/Data/Parsers/TextureParser.h"
 #include "WallpaperEngine/Data/Utils/BinaryReader.h"
+#include "WallpaperEngine/Render/Objects/CRenderable.h"
 
 #ifdef CHECK
 #undef CHECK
@@ -8,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <initializer_list>
 #include <sstream>
 
 using namespace WallpaperEngine::Data::Assets;
@@ -55,6 +57,18 @@ std::string makeSheet (const uint32_t version, const std::array<float, 6>& coord
 TextureUniquePtr parseSheet (const uint32_t version, const std::array<float, 6>& coordinates) {
     const auto stream = std::make_shared<std::istringstream> (makeSheet (version, coordinates), std::ios::binary);
     return TextureParser::parse (BinaryReader (stream));
+}
+
+struct TextureAnimationFixture : WallpaperEngine::Render::Objects::CRenderable {
+    using CRenderable::TextureAnimationPlayback;
+};
+
+std::vector<FrameSharedPtr> makeAnimationFrames (const std::initializer_list<float> durations) {
+    std::vector<FrameSharedPtr> frames;
+    for (const float duration : durations) {
+	frames.push_back (std::make_shared<Frame> (Frame { .frametime = duration }));
+    }
+    return frames;
 }
 } // namespace
 
@@ -121,4 +135,62 @@ TEST_CASE ("TEXS0003 retains its explicit logical dimensions and floating frame 
     REQUIRE (texture->frames.size () == 1);
     CHECK (texture->frames.front ()->x == 4.5f);
     CHECK (texture->frames.front ()->y == 2.5f);
+}
+
+TEST_CASE ("Detached texture animation crosses the 30 Hz slow-rate boundaries", "[texture][animation]") {
+    const auto frames = makeAnimationFrames ({ 0.2f, 0.2f, 0.2f, 0.2f });
+    TextureAnimationFixture::TextureAnimationPlayback playback;
+    playback.rate = 0.01f;
+
+    for (uint32_t tick = 1; tick <= 1800; ++tick) {
+	CAPTURE (tick);
+	playback.advanceDetached (frames, 1.0f / 30.0f);
+	REQUIRE (playback.frame == tick / 600);
+    }
+}
+
+TEST_CASE ("Detached texture animation crosses one slot and bounds the carry", "[texture][animation]") {
+    const auto frames = makeAnimationFrames ({ 0.125f, 0.0625f, 0.25f });
+    TextureAnimationFixture::TextureAnimationPlayback playback;
+
+    SECTION ("forward carry is limited to the next slot") {
+	playback.rate = 2.0f;
+	playback.advanceDetached (frames, 1.0f);
+	CHECK (playback.frame == 1);
+	CHECK (playback.carry == 0.0625f);
+
+	playback.advanceDetached (frames, 0.03125f);
+	CHECK (playback.frame == 2);
+	CHECK (playback.carry == 0.0625f);
+
+	playback.advanceDetached (frames, 1.0f);
+	CHECK (playback.frame == 0);
+	CHECK (playback.carry == 0.125f);
+    }
+
+    SECTION ("reverse carry wraps at zero and stops at the previous slot's start") {
+	playback.rate = -2.0f;
+	playback.carry = 0.0625f;
+	playback.advanceDetached (frames, 0.03125f);
+	CHECK (playback.frame == 2);
+	CHECK (playback.carry == 0.25f);
+
+	playback.advanceDetached (frames, 1.0f);
+	CHECK (playback.frame == 1);
+	CHECK (playback.carry == 0.0f);
+    }
+
+    SECTION ("pause and zero step preserve a full slot") {
+	playback.carry = 0.125f;
+	playback.playing = false;
+	playback.advanceDetached (frames, 1.0f);
+	CHECK (playback.frame == 0);
+	CHECK (playback.carry == 0.125f);
+
+	playback.playing = true;
+	playback.rate = 0.0f;
+	playback.advanceDetached (frames, 1.0f);
+	CHECK (playback.frame == 0);
+	CHECK (playback.carry == 0.125f);
+    }
 }

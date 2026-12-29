@@ -32,6 +32,7 @@
 #include "WallpaperEngine/Render/CTexture.h"
 #include "WallpaperEngine/Render/CompositionScratch.h"
 #include "WallpaperEngine/Render/Utils/CanvasProjection.h"
+#include "WallpaperEngine/Render/Utils/ModelProjection.h"
 #include "WallpaperEngine/Render/Utils/NormalMatrix.h"
 #include "WallpaperEngine/Scripting/ScriptEngine.h"
 
@@ -3698,7 +3699,7 @@ auto CImage::calculatePerspectiveSceneMatrices (const glm::mat4& world, const gl
     return PerspectiveSceneMatrices {
 	.model = world,
 	.viewProjection = viewProjection,
-	.modelViewProjection = viewProjection * world,
+	.modelViewProjection = Render::Utils::modelClipTransform (viewProjection, world, false),
 	.normalModel = Render::Utils::calculateNormalModelMatrix (world),
     };
 }

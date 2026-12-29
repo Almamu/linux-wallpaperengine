@@ -63,6 +63,55 @@ export function init(value) {
 
 @unittest.skipUnless(os.environ.get('LWE_TEST_BINARY'), 'Set LWE_TEST_BINARY for graphics tests')
 class SpriteSheetRefreshSync(unittest.TestCase):
+    def test_playing_seek_draws_selected_slot_before_advancing(self):
+        with tempfile.TemporaryDirectory(prefix='lwe-sprite-seek-') as directory:
+            root = Path(directory)
+            scene = make_scene(root, False, False, (.2, 0, .2), False)
+            scene['objects'][0]['visible']['script'] = """
+let started = false;
+export function update(value) {
+    const animation = thisLayer.getTextureAnimation();
+    if (started && engine.frametime > 0) console.log('BEFORE_SEEK ' + animation.getFrame());
+    animation.setFrame(1);
+    started = true;
+    return value;
+}
+"""
+            frame, output = render_scene(self, root, scene, frames=8, fps=50)
+        # The green slot lasts zero seconds. A seek displays it for this draw.
+        # On the next tick the script reads the blue slot before seeking again.
+        reads = [int(line.split('BEFORE_SEEK ', 1)[1])
+                 for line in output.splitlines() if 'BEFORE_SEEK ' in line]
+        self.assertGreaterEqual(len(reads), 2, output)
+        self.assertEqual(set(reads), {2})
+        self.assertEqual(frame.getpixel((160, 90)), (0, 255, 0))
+
+    def test_joined_image_uses_the_shared_rate(self):
+        with tempfile.TemporaryDirectory(prefix='lwe-sprite-join-') as directory:
+            root = Path(directory)
+            scene = make_scene(root, False, False, (.05, .05, .05), False)
+            layer = scene['objects'][0]
+            scene['objects'].append(dict(layer, id=5, name='Peer', origin='240 90 0', visible=True))
+            layer['visible']['script'] = """
+export function update(value) {
+    const a = thisLayer.getTextureAnimation();
+    const b = thisScene.getLayer('Peer').getTextureAnimation();
+    a.rate = 0;
+    a.join();
+    b.join();
+    const joined = a.getFrame();
+    a.rate = 1;
+    console.log('JOINED_SLOTS ' + JSON.stringify([joined, a.getFrame(), b.getFrame()]));
+    return value;
+}
+"""
+            _, output = render_scene(self, root, scene, frames=16, fps=50)
+        samples = [json.loads(line.split('JOINED_SLOTS ', 1)[1])
+                   for line in output.splitlines() if 'JOINED_SLOTS ' in line]
+        self.assertTrue(any(peer for _, _, peer in samples), output)
+        for joined, unit_rate, peer in samples:
+            self.assertEqual((joined, unit_rate), (peer, peer))
+
     def run_scene(self, flag, *, static_first=False, fps=60, durations=(.081, .12, .156), paused=False):
         with tempfile.TemporaryDirectory(prefix='lwe-sprite-sync-') as directory:
             root = Path(directory)

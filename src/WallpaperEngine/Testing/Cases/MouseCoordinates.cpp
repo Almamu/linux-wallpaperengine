@@ -366,6 +366,23 @@ TEST_CASE ("Scene timing retains frame intervals after five days", "[scene-time]
     CHECK (CScene::calculateSceneDeltaTime (previous, previous) == 0.0001f);
 }
 
+TEST_CASE ("Perspective clip columns accumulate from Z and translate only the origin", "[model-projection]") {
+    // Add a unit on either side of cancellation at the float precision limit.
+    constexpr float large = 16777216.0f;
+    glm::mat4 vp (1.0f);
+    vp[1].x = large;
+    vp[2].x = -large;
+    vp[2].y = large;
+    vp[3].y = -large;
+    glm::mat4 world (1.0f);
+    world[0] = glm::vec4 (1.0f, 1.0f, 1.0f, 0.0f);
+    world[3] = glm::vec4 (0.0f, 1.0f, 1.0f, 1.0f);
+
+    const auto matrices = CImage::calculatePerspectiveSceneMatrices (world, vp);
+    CHECK (matrices.modelViewProjection[0].x == 1.0f);
+    CHECK (matrices.modelViewProjection[3].y == 1.0f);
+}
+
 TEST_CASE ("Lit perspective images use the authored world transform") {
     glm::mat4 world = glm::translate (glm::mat4 (1.0f), glm::vec3 (-4.31196f, 1.66488f, 2.36022f));
     world = glm::rotate (world, 1.57080f, glm::vec3 (0.0f, 0.0f, 1.0f));

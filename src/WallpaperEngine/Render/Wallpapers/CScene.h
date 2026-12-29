@@ -80,6 +80,8 @@ public:
     [[nodiscard]] Scripting::ScriptEngine& getScriptEngine () const;
     [[nodiscard]] Camera& getCamera () const;
 
+    [[nodiscard]] const CameraTransform& getScriptCameraTransform () const;
+
     /** Persistent pose pushed by thisScene.setCameraTransforms(), used when no
      *  visible camera layer or active camera path owns the rendered camera. */
     void setScriptCameraTransform (const CameraTransform& transform);
@@ -365,7 +367,7 @@ private:
     void updateFogState ();
     void initializeBloom ();
     void updateBloomState ();
-    bool updateCameraObject ();
+    void updateCameraObject ();
     void updateCameraPath (float deltaTime);
     [[nodiscard]] const CameraPathSource* findActiveCameraPathSource () const;
     struct FrameRenderEntry {
@@ -452,6 +454,7 @@ private:
     size_t m_cameraPoseIndex = 0;
     float m_cameraPoseElapsed = 0.0f;
     std::optional<CameraTransform> m_scriptCameraTransform = std::nullopt;
+    std::optional<CameraTransform> m_pendingScriptCameraTransform;
     std::mt19937 m_cameraPathRandom { std::random_device {} () };
     std::shared_ptr<const CFBO> _rt_4FrameBuffer = nullptr;
     std::shared_ptr<const CFBO> _rt_8FrameBuffer = nullptr;

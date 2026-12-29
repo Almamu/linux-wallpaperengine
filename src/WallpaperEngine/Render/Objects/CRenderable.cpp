@@ -55,7 +55,6 @@ void CRenderable::setup () {
     if (this->getObject ().is<Data::Model::Image> ()) {
 	this->m_textureAnimationPlayback.clock = TextureAnimationPlayback::Clock::Scene;
     }
-    this->m_textureAnimationPlayback.anchorRenderTime = this->getTextureAnimationRenderTime ();
 }
 
 std::shared_ptr<const TextureProvider> CRenderable::getTexture () const { return this->m_texture; }
@@ -78,10 +77,6 @@ double CRenderable::getTextureAnimationDuration () const { return this->m_animat
 float CRenderable::getTextureAnimationRate () const { return this->m_textureAnimationPlayback.rate; }
 
 double CRenderable::getTextureAnimationRenderTime () const { return this->getScene ().getRenderTime (); }
-
-void CRenderable::rebaseRenderTime (double offset) {
-    this->m_textureAnimationPlayback.anchorRenderTime += offset;
-}
 
 namespace {
 double wrapAnimationTime (const double time, const double duration) {
@@ -110,31 +105,24 @@ size_t frameAtTime (const std::vector<FrameSharedPtr>& frames, double time) {
 }
 }
 
-double CRenderable::getControlledTextureAnimationTime () const {
-    if (!this->hasTextureAnimation ()) {
-	return 0.0;
-    }
-
-    const auto& playback = this->m_textureAnimationPlayback;
-    if (playback.clock == TextureAnimationPlayback::Clock::Scene) {
-	return frameStartTime (this->m_texture->getFrames (), playback.sceneFrame) + playback.sceneCarry;
-    }
-
-    const double now = this->getTextureAnimationRenderTime ();
-    if (playback.clock == TextureAnimationPlayback::Clock::Driver) {
-	return wrapAnimationTime (now * playback.rate, this->m_animationTime);
-    }
-
-    const double elapsed = playback.playing ? now - playback.anchorRenderTime : 0.0;
-    return wrapAnimationTime (playback.anchorTime + elapsed * playback.rate, this->m_animationTime);
+double CRenderable::getDriverTextureAnimationTime () const {
+    return wrapAnimationTime (this->getTextureAnimationRenderTime (), this->m_animationTime);
 }
 
 void CRenderable::detachTextureAnimationClock () {
-    const size_t frame = this->getTextureAnimationFrame ();
-    this->m_textureAnimationPlayback.anchorTime = this->getControlledTextureAnimationTime ();
-    this->m_textureAnimationPlayback.anchorRenderTime = this->getTextureAnimationRenderTime ();
-    this->m_textureAnimationPlayback.frame = frame;
-    this->m_textureAnimationPlayback.clock = TextureAnimationPlayback::Clock::Detached;
+    auto& playback = this->m_textureAnimationPlayback;
+    if (playback.clock == TextureAnimationPlayback::Clock::Detached) return;
+
+    if (playback.clock == TextureAnimationPlayback::Clock::Scene) {
+	playback.frame = playback.sceneFrame;
+	playback.carry = static_cast<float> (playback.sceneCarry);
+    } else {
+	const auto& frames = this->m_texture->getFrames ();
+	const double time = this->getDriverTextureAnimationTime ();
+	playback.frame = std::min (frameAtTime (frames, time), frames.size () - 1);
+	playback.carry = static_cast<float> (time - frameStartTime (frames, playback.frame));
+    }
+    playback.clock = TextureAnimationPlayback::Clock::Detached;
 }
 
 void CRenderable::setTextureAnimationRate (const float rate) {
@@ -142,7 +130,9 @@ void CRenderable::setTextureAnimationRate (const float rate) {
 	return;
     }
 
-    this->detachTextureAnimationClock ();
+    if (rate != 1.0f && this->hasTextureAnimation ()) {
+	this->detachTextureAnimationClock ();
+    }
     this->m_textureAnimationPlayback.rate = rate;
 }
 
@@ -151,8 +141,6 @@ void CRenderable::playTextureAnimation () {
 	return;
     }
 
-    this->m_textureAnimationPlayback.anchorRenderTime = this->getTextureAnimationRenderTime ();
-    this->m_textureAnimationPlayback.clock = TextureAnimationPlayback::Clock::Detached;
     this->m_textureAnimationPlayback.playing = true;
 }
 
@@ -170,9 +158,8 @@ void CRenderable::stopTextureAnimation () {
 	return;
     }
 
-    this->m_textureAnimationPlayback.anchorTime = 0.0;
-    this->m_textureAnimationPlayback.anchorRenderTime = this->getTextureAnimationRenderTime ();
     this->m_textureAnimationPlayback.frame = 0;
+    this->m_textureAnimationPlayback.carry = 0.0f;
     this->m_textureAnimationPlayback.clock = TextureAnimationPlayback::Clock::Detached;
     this->m_textureAnimationPlayback.playing = false;
 }
@@ -188,13 +175,9 @@ size_t CRenderable::getTextureAnimationFrame () const {
 
     const auto& playback = this->m_textureAnimationPlayback;
     if (playback.clock == TextureAnimationPlayback::Clock::Scene) return playback.sceneFrame;
-    if (playback.clock == TextureAnimationPlayback::Clock::Detached
-	&& (!playback.playing || playback.rate == 0.0f
-	    || this->getScene ().getFrameRenderTime () <= playback.anchorRenderTime)) {
-	return playback.frame;
-    }
+    if (playback.clock == TextureAnimationPlayback::Clock::Detached) return playback.frame;
     const auto& frames = this->m_texture->getFrames ();
-    return std::min (frameAtTime (frames, this->getControlledTextureAnimationTime ()), frames.size () - 1);
+    return std::min (frameAtTime (frames, this->getDriverTextureAnimationTime ()), frames.size () - 1);
 }
 
 void CRenderable::setTextureAnimationFrame (const size_t requestedFrame) {
@@ -205,8 +188,7 @@ void CRenderable::setTextureAnimationFrame (const size_t requestedFrame) {
     const auto& frames = this->m_texture->getFrames ();
     const size_t frame = std::min (requestedFrame, frames.size () - 1);
     this->m_textureAnimationPlayback.frame = frame;
-    this->m_textureAnimationPlayback.anchorTime = frameStartTime (frames, frame);
-    this->m_textureAnimationPlayback.anchorRenderTime = this->getTextureAnimationRenderTime ();
+    this->m_textureAnimationPlayback.carry = 0.0f;
     this->m_textureAnimationPlayback.clock = TextureAnimationPlayback::Clock::Detached;
 }
 
@@ -244,14 +226,43 @@ std::optional<std::chrono::milliseconds> CRenderable::getTextureAnimationRefresh
     return std::chrono::milliseconds (std::isfinite (seconds) ? static_cast<int> (seconds * 1000.0f) : 0);
 }
 
+void CRenderable::TextureAnimationPlayback::advanceDetached (
+    const std::vector<FrameSharedPtr>& frames, const float deltaTime
+) {
+    if (!playing) return;
+
+    // The native clock rounds the scaled interval before adding it to the carry.
+    const volatile float roundedStep = deltaTime * rate;
+    const float step = roundedStep;
+    if (step == 0.0f) return;
+
+    carry += step;
+    const float duration = frames[frame]->frametime;
+    if (step > 0.0f && carry >= duration) {
+	frame = (frame + 1) % frames.size ();
+	carry = std::min (carry - duration, frames[frame]->frametime);
+    } else if (step < 0.0f && carry <= 0.0f) {
+	frame = frame == 0 ? frames.size () - 1 : frame - 1;
+	carry = std::max (carry + frames[frame]->frametime, 0.0f);
+    }
+}
+
+void CRenderable::advanceDetachedTextureAnimation (const float deltaTime) {
+    auto& playback = this->m_textureAnimationPlayback;
+    if (playback.clock == TextureAnimationPlayback::Clock::Detached && this->hasTextureAnimation ()) {
+	playback.advanceDetached (this->m_texture->getFrames (), deltaTime);
+    }
+}
+
 void CRenderable::advanceTextureAnimation (const float deltaTime) {
     auto& playback = this->m_textureAnimationPlayback;
-    if (playback.clock != TextureAnimationPlayback::Clock::Scene || !this->hasTextureAnimation ()
-	|| !this->getObject ().as<Data::Model::Image> ()->visible->value->getBool () || !this->isVisibleThroughParents ()) {
+    if (playback.clock != TextureAnimationPlayback::Clock::Scene || !this->hasTextureAnimation ()) return;
+
+    const auto& frames = this->m_texture->getFrames ();
+    if (!this->getObject ().as<Data::Model::Image> ()->visible->value->getBool () || !this->isVisibleThroughParents ()) {
 	return;
     }
 
-    const auto& frames = this->m_texture->getFrames ();
     const double duration = std::max (0.0f, frames[playback.sceneFrame]->frametime);
     playback.sceneCarry += deltaTime;
     if (playback.sceneCarry >= duration) {
