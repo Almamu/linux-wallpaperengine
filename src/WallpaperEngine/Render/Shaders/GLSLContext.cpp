@@ -480,10 +480,10 @@ void preserveDepthProjection (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
-// Refractive trails normalize the right axis once. The original cross product
-// rounds the first product before the MAD, and refraction offsets the projected
-// half-coordinate before adding the texture center.
-void preserveTrailRefraction (std::string& vertex, std::string& fragment) {
+// Reflected 2D trails retain the original cross product's multiply-add order.
+// Refraction also uses the normalized right axis directly and offsets the
+// projected half-coordinate before adding the texture center.
+void preserveTrailArithmetic (std::string& vertex, std::string& fragment) {
     constexpr std::string_view cross = "right = cross(localVelocity, eyeDirection);\n    right = normalize(right);";
     constexpr std::string_view normalize = "right = normalize(right);\n    up = normalize(up);";
     constexpr std::string_view offset =
@@ -494,26 +494,80 @@ void preserveTrailRefraction (std::string& vertex, std::string& fragment) {
     const auto screen = vertex.find (normalize, vertex.find ("void ComputeScreenRefractionTangents("));
     const auto shift = fragment.find (offset);
     const auto sample = fragment.find (uv);
-    if (axis == std::string::npos || screen == std::string::npos || screen <= axis
-        || shift == std::string::npos || sample == std::string::npos || sample <= shift) return;
+    if (axis == std::string::npos) return;
 
     auto replace = [] (std::string& source, size_t pos, std::string_view original, const char* replacement) {
         source.replace (pos, original.size (), std::string ("\n#ifdef GL_ARB_gpu_shader5\n    ") + replacement
             + "\n#else\n    " + std::string (original) + "\n#endif\n");
     };
-    replace (vertex, screen, normalize, "up = normalize(up);");
+    constexpr auto extension = "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n";
+    if (screen != std::string::npos && screen > axis && shift != std::string::npos
+        && sample != std::string::npos && sample > shift) {
+        replace (vertex, screen, normalize, "up = normalize(up);");
+        replace (fragment, sample, uv,
+            "precise vec2 moved = fma(v_ScreenCoord.xy / vec2(v_ScreenCoord.z), vec2(0.5), screenRefractionOffset);\n"
+            "    precise vec2 refractTexCoord = moved + vec2(0.5);");
+        replace (fragment, shift, offset,
+            "screenRefractionOffset = fma(v_ScreenTangents.zw, vec2(normal.y), v_ScreenTangents.xy * normal.x);");
+        fragment.insert (fragment.find ('\n') + 1, extension);
+    }
     replace (vertex, axis, cross,
         "precise vec3 product = eyeDirection.zxy * localVelocity.yzx;\n"
         "    right = -fma(eyeDirection.yzx, localVelocity.zxy, -product);\n"
         "    right = normalize(right);");
-    replace (fragment, sample, uv,
-        "precise vec2 moved = fma(v_ScreenCoord.xy / vec2(v_ScreenCoord.z), vec2(0.5), screenRefractionOffset);\n"
-        "    precise vec2 refractTexCoord = moved + vec2(0.5);");
-    replace (fragment, shift, offset,
-        "screenRefractionOffset = fma(v_ScreenTangents.zw, vec2(normal.y), v_ScreenTangents.xy * normal.x);");
-    constexpr auto extension = "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n";
     vertex.insert (vertex.find ('\n') + 1, extension);
-    fragment.insert (fragment.find ('\n') + 1, extension);
+}
+
+// Reproduce the native geometry shader's independent smoothstep weights,
+// cubic multiply-add order and rounded UV endpoints for ordinary ropes.
+void preserveRopeCurve (std::string& vertex) {
+    constexpr std::string_view last = "v_TexCoord.y = mix(uvMinimum, uvMinimum + uvDelta, uvs.y);";
+    const auto begin = vertex.find ("float uvMinimum = 1.0 - (a_TexCoordVec4C1.w / usableLength);");
+    const auto end = vertex.find (last, begin);
+    const auto entry = vertex.rfind ("void main()", begin);
+    if (end == std::string::npos || entry == std::string::npos || vertex.find ("a_TexCoordVec4C2.xyz") >= begin
+        || vertex.find ("vec3 eyeDirection = ", entry) >= begin
+        || vertex.find ("vec3 trailDelta = ", entry) >= begin
+        || vertex.find ("float t = uvs.y;", begin) >= end
+        || vertex.find ("vec4 color = mix(colorStart", begin) >= end) return;
+    vertex.replace (begin, end + last.size () - begin, R"(
+#ifdef GL_ARB_gpu_shader5
+    precise float x = lwe_RopeFraction;
+    precise float slope = fma(-2.0, x, 3.0);
+    precise float t = slope * (x * x);
+    precise float u = fma(-slope, x * x, 1.0);
+    precise vec3 cp0 = endPosition - a_TexCoordVec4C1.xyz;
+    precise vec3 cp1 = startPosition - a_TexCoordVec4C2.xyz;
+    precise vec3 p1 = fma(cp0, vec3(0.15), startPosition);
+    precise vec3 p2 = fma(cp1, vec3(0.15), endPosition);
+    precise vec3 position = fma(vec3(u * (u * u)), startPosition, p1 * ((u * u) * (3.0 * t)));
+    position = fma(vec3(u * (t * (3.0 * t))), p2, position);
+    position = fma(vec3(t * (t * t)), endPosition, position);
+    // The stock geometry shader rounds the end control offset before subtraction.
+    precise vec3 endTangent = trailDelta - (cp1 + trailDelta);
+    precise vec3 product0 = eyeDirection.zxy * cp0.yzx;
+    precise vec3 product1 = eyeDirection.zxy * endTangent.yzx;
+    vec3 n0 = normalize(fma(eyeDirection.yzx, cp0.zxy, -product0));
+    vec3 n1 = normalize(fma(eyeDirection.yzx, endTangent.zxy, -product1));
+    precise vec3 edge = n0 * sizeStart;
+    precise vec3 right = fma(vec3(t), fma(n1, vec3(sizeEnd), -edge), edge);
+    float side = uvs.x * 2.0 - 1.0;
+    if (x == 0.0) position = fma(n0, vec3(side * sizeStart), startPosition);
+    else if (x == 1.0) position = fma(n1, vec3(side * sizeEnd), endPosition);
+    else position += side * right;
+    mat4 rows = transpose(g_ModelViewProjectionMatrix);
+    vec4 corner = vec4(position, 1.0);
+    gl_Position = vec4(dot(rows[0], corner), dot(rows[1], corner), dot(rows[2], corner), dot(rows[3], corner));
+    precise float inv = 1.0 / usableLength;
+    precise float lo = fma(-a_TexCoordVec4C1.w, inv, 1.0);
+    precise float hi = lo - inv;
+    precise float v = x == 1.0 ? hi : fma(t, hi - lo, lo);
+    v_TexCoord.xy = vec2(1.0 - uvs.x, v);
+    precise vec4 color = x == 1.0 ? colorEnd : fma(vec4(t), colorEnd - colorStart, colorStart);
+#else
+    )" + vertex.substr (begin, end + last.size () - begin) + "\n#endif\n");
+    vertex.insert (entry, "#ifdef GL_ARB_gpu_shader5\nin float lwe_RopeFraction;\n#endif\n");
+    vertex.insert (vertex.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
 // The flare samples a noise strip by angle. The stock atan2 reduces to the
@@ -1011,7 +1065,10 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
             preserveShineDirection (driverVertex);
         }
         if (vertex.find ("// Processed shader genericparticle\n") != std::string::npos) {
-            preserveTrailRefraction (driverVertex, driverFragment);
+            preserveTrailArithmetic (driverVertex, driverFragment);
+        }
+        if (vertex.find ("// Processed shader genericropeparticle\n") != std::string::npos) {
+            preserveRopeCurve (driverVertex);
         }
         result = { driverVertex + "#if 0\n" + vertex + "\n#endif",
                    driverFragment + "#if 0\n" + fragment + "\n#endif" };

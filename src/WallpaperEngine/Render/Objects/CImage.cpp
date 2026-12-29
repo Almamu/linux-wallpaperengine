@@ -1081,7 +1081,11 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTr
     const bool localPuppet = virtualPuppet || planarPuppet;
     if (planarPuppet) {
         const glm::vec2 canvasSize (getScene ().getWidth (), getScene ().getHeight ());
-        m_modelViewProjectionScreen[3] = projectEffectOrigin (m_modelViewProjectionScreen, canvasSize, transform->origin);
+        // Combine the eye and layer translation before projection, as for canvas particles.
+        const auto& camera = getScene ().getCamera ();
+        const auto view = glm::translate (camera.getLookAt (), glm::vec3 (parallax, transform->origin.z));
+        const auto screen = camera.getProjection () * view;
+        m_modelViewProjectionScreen[3] = projectEffectOrigin (screen, canvasSize, transform->origin);
         m_modelViewProjectionScreen = glm::scale (m_modelViewProjectionScreen, glm::vec3 (glm::vec2 (transform->scale), 1.0f));
         m_modelViewProjectionScreenInverse = glm::inverse (m_modelViewProjectionScreen);
     } else if (virtualPuppet) {

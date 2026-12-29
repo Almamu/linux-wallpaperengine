@@ -446,7 +446,7 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle, CPart
 	    ? std::max (1, static_cast<int> (m_maxParticles)) * m_ropeSegments
 	    : std::max (1, static_cast<int> (m_maxParticles - 1));
 	const int maxSubSegments = maxSegments * subdivision;
-	m_vertices.resize (maxSubSegments * 4 * ROPE_FLOATS_PER_VERTEX);
+	m_vertices.resize (maxSubSegments * 4 * (m_useRopeTrailRenderer ? ROPE_FLOATS_PER_VERTEX : CURVE_FLOATS_PER_VERTEX));
 	m_indices.resize (maxSubSegments * 6);
     } else {
 	// Trail particles: (N+1) * 2 vertices for ribbon strip, N * 6 indices for N quads
@@ -648,6 +648,7 @@ void CParticle::prewarm (const bool includePermanentChildren) {
     // Seed control-point history at the current transform, including when a
     // pooled child has just been moved to a new parent particle.
     updateControlPoints ();
+    m_commonControlPointTransform = m_controlPointTransform;
     if (includePermanentChildren) {
 	for (auto& child : m_children) child.renderer->prewarm (true);
     }
@@ -1422,6 +1423,13 @@ bool CParticle::drawsSpritesBySlot () const {
         && (m_hasRefract || m_draws.front ().pass->getBlendingMode () == BlendingMode_Translucent);
 }
 
+// Each velocity contribution enters simulation space before accumulation.
+// Transforming the sum instead can move a ribbon edge after integration.
+glm::vec3 CParticle::birthVelocity (const glm::vec3& velocity) const {
+    if ((m_particle.flags & 1) == 0) return velocity;
+    return glm::mat3 (m_initializingManualEmission ? m_pendingBirthTransform : m_commonControlPointTransform) * velocity;
+}
+
 void CParticle::finalizeParticleBirths (const uint32_t firstNewParticle, const uint32_t firstManual) {
     for (uint32_t i = firstNewParticle; i < m_particleCount; ++i) {
         m_particles[i].serial = ++m_nextParticleSerial;
@@ -1444,15 +1452,13 @@ void CParticle::finalizeParticleBirths (const uint32_t firstNewParticle, const u
         }
     }
     if ((m_particle.flags & 1) != 0) {
-        const glm::mat4 flipY = glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f));
-        const glm::mat4 localToWorld = firstNewParticle < firstManual
-            ? flipY * particleWorldMatrix () * flipY : m_pendingBirthTransform;
+        // The frame transform is current even if a newly activated child
+        // inherited a positive step without advancing its control points.
         for (uint32_t i = firstNewParticle; i < m_particleCount; ++i) {
             auto& particle = m_particles[i];
-            const auto& transform = i < firstManual ? localToWorld : m_pendingBirthTransform;
+            const auto& transform = i < firstManual ? m_commonControlPointTransform : m_pendingBirthTransform;
             particle.position = glm::vec3 (transform * glm::vec4 (particle.position, 1.0f));
             particle.previousPosition = glm::vec3 (transform * glm::vec4 (particle.previousPosition, 1.0f));
-            particle.velocity = glm::mat3 (transform) * particle.velocity;
         }
     }
     // Spawn children capture the initialized position before parent operators run.
@@ -1766,7 +1772,7 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& definition) {
 		p.velocity = glm::vec3 (0.0f);
 		if (speed != 0.0f && glm::dot (direction, direction) > 0.0f) {
 		    const float speedMultiplier = (m_particle.flags & 16) != 0 ? 1.0f : getInstanceOverride ().speed->value->getFloat ();
-		    p.velocity = glm::normalize (direction) * speed * speedMultiplier;
+		    p.velocity = birthVelocity (glm::normalize (direction) * speed * speedMultiplier);
 		}
 		p.acceleration = glm::vec3 (0.0f);
 		p.rotation = glm::vec3 (0.0f);
@@ -2179,7 +2185,7 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& definition) {
                 const auto sample = sampleParticleSphere (m_rng, emitter, orientation, speedScale);
                 p.position = spawnOrigin + sample.offset;
                 p.previousPosition = p.position;
-                p.velocity = sample.velocity;
+                p.velocity = birthVelocity (sample.velocity);
 
 	    p.acceleration = glm::vec3 (0.0f);
 	    p.rotation = glm::vec3 (0.0f);
@@ -2651,22 +2657,18 @@ InitializerFunc CParticle::createControlPointRemapInitializer (const ControlPoin
             return;
         }
         // Native remap initializers read/write simulation-space birth arrays.
-        // The fork keeps local births until finalization, so bridge this dispatch
-        // using the same matrix that will publish its position and velocity.
+        // Only positions still need a bridge until birth finalization.
         const auto& transform = m_initializingManualEmission ? m_pendingBirthTransform : m_controlPointTransform;
-        const glm::vec3 position = particle.position, velocity = particle.velocity;
+        const glm::vec3 position = particle.position;
         auto points = m_controlPoints;
         for (auto& point : points) point.position = point.simulationPosition;
         particle.position = glm::vec3 (transform * glm::vec4 (position, 1.0f));
-        particle.velocity = glm::mat3 (transform) * velocity;
         apply (points);
         using Output = ControlPointRemap::Output;
         const bool positionOutput = remap.output == Output::BetweenPoints || remap.output == Output::Position
             || remap.output == Output::DistanceToPoint || remap.output == Output::DeltaToPoint
             || remap.output == Output::DirectionToPoint;
         particle.position = positionOutput ? glm::vec3 (glm::inverse (transform) * glm::vec4 (particle.position, 1.0f)) : position;
-        particle.velocity = remap.output == Output::Velocity || remap.output == Output::Speed
-            ? glm::inverse (glm::mat3 (transform)) * particle.velocity : velocity;
     };
 }
 
@@ -2876,7 +2878,7 @@ InitializerFunc CParticle::createVelocityRandomInitializer (const VelocityRandom
 	    m_rng, minValue->getVec3 () * speedMultiplier, maxValue->getVec3 () * speedMultiplier
 	);
 	vel.y = -vel.y;
-	p.velocity += vel;
+	p.velocity += birthVelocity (vel);
     };
 }
 
@@ -2909,7 +2911,7 @@ InitializerFunc CParticle::createInheritControlPointVelocityInitializer (
                 }
             }
             const float speedMultiplier = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
-            particle.velocity += velocity * weight * speedMultiplier;
+            particle.velocity += birthVelocity (velocity * weight * speedMultiplier);
         }
     };
 }
@@ -3014,7 +3016,9 @@ InitializerFunc CParticle::createTurbulentVelocityRandomInitializer (const Turbu
     DynamicValue* speedOverride = getInstanceOverride ().speed->value.get ();
     return [this, &init, speedOverride] (ParticleInstance& p) {
 	const float speedMultiplier = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
-	p.velocity += sampleParticleTurbulentVelocity (m_rng, init, getScene ().getTime (), m_turbulenceRate, speedMultiplier);
+	p.velocity += birthVelocity (sampleParticleTurbulentVelocity (
+	    m_rng, init, getScene ().getTime (), m_turbulenceRate, speedMultiplier
+	));
     };
 }
 
@@ -3109,8 +3113,9 @@ CParticle::createMapSequenceAroundControlPointInitializer (const MapSequenceArou
 	const glm::vec3 speed
 	    = WallpaperEngine::Maths::randomVec3 (m_rng, speedMinValue->getVec3 (), speedMaxValue->getVec3 ());
 	const float speedMultiplier = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
-	p.velocity += (tangentDirection * speed.x + radialDirection * speed.y + axis * speed.z)
-	    * speedMultiplier;
+	p.velocity += birthVelocity (
+	    (tangentDirection * speed.x + radialDirection * speed.y + axis * speed.z) * speedMultiplier
+	);
 
 	// The compiler clamps count to 0.0001, not to an integer. Fractional
 	// counts (including shipped values such as 3.02) are intentional.
@@ -4539,7 +4544,8 @@ void CParticle::setupVao (RendererPass& draw) {
 	// Rope vertex layout: 7 attributes, 26 floats/vertex, stride=104 bytes
 	// a_PositionVec4(4) + a_TexCoordVec4(4) + a_TexCoordVec4C1(4) + a_TexCoordVec4C2(4)
 	// + a_TexCoordVec4C3(4) + a_TexCoordC4(2) + a_Color(4) = 26
-	const GLsizei stride = sizeof (float) * ROPE_FLOATS_PER_VERTEX;
+	// Ordinary ropes also carry the raw fraction for the fused shader.
+	const GLsizei stride = sizeof (float) * (m_useRopeTrailRenderer ? ROPE_FLOATS_PER_VERTEX : CURVE_FLOATS_PER_VERTEX);
 
 	const GLint loc0 = glGetAttribLocation (program, "a_PositionVec4");
 	const GLint loc1 = glGetAttribLocation (program, "a_TexCoordVec4");
@@ -4576,6 +4582,13 @@ void CParticle::setupVao (RendererPass& draw) {
 	if (loc6 >= 0) {
 	    glEnableVertexAttribArray (loc6);
 	    glVertexAttribPointer (loc6, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 22));
+	}
+	if (!m_useRopeTrailRenderer) {
+	    const GLint fraction = glGetAttribLocation (program, "lwe_RopeFraction");
+	    if (fraction >= 0) {
+		glEnableVertexAttribArray (fraction);
+		glVertexAttribPointer (fraction, 1, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 26));
+	    }
 	}
     } else {
 	// Sprite vertex layout: 5 attributes, 17 floats/vertex, stride=68 bytes
@@ -4713,7 +4726,7 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     // Parallax moves world-space rope geometry without moving its facing eye.
     const bool canvasRope = !reflection && !is3D && worldSpace && m_useRopeRenderer && !m_useRopeTrailRenderer
         && (m_particle.flags & 4) == 0 && ropeFacesEye (m_particle.renderers[0].orientation);
-    const bool canvasEye = canvasRope || (spriteTrail && (m_hasRefract || localTrail));
+    const bool canvasEye = canvasRope || spriteTrail;
     // Inside a captured group the sprite trail faces the canvas eye in
     // group-local space. Its projected position still uses the full hierarchy.
     const glm::mat4 trailEmitter = localTrail
@@ -4731,18 +4744,19 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 	this->updateParticleViewProjection (trail);
 	if (canvasEye) m_eyePosition += glm::vec3 (width * 0.5f, -height * 0.5f, 0.0f);
     }
-    // Native 2D particles project the canvas before applying the emitter.
-    // Rounding a centered origin first can shift trail edges by a subpixel.
-    if (!is3D && !worldSpace) {
-	// Preserve the complete view for camera motion, reflected draws and
-	// children that inherit their parent's world transform.
-	const bool restingCanvas = (m_particle.flags & 4) == 0 && !reflection && !m_particleParent && !m_useRopeRenderer
-	    && glm::mat3 (view) == glm::mat3 (1.0f) && glm::vec2 (m_viewProjectionMatrix[3]) == glm::vec2 (0.0f);
+    // Apply parallax in view space before projecting the canvas corner.
+    // Rounding the projected eye and parallax separately moves ribbon edges.
+    const bool sceneCanvas = !is3D && !reflection && !m_particleParent && (m_particle.flags & 4) == 0;
+    if (sceneCanvas && (!worldSpace || canvasRope)) {
+	const bool restingCanvas = !m_useRopeRenderer && glm::mat3 (view) == glm::mat3 (1.0f)
+	    && glm::vec2 (m_viewProjectionMatrix[3]) == glm::vec2 (0.0f);
 	const auto canvas = restingCanvas
 	    ? calculateParticleCanvasProjection (m_viewProjectionMatrix, { width, height },
 		  camera.getViewportScale () * glm::max (camera.getZoom (), 0.0001f), parallax)
-	    : m_viewProjectionMatrix * m_worldModelMatrix;
+	    : camera.getProjection () * glm::translate (view, glm::vec3 (parallax, 0.0f)) * centeredCanvas;
 	m_mvpMatrix = canvas * emitter;
+    } else if (!is3D && !worldSpace) {
+	m_mvpMatrix = m_viewProjectionMatrix * m_worldModelMatrix * emitter;
     } else {
 	m_mvpMatrix = m_viewProjectionMatrix * m_modelMatrix;
     }
@@ -5330,7 +5344,7 @@ void CParticle::renderRope () {
 
     // Each subdivision adds an interior pair to the original segment. The
     // vertex shader interpolates the two edge vectors of that whole segment.
-    // Rope vertex layout (26 floats per vertex, THICKFORMAT):
+    // Rope vertex layout (27 floats per vertex, THICKFORMAT):
     // [0-3]   a_PositionVec4:   startPos.xyz, sizeStart
     // [4-7]   a_TexCoordVec4:   endPos.xyz, trailLength
     // [8-11]  a_TexCoordVec4C1: CP0.xyz, trailPosition
@@ -5338,6 +5352,7 @@ void CParticle::renderRope () {
     // [16-19] a_TexCoordVec4C3: colorEnd.rgba
     // [20-21] a_TexCoordC4:     uvs.xy
     // [22-25] a_Color:          colorStart.rgba
+    // [26]    lwe_RopeFraction: raw subdivision before easing
 
     const uint32_t numSegments = aliveCount - 1;
     const auto quadIndices = ropeQuadIndices (m_particle.renderers[0].orientation, getScene ().getCamera ());
@@ -5371,6 +5386,7 @@ void CParticle::renderRope () {
 	    }
 	}
     }
+    const float step = 1.0f / subdivision;
     for (uint32_t s = 0; s < numSegments; ++s) {
 	const auto& start = m_particles[s];
 	const auto& end = m_particles[s + 1];
@@ -5382,8 +5398,8 @@ void CParticle::renderRope () {
 	const glm::vec4 colorEnd (end.color, end.alpha);
 	const float trailPosition = static_cast<float> (s) + scrollOffset;
 
-	auto addRopeVertex = [&] (float uvX, float uvY) {
-	    const uint32_t base = vertexIndex * ROPE_FLOATS_PER_VERTEX;
+	auto addRopeVertex = [&] (float uvX, float uvY, float fraction) {
+	    const uint32_t base = vertexIndex * CURVE_FLOATS_PER_VERTEX;
 
 	    // a_PositionVec4: startPos.xyz, sizeStart
 	    m_vertices[base + 0] = posStart.x;
@@ -5424,20 +5440,24 @@ void CParticle::renderRope () {
 	    m_vertices[base + 23] = colorStart.g;
 	    m_vertices[base + 24] = colorStart.b;
 	    m_vertices[base + 25] = colorStart.a;
+	    m_vertices[base + 26] = fraction;
 
 	    vertexIndex++;
 	};
 
-	// Quad: 4 vertices (left/right at start/end of segment)
-	float previous = 0.0f;
+	// Keep eased UVs for the fallback. The native geometry shader needs
+	// the raw ramp to round the weight and its complement independently.
+	float previous = 0.0f, fraction = 0.0f;
 	for (int i = 1; i <= subdivision; ++i) {
 	    const float next = glm::smoothstep (0.0f, 1.0f, static_cast<float> (i) / subdivision);
+	    const float nextFraction = i == subdivision ? 1.0f : fraction + step;
 	    const uint32_t baseVertex = vertexIndex;
-	    addRopeVertex (0.0f, previous);
-	    addRopeVertex (1.0f, previous);
-	    addRopeVertex (1.0f, next);
-	    addRopeVertex (0.0f, next);
+	    addRopeVertex (0.0f, previous, fraction);
+	    addRopeVertex (1.0f, previous, fraction);
+	    addRopeVertex (1.0f, next, nextFraction);
+	    addRopeVertex (0.0f, next, nextFraction);
 	    for (const uint32_t index : quadIndices) m_indices[indexOffset++] = baseVertex + index;
+	    fraction = nextFraction;
 	    previous = next;
 	}
     }
@@ -5455,7 +5475,7 @@ void CParticle::renderRope () {
 #endif
 
     uploadGeometryBuffers (
-	static_cast<GLsizeiptr> (vertexIndex * ROPE_FLOATS_PER_VERTEX * sizeof (float)),
+	static_cast<GLsizeiptr> (vertexIndex * CURVE_FLOATS_PER_VERTEX * sizeof (float)),
 	static_cast<GLsizeiptr> (indexOffset * sizeof (uint32_t))
     );
 

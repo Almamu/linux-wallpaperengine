@@ -1899,12 +1899,14 @@ void main() {
     gl_Position = vec4(startPosition + trailRightStart, 1.0);
 }
 )";
-    for (const int facing : { 0, 1, 0 }) {
-        CAPTURE (facing);
-        const auto shaders = compileLinked (source, "void main() { gl_FragColor = vec4(1.0); }",
-            { { "LWE_ROPE_SCREEN_FACING", facing } });
+    for (const auto& [facing, curve] : { std::pair { 0, false }, { 1, false }, { 1, true }, { 0, true }, { 1, false } }) {
+        CAPTURE (facing, curve);
+        ComboMap combos { { "LWE_ROPE_SCREEN_FACING", facing } };
+        if (curve) combos["LWE_ROPE_CURVE"] = 1;
+        const auto shaders = compileLinked (source, "void main() { gl_FragColor = vec4(1.0); }", combos);
         const auto preprocessed = GLSLContext::get ().preprocess (GLSLContext::UnitType_Vertex, shaders.first);
         CHECK ((preprocessed.find ("eyeModel") != std::string::npos) == (facing != 0));
+        CHECK ((preprocessed.find (".zxy") != std::string::npos) == (facing && curve));
         const auto translated = GLSLContext::get ().toGlsl (shaders.first, shaders.second);
         REQUIRE_FALSE (translated.first.empty ());
         REQUIRE_FALSE (translated.second.empty ());
@@ -1950,6 +1952,41 @@ TEST_CASE ("water wave projection retains native dot products only for the built
         const bool waves = std::string_view (name) == "effects/waterwaves";
         CHECK ((result.find ("dot(rows[3], corner)") != std::string::npos) == waves);
         CHECK ((result.find ("mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix)") != std::string::npos) == !waves);
+    }
+}
+
+TEST_CASE ("plain sprite trails preserve the reflected tangent cross product", "[shader][particle][trail-axis]") {
+    const std::string source = R"(
+attribute vec3 a_Position;
+uniform vec3 g_EyePosition;
+void ComputeParticleTrailTangents(vec3 localVelocity, vec3 eyeDirection, out vec3 right) {
+    right = cross(eyeDirection, localVelocity);
+    right = normalize(right);
+}
+void main() {
+    vec3 right;
+    ComputeParticleTrailTangents(a_Position, g_EyePosition, right);
+    gl_Position = vec4(right, 1.0);
+}
+)";
+    const auto assets = shaderAssets ("");
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap overrides;
+    for (int ortho : { 0, 1, 0 }) {
+        CAPTURE (ortho);
+        const ComboMap combos { { "SCENE_ORTHO", ortho } };
+        ShaderUnit vertex (GLSLContext::UnitType_Vertex, "genericparticle", source, *assets,
+            constants, textures, textures, combos, overrides);
+        ShaderUnit fragment (GLSLContext::UnitType_Fragment, "genericparticle",
+            "void main() { gl_FragColor = vec4(1.0); }", *assets, constants, textures, textures, combos, overrides);
+        vertex.linkToUnit (&fragment);
+        fragment.linkToUnit (&vertex);
+        const auto translated = GLSLContext::get ().toGlsl (vertex.compile (), fragment.compile ());
+        REQUIRE_FALSE (translated.first.empty ());
+        const auto active = translated.first.substr (0, translated.first.find ("#if 0"));
+        CHECK ((active.find ("-fma(eyeDirection.yzx, localVelocity.zxy, -product)") != std::string::npos) == (ortho != 0));
+        CHECK (translated.second.find ("screenRefractionOffset") == std::string::npos);
     }
 }
 

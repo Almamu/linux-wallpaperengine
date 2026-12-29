@@ -543,6 +543,7 @@ private:
     bool m_initializingManualEmission { false };
     bool m_hasMutatingRemapInitializer { false };
     void applyInitialControlPointRemap (ParticleInstance& particle, const ControlPointRemap& remap);
+    glm::vec3 birthVelocity (const glm::vec3& velocity) const;
     void finalizeParticleBirths (uint32_t first, uint32_t firstManual);
     void finishManualParticleBirths (uint32_t firstNewParticle);
 
@@ -627,6 +628,7 @@ private:
     // Per-vertex float counts for different renderer types
     static constexpr int SPRITE_FLOATS_PER_VERTEX = 17;
     static constexpr int ROPE_FLOATS_PER_VERTEX = 26;
+    static constexpr int CURVE_FLOATS_PER_VERTEX = ROPE_FLOATS_PER_VERTEX + 1;
 
     // Roots and children draw from the same scene stream in simulation order.
     std::mt19937& m_rng;

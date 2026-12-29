@@ -242,12 +242,14 @@ private:
     GLuint m_glyphVbo = 0;
     GLuint m_glyphVao = 0;
     GLsizei m_glyphVertexCount = 0;
+    glm::vec2 m_glyphPlacement { 0.0f };
     bool m_usingMsdf = false;
     bool m_lastMsdfRequest = false;
     TextGlyphPage m_grayPage;
     std::map<std::pair<FT_Face, uint32_t>, TextMsdfGlyph> m_msdfGlyphs;
 
     GLint m_uMVP = -1;
+    GLint m_uGlyphPlacement = -1;
     GLint m_uColor = -1;
     GLint m_uTexture = -1;
     GLint m_uSolid = -1;

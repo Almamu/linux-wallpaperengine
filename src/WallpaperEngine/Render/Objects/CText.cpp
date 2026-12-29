@@ -54,13 +54,14 @@ const char* kVertexShader = R"glsl(
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aUV;
 uniform mat4 uMVP;
+uniform vec2 uGlyphPlacement;
 out vec2 vUV;
 uniform mat4 uSceneMVP;
 out vec3 vScreenCoord;
 void main() {
     vUV = aUV;
     vScreenCoord = (uSceneMVP * vec4(aPos, 0.0, 1.0)).xyw;
-    gl_Position = uMVP * vec4(aPos, 0.0, 1.0);
+    gl_Position = uMVP * vec4(aPos - uGlyphPlacement, 0.0, 1.0);
 }
 )glsl";
 
@@ -1862,9 +1863,11 @@ void CText::rebuildTextureFrom (const std::string& text) {
     m_lastRenderedText = text;
 
     m_glyphVertexCount = 0;
+    m_glyphPlacement = glm::vec2 (0.0f);
     if (m_usingMsdf || !glyphPlacements.empty ()) {
         const glm::vec2 placementOffset = m_quadOffset
             - glm::vec2 (static_cast<float> (inkLeft + inkRight), static_cast<float> (inkTop + inkBottom)) * .5f;
+        if (useGrayPage) m_glyphPlacement = placementOffset;
         std::vector<float> vertices;
         for (const auto& placement : glyphPlacements) {
             const float glyphWidth = m_usingMsdf
@@ -1922,6 +1925,7 @@ void CText::buildShader () {
     }
 
     m_uMVP = glGetUniformLocation (m_program, "uMVP");
+    m_uGlyphPlacement = glGetUniformLocation (m_program, "uGlyphPlacement");
     m_uColor = glGetUniformLocation (m_program, "uColor");
     m_uTexture = glGetUniformLocation (m_program, "uTexture");
     m_uSolid = glGetUniformLocation (m_program, "uSolid");
@@ -2189,10 +2193,10 @@ void CText::render () {
     // negative offsets (below the container): day line, then date, then time.
     const glm::vec3 parallaxShift (this->resolveParallaxOffset (), 0.0f);
 
-    const glm::mat4 model = glm::translate (glm::mat4 (1.0f), parallaxShift)
-	* glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f))
-	* glm::translate (glm::mat4 (1.0f), glm::vec3 (-scene_w * 0.5f, -scene_h * 0.5f, 0.0f))
-	* this->resolveWorldMatrix () * glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f));
+    const auto world = this->resolveWorldMatrix ();
+    const auto flipY = glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f));
+    const glm::vec3 corner (-scene_w * 0.5f, -scene_h * 0.5f, 0.0f);
+    const auto model = glm::translate (glm::translate (glm::mat4 (1.0f), parallaxShift) * flipY, corner) * world * flipY;
 
     const auto& camera = getScene ().getCamera ();
     glm::mat4 viewProjection = camera.getProjection () * camera.getLookAt ();
@@ -2224,7 +2228,19 @@ void CText::render () {
     glBlendFunc (GL_SRC_ALPHA, m_text.colorBlendMode->value->getInt () == 31 ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
 
     glUseProgram (m_program);
-    glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
+    // The native atlas draw aligns the pen in object space before projecting.
+    // Keep the shared buffer aligned for the background and effect passes.
+    const bool alignGlyphs = m_glyphPlacement != glm::vec2 (0.0f) && parallaxShift != glm::vec3 (0.0f)
+	&& !m_text.perspective->value->getBool ();
+    if (alignGlyphs) {
+	const auto screen = camera.getProjection () * glm::translate (camera.getLookAt (), parallaxShift);
+	const auto canvas = glm::translate (screen * flipY, corner);
+	const auto glyphMVP = canvas * glm::translate (world * flipY, glm::vec3 (m_glyphPlacement, 0.0f));
+	glUniform2fv (m_uGlyphPlacement, 1, glm::value_ptr (m_glyphPlacement));
+	glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (glyphMVP));
+    } else {
+	glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
+    }
     glUniform4f (m_uColor, color.r * brightness, color.g * brightness, color.b * brightness, color.a * alpha);
 
     glActiveTexture (GL_TEXTURE0);
@@ -2232,6 +2248,7 @@ void CText::render () {
     glUniform1i (m_uTexture, 0);
 
     drawGlyphs ();
+    if (alignGlyphs) glUniform2f (m_uGlyphPlacement, 0.0f, 0.0f);
     glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 #if !NDEBUG
     glPopDebugGroup ();
