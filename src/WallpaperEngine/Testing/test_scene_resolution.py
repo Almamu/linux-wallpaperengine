@@ -114,7 +114,7 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
         write_json(root / f"materials/{identifier}.json", {"passes": [{
             "shader": "probe", "textures": [source_name], "blending": "normal",
             "cullmode": "nocull", "depthtest": depth, "depthwrite": depth}]})
-    if effect == "precise_blur":
+    if effect in ("precise_blur", "blur_tint", "custom_tint"):
         shader = "effects/blur_precise_gaussian"
         target = "_rt_FullCompoBuffer1"
         (root / "shaders/effects").mkdir()
@@ -147,6 +147,26 @@ void main() {
         for name, combos in (("blur_x", {}), ("blur_y", {"VERTICAL": 1})):
             write_json(root / f"materials/{name}.json", {"passes": [{
                 "shader": shader, "combos": combos, "blending": "normal", "cullmode": "nocull",
+                "depthtest": "disabled", "depthwrite": "disabled"}]})
+        if effect in ("blur_tint", "custom_tint"):
+            (root / "shaders/effects/tint.vert").write_text(VERTEX)
+            tint = """
+uniform sampler2D g_Texture0;
+uniform float g_BlendAlpha; // {"material":"alpha","default":1}
+uniform vec3 g_TintColor; // {"material":"color","default":"1 1 1"}
+varying vec2 v_TexCoord;
+void main() {
+    float band = step(0.5, frac(v_TexCoord.x * 12.0));
+    vec2 blur = texSample2D(g_Texture0, vec2(0.5)).gb;
+    gl_FragColor = vec4(g_TintColor * vec3(band, blur), g_BlendAlpha);
+}
+"""
+            if effect == "custom_tint":
+                tint = tint.replace('"material":"alpha"', '"material":"custom"')
+            (root / "shaders/effects/tint.frag").write_text(tint)
+            write_json(root / "effects/tint/effect.json", {"passes": [{"material": "materials/tint.json"}]})
+            write_json(root / "materials/tint.json", {"passes": [{
+                "shader": "effects/tint", "blending": "normal", "cullmode": "nocull",
                 "depthtest": "disabled", "depthwrite": "disabled"}]})
     elif effect:
         shader = "identity" if check_source_size else "passthrough"
@@ -347,6 +367,29 @@ def run(engine, root):
         if effect == "precise_blur":
             check("vertical blur reads both the horizontal target and the background",
                   {image.getpixel((x, 90))[1:] for x in range(40, 280)}, {(255, 255)})
+
+    # A parented layer with optional effects keeps the two blur draws local.
+    # Tint draws the red bands on the scene while sampling both blur inputs.
+    visible = {"value": True, "script": "export function update(value) { return value; }"}
+    tinted = dict(water, parent=1, origin="0 0 0", effects=[
+        {"id": 11, "file": "effects/identity/effect.json", "visible": visible},
+        {"id": 12, "file": "effects/tint/effect.json", "visible": visible},
+    ])
+    for effect in ("blur_tint", "custom_tint"):
+        image, _ = render(engine, root / effect, "stretch", [layer(1, "32 20 0", "64 40"), tinted],
+                          {1: Image.new("RGB", (8, 8), GREEN)}, effect=effect)
+        scan = [image.getpixel((x, 90)) for x in range(40, 280)]
+        if effect == "blur_tint":
+            check("parented tint samples the local blur at scene pixels",
+                  (set(scan), sum(a != b for a, b in zip(scan, scan[1:]))), ({(0, 255, 255), (255, 255, 255)}, 23))
+        else:
+            check("custom tint retains the local presentation", len(set(scan)) > 2, True)
+
+    # Turning tint off leaves the blur on the original low-resolution layer.
+    tinted["effects"][1]["visible"] = {"value": True, "script": "export function update() { return false; }"}
+    image, _ = render(engine, root / "disabled-tint", "stretch", [layer(1, "32 20 0", "64 40"), tinted],
+                      {1: Image.new("RGB", (8, 8), GREEN)}, effect="blur_tint")
+    check("disabling tint preserves the local blur", len({image.getpixel((x, 90)) for x in range(40, 280)}) > 2, True)
 
     # At 431999.5 seconds the recovered DXBC speed-square product has bit 0
     # set in 12484.7861328125; the left-associated product rounds one ULP lower.

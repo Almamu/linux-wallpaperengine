@@ -2188,27 +2188,38 @@ void CImage::setup () {
         });
     };
     const auto* terminal = m_passes.empty () ? nullptr : m_passes.back ();
+    const auto usesPrevious = [] (const CPass& pass, std::string_view buffer) {
+        const auto& binds = pass.getBinds ();
+        return binds.size () == 2 && binds.contains (0) && binds.at (0) == buffer
+            && binds.contains (1) && binds.at (1) == "previous";
+    };
+    // Precise blur writes its private scratch and then the layer texture.
+    // A following tint samples the latter and its own mask at scene resolution.
+    const bool blurTint = m_passes.size () == 4 && terminal->getPass ().shader == "effects/tint"
+        && terminal->getShader () && terminal->getBinds ().empty ()
+        && m_passes[1]->getPass ().shader == "effects/blur_precise_gaussian" && m_passes[1]->getBinds ().empty ()
+        && m_passes[1]->getTarget () && m_passes[1]->getTarget ()->get () == "_rt_FullCompoBuffer1"
+        && m_passes[2]->getPass ().shader == "effects/blur_precise_gaussian" && !m_passes[2]->getTarget ()
+        && usesPrevious (*m_passes[2], "_rt_FullCompoBuffer1")
+        && m_passes[1]->getShader () && !fragmentComboEnabled (*m_passes[1], "VERTICAL")
+        && m_passes[2]->getShader () && fragmentComboEnabled (*m_passes[2], "VERTICAL");
     const auto supportedTerminal = [&] {
         const auto& pass = terminal->getPass ();
         if (pass.shader == "effects/waterripple") return m_passes.size () == 2;
         if (pass.blending != BlendingMode_Normal || pass.depthtest != DepthtestMode_Disabled
             || pass.depthwrite != DepthwriteMode_Disabled || pass.cullmode != CullingMode_Disable) return false;
         const auto& shader = *terminal->getShader ();
+        if (blurTint) return shader.findParameter ("alpha").fragment && shader.findParameter ("color").fragment;
         if (pass.shader == "effects/clouds")
             return shader.findParameter ("threshold").fragment && shader.findParameter ("feather").fragment;
         if (pass.shader == "effects/pulse")
             return shader.findParameter ("bounds").vertex && shader.findParameter ("amount").vertex;
         if (pass.shader == "effects/caustics")
             return shader.findParameter ("ui_editor_properties_brightness").fragment != nullptr;
-        const auto usesPrevious = [&] (std::string_view buffer) {
-            const auto& binds = terminal->getBinds ();
-            return binds.size () == 2 && binds.contains (0) && binds.at (0) == buffer
-                && binds.contains (1) && binds.at (1) == "previous";
-        };
         if (pass.shader == "effects/shine_combine")
-            return usesPrevious ("_rt_HalfCompoBuffer2") && !fragmentComboEnabled (*terminal, "COPYBG");
+            return usesPrevious (*terminal, "_rt_HalfCompoBuffer2") && !fragmentComboEnabled (*terminal, "COPYBG");
         if (pass.shader == "effects/blur_precise_gaussian")
-            return usesPrevious ("_rt_FullCompoBuffer1") && fragmentComboEnabled (*terminal, "VERTICAL")
+            return usesPrevious (*terminal, "_rt_FullCompoBuffer1") && fragmentComboEnabled (*terminal, "VERTICAL")
                 && shader.findParameter ("scale").vertex;
         if (pass.shader == "effects/waterwaves") return shader.findParameter ("perspective").fragment != nullptr;
         return pass.shader == "effects/foliagesway" && !fragmentComboEnabled (*terminal, "MODE")
@@ -2221,7 +2232,7 @@ void CImage::setup () {
         if (!target && pass->getBinds ().empty ()) return true;
         const auto& effect = terminal->getPass ().shader;
         const bool shine = effect == "effects/shine_combine";
-        if (!shine && effect != "effects/blur_precise_gaussian" && effect != "effects/caustics") return false;
+        if (!shine && !blurTint && effect != "effects/blur_precise_gaussian" && effect != "effects/caustics") return false;
         const auto localBuffer = [shine] (std::string_view name) {
             return shine ? name == "_rt_HalfCompoBuffer1" || name == "_rt_HalfCompoBuffer2" : name == "_rt_FullCompoBuffer1";
         };
@@ -2231,8 +2242,9 @@ void CImage::setup () {
         });
     };
     const bool directComposition = isCompositionLayer () && !m_compositionFBO && m_image.copyBackground
-        && !m_image.parent && !scene.camera.projection.isPerspective && !getScene ().isHdr ()
-        && !m_image.perspective->value->getBool () && !m_hasPuppetMesh && !dynamicEffects
+        && ((!m_image.parent && !dynamicEffects) || blurTint)
+        && !scene.camera.projection.isPerspective && !getScene ().isHdr ()
+        && !m_image.perspective->value->getBool () && !m_hasPuppetMesh
         && !m_image.ledSource->value->getBool () && dependencies.empty () && m_swapCommands.empty ()
         && m_passes.size () >= 2 && m_passes.front ()->getPass ().shader == "composelayer"
         && !terminal->getTarget () && !terminal->getOverride ().shaderOverride && supportedTerminal ()
@@ -2246,7 +2258,7 @@ void CImage::setup () {
     // The local frame has one mip and uses the mesh's authored UVs on presentation.
     const bool separatePresentation = finalFog || selfDependency || (isCompositionLayer () && !directComposition)
 	|| (m_hasPuppetMesh && m_passes.size () > 1) || this->usesAnimatedMeshComposite ()
-	|| (dynamicEffects && (model.fullscreen || model.passthrough || model.solidlayer
+	|| (dynamicEffects && !directComposition && (model.fullscreen || model.passthrough || model.solidlayer
 	    || m_prelightingPass != nullptr || !m_swapCommands.empty ()
 	    || std::ranges::any_of (m_passes, [] (const auto* pass) { return pass->getTarget ().has_value (); })));
     // On an ordinary image the last active effect uses the scene quad directly.
@@ -2405,17 +2417,24 @@ void CImage::renderDirectColorBlend (const CTexture& source) {
 }
 
 void CImage::updateEffectVisibility () {
+    const auto effectEnabled = [this] (Effects::CPass* pass) {
+	const auto entry = m_passVisibility.find (pass);
+	return entry == m_passVisibility.end ()
+	    || (entry->second->value->getBool () && !m_failedEffects.contains (entry->second));
+    };
+    // A visibility toggle must never promote a different effect or the background
+    // copy to the scene just because the terminal tint was eligible at setup.
     const bool retainedPresentation = m_retainedEffectPresentation != nullptr
-	&& (getScene ().isRenderTargetRetained (m_mainFBO) || getScene ().isRenderTargetRetained (m_subFBO));
+	&& (getScene ().isRenderTargetRetained (m_mainFBO) || getScene ().isRenderTargetRetained (m_subFBO)
+	    || (isCompositionLayer () && !m_compositionFBO && !m_passVisibility.empty ()
+		&& (getScene ().isRenderingToComposition () || !effectEnabled (m_passes[m_passes.size () - 2]))));
     const bool localChain = m_compositionFBO && m_retainedEffectPresentation && m_localCompositionCapture
 	&& !retainedPresentation;
     const auto enabled = [&] (Effects::CPass* pass) {
 	if (m_compositionFBO && m_retainedEffectPresentation
 	    && (pass == m_passes.front () || pass == m_retainedEffectPresentation)) return !localChain;
 	if (pass == m_retainedEffectPresentation) return retainedPresentation;
-	const auto entry = m_passVisibility.find (pass);
-	return entry == m_passVisibility.end ()
-	    || (entry->second->value->getBool () && !m_failedEffects.contains (entry->second));
+	return effectEnabled (pass);
     };
     size_t active = 0;
     bool changed = false;
