@@ -4729,18 +4729,18 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     m_viewUp = glm::vec3 (0.0f, 1.0f, 0.0f);
     m_viewRight = glm::vec3 (1.0f, 0.0f, 0.0f);
 
-    // For planar sprites the native emitter transforms its Y axis back
-    // into local space with the transposed basis. Even a small residual
-    // roll can affect which subpixel a corner lands on.
+    // The screen-facing sprite basis is built in emitter space. Project
+    // the layer's up axis into the camera plane before applying the model
+    // transpose. With a tilted layer the local tangents can also have depth.
     if (!is3D && !worldSpace && !reflection && !m_particleParent && !m_particle.parent && !m_particle.attachment
-        && !trail && !m_useRopeRenderer && m_modelMatrix[0].z == 0.0f && m_modelMatrix[1].z == 0.0f
-        && m_modelMatrix[2].z > 0.0f) {
-        const glm::vec2 x (m_modelMatrix[0]);
-        const glm::vec2 y (m_modelMatrix[1]);
-        const glm::vec3 up (-glm::dot (x, y), -glm::dot (y, y), 0.0f);
+        && !trail && !m_useRopeRenderer && m_modelMatrix[2].z > 0.0f) {
+        const glm::mat3 toLocal = glm::transpose (glm::mat3 (m_modelMatrix));
+        const glm::vec3 up = toLocal * glm::vec3 (-glm::vec2 (m_modelMatrix[1]), 0.0f);
+        const glm::vec3 forward = toLocal[2];
         if (up.y < 0.0f) {
             m_orientationUp = glm::normalize (up);
-            m_orientationRight = glm::normalize (glm::cross (glm::vec3 (0.0f, 0.0f, m_modelMatrix[2].z), up));
+            m_orientationRight = glm::normalize (glm::cross (forward, up));
+            m_orientationForward = glm::normalize (forward);
         }
     }
 
