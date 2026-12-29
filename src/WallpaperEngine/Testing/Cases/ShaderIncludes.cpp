@@ -341,6 +341,40 @@ TEST_CASE ("native clip discards fragments with a negative component", "[shader]
     }
 }
 
+TEST_CASE ("legacy image lighting preserves point light and skinning order", "[.][shader][legacy-image-light]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    ComboMap combos { { "LIGHTING", 1 }, { "LIGHTS_POINT", 3 }, { "PRELIGHTING", 1 }, { "SKINNING", 1 },
+                      { "BONECOUNT", 41 }, { "REFLECTION", 1 }, { "NORMALMAP", 1 } };
+    const ComboMap overrides;
+    const TextureMap textures;
+    const ShaderConstantMap constants;
+    auto translate = [&] {
+        Shader shader (assets, "genericimage2", combos, overrides, textures, textures, constants);
+        auto result = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ());
+        REQUIRE_FALSE (result.first.empty ());
+        REQUIRE_FALSE (result.second.empty ());
+        return result;
+    };
+
+    const auto first = translate ();
+    CHECK (translate () == first);
+    const auto active = first.second.substr (0, first.second.find ("#if 0"));
+    CHECK_THAT (first.first, Catch::Matchers::ContainsSubstring ("lwe_SkinRows"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("lightColor / vec3(dist2)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("abs((denominator * denominator) * 3.1415927410125732421875)"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(-compressedNormal.y"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(NH * NH, fma(rSqr, rSqr, -1.0), 1.0)"));
+
+    combos["LIGHTING"] = 0;
+    const auto unlit = translate ();
+    CHECK (unlit.first.find ("lwe_SkinRows") == std::string::npos);
+    CHECK (unlit.second.find ("// Legacy arithmetic genericimage2") == std::string::npos);
+}
+
 TEST_CASE ("stock GGX uses native multiply-add order on cold and cached translations", "[.][shader][ggx]") {
     const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
     if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");

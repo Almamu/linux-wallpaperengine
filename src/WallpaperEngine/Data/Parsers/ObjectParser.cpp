@@ -385,6 +385,19 @@ ObjectParser::parseLight (const JSON& it, const Project& project, ObjectData bas
 	sLog.error ("Unsupported light type '", light, "' on object ", base.id, ", treating as point light");
     }
 
+    // Native playback adds the authored component to each key before the
+    // Bezier bake. Adding it after the frame blend rounds moving lights differently.
+    const auto& origin = *base.origin;
+    if (type == LightData::Type_Point && origin.animation && origin.animation->relative
+	&& origin.value->getType () == DynamicValue::Vec3 && !origin.property && !origin.value->getScriptSource ()) {
+	const auto& position = origin.value->getVec3 ();
+	for (auto& [channel, keys] : origin.animation->channels) {
+	    if (channel < 0 || channel >= 3) continue;
+	    for (auto& key : keys) key.value += position[channel];
+	}
+	origin.animation->relative = false;
+    }
+
     return std::make_unique<Light> (
 	std::move (base),
 	LightData {

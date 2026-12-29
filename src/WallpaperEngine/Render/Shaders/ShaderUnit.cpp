@@ -2859,6 +2859,29 @@ const std::string& ShaderUnit::compile () {
 	}
     }
 
+    if (m_type == GLSLContext::UnitType_Fragment && m_file == "genericimage2"
+        && shaderSourceHash (m_content) == 0x98507ca717ac379eULL && shaderSourceHash (m_includes) == 0x233b113a1cfbe191ULL
+        && m_final.find ("#define LIGHTING 1\n") != std::string::npos
+        && m_final.find ("#define NORMALMAP 1\n") != std::string::npos
+        && m_final.find ("#define REFLECTION 1\n") != std::string::npos
+        && m_final.find ("#define HDR 1\n") == std::string::npos)
+        m_final += "// Legacy arithmetic genericimage2\n";
+
+    if (m_type == GLSLContext::UnitType_Vertex && m_file == "genericimage2" && shaderSourceHash (m_content) == 0xa38691555d7c441eULL
+        && m_final.find ("#define SKINNING 1\n") != std::string::npos
+        && m_final.find ("#define PRELIGHTING 1\n") != std::string::npos
+        && m_final.find ("#define LIGHTING 1\n") != std::string::npos) {
+        // The prelighting pass skins the position with X-first row dots.
+        constexpr std::string_view skin = "vec3 localPos = mul(vec4(a_Position, 1.0), g_Bones[";
+        if (const auto at = m_preprocessed.find (skin); at != std::string::npos) {
+            m_preprocessed.replace (at, skin.size (), "vec3 localPos = lwe_SkinRows(vec4(a_Position, 1.0), g_Bones[");
+            m_final += "vec3 lwe_SkinRows(vec4 p, mat4x3 skin) {\n"
+                       "    mat3x4 r = transpose(skin);\n"
+                       "    return vec3(dot(r[0], p), dot(r[1], p), dot(r[2], p));\n"
+                       "}\n";
+        }
+    }
+
     // this should be the rest of the shader
     // Compatibility normally depends only on the unit type and linked sources.
     // Macro expansion also depends on the generated header, included below in

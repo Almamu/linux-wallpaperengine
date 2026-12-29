@@ -67,6 +67,33 @@ void preserveFilmGrain (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// The legacy image shader rounds differently from the model lighting path.
+// Keep the point light's squared distance and the stock fused operations.
+void preserveImagePointLighting (std::string& source) {
+    constexpr std::string_view distance = "float _distance = length(L);";
+    constexpr std::string_view radiance = "lightColor / vec3(_distance * _distance)";
+    if (source.find ("vec3 ComputePBRLight(") == std::string::npos || source.find (distance) == std::string::npos
+        || source.find (radiance) == std::string::npos) return;
+    const auto replace = [&source] (std::string_view old, std::string_view replacement) {
+        if (const auto pos = source.find (old); pos != std::string::npos)
+            source.replace (pos, old.size (), replacement);
+    };
+    replace (distance, "float dist2 = dot(L, L);\n    float _distance = sqrt(dist2);");
+    replace (radiance, "lightColor / vec3(dist2)");
+    // The denominator is nonnegative. abs keeps the driver from folding pi
+    // into the reciprocal and changing the last bit of the highlight.
+    replace ("(3.1415927410125732421875 * denominator) * denominator",
+             "abs((denominator * denominator) * 3.1415927410125732421875)");
+    replace ("(1.0 - (compressedNormal.x * compressedNormal.x)) - (compressedNormal.y * compressedNormal.y)",
+             "fma(-compressedNormal.y, compressedNormal.y, fma(-compressedNormal.x, compressedNormal.x, 1.0))");
+    replace ("((NH * NH) * (rSqr2 - 1.0)) + 1.0", "fma(NH * NH, fma(rSqr, rSqr, -1.0), 1.0)");
+    replace ("(NV * (1.0 - roughnessScaled)) + roughnessScaled", "fma(NV, 1.0 - roughnessScaled, roughnessScaled)");
+    replace ("((diffuse * albedo) / vec3(3.1415927410125732421875)) + specular",
+             "fma(diffuse * albedo, vec3(0.31830987334251404), specular)");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n"
+                                         "#else\n#define fma(a,b,c) ((a)*(b)+(c))\n#endif\n");
+}
+
 // The stock lighting shader uses MAD for both GGX denominators, then squares
 // the distribution denominator before multiplying by pi. SPIRV-Cross lowers
 // fma to two operations for GLSL 330, so restore it in the driver source.
@@ -1266,6 +1293,8 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         if (fragment.find ("flowPhase") != std::string::npos) {
             preserveShakeArithmetic (driverFragment);
         }
+        if (fragment.find ("// Legacy arithmetic genericimage2\n") != std::string::npos)
+            preserveImagePointLighting (driverFragment);
         if (fragment.find ("// begin of include from file common_pbr_2.h") != std::string::npos) {
             preserveGgxArithmetic (driverFragment, vertex.find ("lwe_MulRows(") != std::string::npos);
         }

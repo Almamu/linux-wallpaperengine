@@ -89,6 +89,36 @@ TEST_CASE ("Legacy point lights retain positions and clear unused slots", "[ligh
     }
 }
 
+TEST_CASE ("Relative point light origins offset keys before the Bezier bake", "[lighting][property-animation]") {
+    using namespace WallpaperEngine::Data::Model;
+    using WallpaperEngine::Data::Parsers::ObjectParser;
+    using WallpaperEngine::Data::JSON::JSON;
+    // Icon on Fire (2629854951), light 1053. Stock authored XYZ at presentations 3 and 5.
+    const Project project {};
+    const auto light = ObjectParser::parse (JSON::parse (R"({
+	"id":1053, "name":"", "light":"lpoint", "origin":{
+	    "value":"334.12009 -341.74243 284.00000", "animation":{
+		"relative":true, "options":{"fps":30,"length":60,"mode":"mirror"},
+		"c0":[{"frame":0,"value":0,"front":{"enabled":true,"x":1,"y":0}},
+		      {"frame":60,"value":10.41031,"back":{"enabled":true,"x":-1,"y":0}}],
+		"c1":[{"frame":0,"value":0,"front":{"enabled":true,"x":1,"y":0}},
+		      {"frame":60,"value":756.47503,"back":{"enabled":true,"x":-1,"y":0}}],
+		"c2":[{"frame":0,"value":0,"front":{"enabled":true,"x":1,"y":0}},
+		      {"frame":60,"value":0,"back":{"enabled":true,"x":-1,"y":0}}]
+	    }
+	}
+    })"), project);
+    const auto& origin = *light->origin;
+    REQUIRE (origin.animation != nullptr);
+    double time = 0.0;
+    for (int tick = 1; tick <= 4; ++tick) {
+	time += tick == 1 ? 0.0001f : 0.034f;
+	origin.animation->advanceCurveClock (time);
+	if (tick == 2) CHECK (origin.evaluateVec3 (time) == glm::vec3 (334.124267578125f, -341.438995361328125f, 284));
+    }
+    CHECK (origin.evaluateVec3 (time) == glm::vec3 (334.158050537109375f, -338.984619140625f, 284));
+}
+
 TEST_CASE ("Legacy image point lights retain authored canvas offsets and packed radiance", "[lighting]") {
     CScene::SceneLights lights;
     lights.resetLegacyImagePointLights ();
