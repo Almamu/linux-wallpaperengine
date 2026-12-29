@@ -4011,14 +4011,9 @@ OperatorFunc CParticle::createColorChangeOperator (const ColorChangeOperator& op
 		    continue;
 		}
 
-		float life = p.getLifetimePos ();
-
-		glm::vec3 color;
-		color.r = WallpaperEngine::Maths::fadeValue (life, startTime, endTime, startValue.r, endValue.r);
-		color.g = WallpaperEngine::Maths::fadeValue (life, startTime, endTime, startValue.g, endValue.g);
-		color.b = WallpaperEngine::Maths::fadeValue (life, startTime, endTime, startValue.b, endValue.b);
-
-		p.color *= color;
+		// Color, size and alpha changes share the same reciprocal estimates.
+		const float t = calculateParticleChangeMultiplier (p, startTime, endTime, 0.0f, 1.0f);
+		p.color *= startValue + t * (endValue - startValue);
 	    }
 	};
 }
