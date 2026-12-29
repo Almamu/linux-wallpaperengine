@@ -250,6 +250,19 @@ void ShaderUnit::preprocess () {
 	    m_preprocessed.insert (pos + refract.size (),
 		"\n#if REFRACT\n\tv_ScreenTangents.yz = -v_ScreenTangents.yz;\n#endif\n");
     }
+    // Native applies aspect before the second grain octave's frequency.
+    // Reversing the two multiplications moves repeating noise across texel boundaries.
+    if (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/filmgrain"
+        && shaderSourceHash (m_content) == 0x941ca21320f58181ULL) {
+        constexpr std::string_view octave = " * 0.52";
+        constexpr std::string_view aspect = "v_TexCoordNoise *= vec4(aspect, 1.0, aspect, 1.0);";
+        const auto scale = m_preprocessed.find (octave);
+        const auto correction = m_preprocessed.find (aspect);
+        if (scale < correction && correction != std::string::npos) {
+            m_preprocessed.insert (correction + aspect.size (), "\n\tv_TexCoordNoise.zw *= 0.52;");
+            m_preprocessed.erase (scale, octave.size ());
+        }
+    }
     if (this->m_type == GLSLContext::UnitType_Vertex && this->m_file == "generic"
 	&& shaderSourceHash (this->m_content) == 0x79208032c2685935ULL) {
 	// The stock vertex shader projects with four row dot products (DP4).
