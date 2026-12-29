@@ -88,6 +88,17 @@ void preserveImagePointLighting (std::string& source) {
              "fma(-compressedNormal.y, compressedNormal.y, fma(-compressedNormal.x, compressedNormal.x, 1.0))");
     replace ("((NH * NH) * (rSqr2 - 1.0)) + 1.0", "fma(NH * NH, fma(rSqr, rSqr, -1.0), 1.0)");
     replace ("(NV * (1.0 - roughnessScaled)) + roughnessScaled", "fma(NV, 1.0 - roughnessScaled, roughnessScaled)");
+    // Keep subtraction and multiplication separate without forcing the
+    // normal and specular calculations feeding F to use precise arithmetic.
+    replace ("vec3 ComputePBRLight(",
+             "vec3 lwe_Diffuse(vec3 F, float metallic) {\n"
+             "#ifdef GL_ARB_gpu_shader5\n    precise\n#endif\n"
+             "    vec3 value = (vec3(1.0) - F) * (1.0 - metallic);\n    return value;\n}\nvec3 ComputePBRLight(");
+    replace ("vec3 diffuse = (vec3(1.0) - F) * (1.0 - metallic);",
+             "vec3 diffuse = lwe_Diffuse(F, metallic);");
+    replace ("return baseReflectance + ((vec3(1.0) - baseReflectance) * pow(max(1.0 - lightTheta, 0.001000000047497451305389404296875), 5.0));",
+             "float x = max(1.0 - lightTheta, 0.001);\n    float x2 = x * x;\n"
+             "    return fma(vec3(1.0) - baseReflectance, vec3(x * (x2 * x2)), baseReflectance);");
     replace ("((diffuse * albedo) / vec3(3.1415927410125732421875)) + specular",
              "fma(diffuse * albedo, vec3(0.31830987334251404), specular)");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n"

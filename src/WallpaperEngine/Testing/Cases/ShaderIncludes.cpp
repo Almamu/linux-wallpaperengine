@@ -369,8 +369,12 @@ TEST_CASE ("legacy image lighting preserves point light and skinning order", "[.
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(-compressedNormal.y"));
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("fma(NH * NH, fma(rSqr, rSqr, -1.0), 1.0)"));
 
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("vec3 diffuse = lwe_Diffuse(F, metallic);"));
+    CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("vec3(x * (x2 * x2))"));
+
     combos["LIGHTING"] = 0;
     const auto unlit = translate ();
+    CHECK (unlit.second.find ("lwe_Diffuse") == std::string::npos);
     CHECK (unlit.first.find ("lwe_SkinRows") == std::string::npos);
     CHECK (unlit.second.find ("// Legacy arithmetic genericimage2") == std::string::npos);
 }
