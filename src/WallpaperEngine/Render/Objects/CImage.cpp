@@ -49,6 +49,19 @@ const glm::vec4 neutralCompositeColor (1.0f);
 const glm::mat3 identityNormal (1.0f);
 constexpr float imageQuadInset = 0.15f;
 
+bool isLegacyLitImage (const CPass& pass) {
+    const auto& data = pass.getPass ();
+    if (data.shader != "genericimage2") return false;
+    const auto lighting = data.combos.find ("LIGHTING");
+    return lighting != data.combos.end () && lighting->second != 0;
+}
+
+void bindLegacyImageLights (CPass& pass, const Render::Wallpapers::CScene& scene) {
+    const auto& lights = scene.getLights ();
+    pass.addUniform ("g_LightsPosition", lights.legacyImagePositions.data (), 4);
+    pass.addUniform ("g_LightsColorPremultiplied", lights.legacyImageColors.data (), 3);
+}
+
 glm::mat4 compositionCanvasTransform (const Render::Wallpapers::CScene& scene, glm::vec2 parallax) {
     return glm::scale (glm::translate (glm::mat4 (1.0f),
         { -scene.getWidth () * 0.5f + parallax.x, scene.getHeight () * 0.5f + parallax.y, 0.0f }),
@@ -1102,6 +1115,9 @@ CImage::PuppetSample CImage::evaluatePuppet (const glm::vec2& size, const glm::v
     // A later script property write must not retroactively transform that cached pose.
     for (auto& bone : this->m_puppetPublishedSceneBones) bone = physics.model * bone;
     this->m_puppetSkinBones = std::move (pose.skinBones);
+    // The pass retains a pointer to the fixed-size palette allocated at setup.
+    for (size_t i = 0; i < m_puppetLightingBones.size (); ++i)
+	m_puppetLightingBones[i] = glm::mat4x3 (m_puppetSkinBones[i]);
 
     return { std::move (pose), physics.model };
 }
@@ -1509,16 +1525,35 @@ void CImage::setupPuppetRangeGeometryCallback (
     // same padding compensation the copy texcoords get; FBO content always spans the full range
     const GLuint texCoordBuffer = samplesSourceTexture ? this->m_puppetTexCoordFirstPass : this->m_puppetTexCoord;
 
+    const bool skin = pass == m_prelightingPass && !m_puppetLightingBones.empty ();
     pass->setGeometryCallback (
-	[this, pass, texCoordBuffer] () {
+	[this, pass, texCoordBuffer, skin] () {
 	    const GLint position = glGetAttribLocation (pass->getProgramID (), "a_Position");
 	    const GLint positionC1 = glGetAttribLocation (pass->getProgramID (), "a_PositionC1");
 	    const GLint texCoord = glGetAttribLocation (pass->getProgramID (), "a_TexCoord");
 
 	    if (position >= 0) {
 		glEnableVertexAttribArray (position);
-		glBindBuffer (GL_ARRAY_BUFFER, this->m_puppetSpacePosition);
-		glVertexAttribPointer (position, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+		if (skin) {
+		    // Rasterize the rest mesh into the image. The vertex shader uses
+		    // the current pose for world-space light vectors and the tangent basis.
+		    const auto& body = m_image.model->puppetMesh->submeshes.front ();
+		    glBindBuffer (GL_ARRAY_BUFFER, m_puppetPrelightingPosition);
+		    glVertexAttribPointer (position, 3, GL_FLOAT, GL_FALSE, body.strideBytes, nullptr);
+		    const GLint indices = glGetAttribLocation (pass->getProgramID (), "a_BlendIndices");
+		    const GLint weights = glGetAttribLocation (pass->getProgramID (), "a_BlendWeights");
+		    if (indices >= 0 && weights >= 0) {
+			glEnableVertexAttribArray (indices);
+			glVertexAttribIPointer (indices, 4, GL_UNSIGNED_INT, body.strideBytes,
+			    reinterpret_cast<const void*> (body.blendIndicesOffset));
+			glEnableVertexAttribArray (weights);
+			glVertexAttribPointer (weights, 4, GL_FLOAT, GL_FALSE, body.strideBytes,
+			    reinterpret_cast<const void*> (body.blendWeightsOffset));
+		    }
+		} else {
+		    glBindBuffer (GL_ARRAY_BUFFER, this->m_puppetSpacePosition);
+		    glVertexAttribPointer (position, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+		}
 	    }
 	    if (positionC1 >= 0 && this->m_puppetPrelightingPosition != GL_NONE) {
 		glEnableVertexAttribArray (positionC1);
@@ -1569,7 +1604,13 @@ void CImage::setupPuppetRangeGeometryCallback (
 		glEnable (GL_CULL_FACE);
 	    }
 	},
-	[pass] () {
+	[pass, skin] () {
+	    if (skin) {
+		for (const auto* name : { "a_BlendIndices", "a_BlendWeights" }) {
+		    const GLint attr = glGetAttribLocation (pass->getProgramID (), name);
+		    if (attr >= 0) glDisableVertexAttribArray (attr);
+		}
+	    }
 	    const GLint color = glGetAttribLocation (pass->getProgramID (), "a_Color");
 	    if (color >= 0) glDisableVertexAttribArray (color);
 	    const GLint position = glGetAttribLocation (pass->getProgramID (), "a_Position");
@@ -2382,6 +2423,36 @@ void CImage::setup () {
 	if (selfDependency) this->m_selfDependencyPresentation = this->m_passes.back ();
     }
 
+    // Keep GPU skinning in the offscreen prelight. A dedicated presentation
+    // remains active even if every authored effect is disabled.
+    if (m_prelightingPass != nullptr && m_prelightingPass->getPass ().shader == "genericimage2"
+	&& m_passes.size () > 1 && m_retainedEffectPresentation == nullptr && m_hasPuppetMesh
+	&& !m_puppetBlendIndices.empty () && !m_puppetSkinBones.empty ()
+	&& !scene.camera.projection.isPerspective && !m_image.perspective->value->getBool ()) {
+	const auto& body = m_image.model->puppetMesh->submeshes.front ();
+	if (body.morphTargets.empty ()) {
+	    const auto boneCount = m_puppetSkinBones.size ();
+	    // Each affine bone can consume four uniform slots. Leave room for
+	    // the other vertex uniforms before selecting the skinned shader.
+	    constexpr GLint componentsPerBone = 16;
+	    constexpr GLint reservedComponents = 16 * 16;
+	    GLint maxComponents = 0;
+	    glGetIntegerv (GL_MAX_VERTEX_UNIFORM_COMPONENTS, &maxComponents);
+	    if (maxComponents >= reservedComponents
+		&& boneCount <= static_cast<size_t> ((maxComponents - reservedComponents) / componentsPerBone)
+		&& std::ranges::all_of (m_puppetBlendIndices, [boneCount] (uint32_t index) { return index < boneCount; })) {
+		m_prelightingPass->setRuntimeCombos ({
+		    { "SKINNING", 1 }, { "BONECOUNT", static_cast<int> (boneCount) }
+		});
+		m_puppetLightingBones.assign (m_puppetSkinBones.begin (), m_puppetSkinBones.end ());
+		m_prelightingPass->addUniform ("g_Bones", m_puppetLightingBones.data (), static_cast<int> (boneCount));
+		glGenBuffers (1, &m_puppetPrelightingPosition);
+		glBindBuffer (GL_ARRAY_BUFFER, m_puppetPrelightingPosition);
+		glBufferData (GL_ARRAY_BUFFER, body.vertices.size () * sizeof (GLfloat), body.vertices.data (), GL_STATIC_DRAW);
+	    }
+	}
+    }
+
     CRenderable::setup ();
     this->setupDirectColorBlend ();
 
@@ -2633,6 +2704,7 @@ void CImage::setupPasses () {
 	if (pass == m_prelightingPass && m_puppetPrelightingPosition != GL_NONE) {
 	    projection = &m_puppetPrelightingProjection;
 	    inverseProjection = &m_puppetPrelightingProjectionInverse;
+	    if (!m_puppetLightingBones.empty ()) bindLegacyImageLights (*pass, getScene ());
 	    setupPuppetGeometryCallback (pass, m_puppetAlbedoFBO == nullptr);
 	}
 	pass->setViewProjectionMatrix (pass == this->m_prelightingPass
@@ -2777,7 +2849,10 @@ void CImage::updateFinalPassVisibility (const bool force) {
 	projection = &this->m_modelViewProjectionPass;
 	inverseProjection = &this->m_modelViewProjectionPassInverse;
     } else {
-	pass->setPosition (this->getSceneSpacePosition ());
+	const bool litQuad = route.samplesSourceTexture && !m_hasPuppetMesh
+	    && isLegacyLitImage (*pass) && usesCanvasProjection ();
+	if (litQuad) bindLegacyImageLights (*pass, getScene ());
+	pass->setPosition (litQuad ? m_effectSpacePosition : this->getSceneSpacePosition ());
 	projection = &this->m_modelViewProjectionScreen;
 	inverseProjection = &this->m_modelViewProjectionScreenInverse;
 	// Lit image shaders consume model/view matrices separately from the MVP.
@@ -3435,6 +3510,11 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
 	m_puppetPrelightingProjection = glm::scale (
 	    glm::translate (m_modelViewProjectionCopy, glm::vec3 (size * 0.5f, 0.0f)), glm::vec3 (1, -1, 1)
 	);
+	if (!m_puppetLightingBones.empty ()) {
+	    // Skinning uses centered bind positions with a +/-1000 depth range.
+	    m_puppetPrelightingProjection[2][2] = 0.001f;
+	    m_puppetPrelightingProjection[3] = glm::vec4 (0.0f, 0.0f, 0.0f, 1.0f);
+	}
 	m_puppetPrelightingProjectionInverse = glm::inverse (m_puppetPrelightingProjection);
     }
 }
@@ -3688,6 +3768,22 @@ void CImage::updateScreenSpacePosition (const ResolvedTransform& transform) {
             ? glm::ortho (m_pos.x, m_pos.z, m_pos.w, m_pos.y, -1.0f, 1.0f)
             : this->m_modelViewProjectionScreen;
         this->m_modelViewProjectionCopyInverse = glm::inverse (this->m_modelViewProjectionCopy);
+    }
+    const bool litQuad = !m_hasPuppetMesh && m_finalPassDrawsToScene && m_finalPassRouting
+	&& m_finalPassRouting->samplesSourceTexture && isLegacyLitImage (*m_finalPassRouting->pass)
+	&& usesCanvasProjection ();
+    if (litQuad || !m_puppetLightingBones.empty ()) {
+	// Light vectors are measured before the per-layer camera offset. The
+	// normal basis also needs the original scale, even on flat quads.
+	const auto world = glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f)) * resolveLayerModelMatrix ();
+	if (litQuad) m_sceneModelMatrix = world;
+	else m_prelightingModelMatrix = world;
+	m_sceneNormalModelMatrix = Render::Utils::calculateNormalModelMatrix (world);
+	m_sceneViewProjectionMatrix = camera.getProjection ()
+	    * glm::translate (camera.getLookAt (), glm::vec3 (resolveParallaxOffset (), 0.0f));
+	// Center the canvas after parallax to keep native subpixel rounding.
+	m_sceneViewProjectionMatrix = glm::translate (m_sceneViewProjectionMatrix,
+	    glm::vec3 (-scene.getWidth () * 0.5f, scene.getHeight () * 0.5f, 0.0f));
     }
     // Rope vertices compensate against the completed draw model; setup still samples
     // without stepping, and each render update evaluates the puppet exactly once.

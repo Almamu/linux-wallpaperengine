@@ -89,6 +89,26 @@ TEST_CASE ("Legacy point lights retain positions and clear unused slots", "[ligh
     }
 }
 
+TEST_CASE ("Legacy image point lights retain authored canvas offsets and packed radiance", "[lighting]") {
+    CScene::SceneLights lights;
+    lights.resetLegacyImagePointLights ();
+    lights.setLegacyImagePointLight (3, glm::vec3 (4, 5, 6), glm::vec4 (1, 2, 3, 2));
+    // Captured PBR radiance differs by one ULP in red and green if
+    // the two radius factors are applied separately.
+    lights.setLegacyImagePointLight (0, glm::vec3 (1, 2, 3), glm::vec4 (0.84020627f, 0.55684668f, 0, 1226.37f));
+
+    CHECK (lights.legacyImagePositions[0] == glm::vec3 (1, -2, 3));
+    CHECK (lights.legacyImagePositions[1] == glm::vec3 (0, 100, 0));
+    CHECK (lights.legacyImagePositions[3] == glm::vec3 (4, -5, 6));
+    CHECK (lights.legacyImageColors[0] == glm::vec4 (1263656.25f, 837488.125f, 0, 4));
+    CHECK (lights.legacyImageColors[1] == glm::vec4 (0, 0, 0, 8));
+    CHECK (lights.legacyImageColors[2] == glm::vec4 (0, 0, 0, 12));
+
+    lights.resetLegacyImagePointLights ();
+    for (const auto& position : lights.legacyImagePositions) CHECK (position == glm::vec3 (0, 100, 0));
+    for (const auto& color : lights.legacyImageColors) CHECK (color == glm::vec4 (0));
+}
+
 TEST_CASE ("Light type IDs match Wallpaper Engine") {
     CHECK (LightData::Type_Point == 0);
     CHECK (LightData::Type_Spot == 1);

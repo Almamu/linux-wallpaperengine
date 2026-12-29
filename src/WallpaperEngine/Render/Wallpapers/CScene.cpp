@@ -46,6 +46,16 @@ using namespace WallpaperEngine::Render::Wallpapers;
 
 namespace {
 
+constexpr glm::vec3 legacyPointLightDefaultPosition (0.0f, 100.0f, 0.0f);
+
+void packLegacyPointLightColor (std::array<glm::vec4, 3>& colors, const int slot, const glm::vec3& radiance) {
+    if (slot < 3) {
+	colors[slot] = glm::vec4 (radiance, colors[slot].w);
+    } else {
+	for (int channel = 0; channel < 3; ++channel) colors[channel].w = radiance[channel];
+    }
+}
+
 bool materialUsesDepth (const Material* material) {
     return material && std::ranges::any_of (material->passes, [] (const auto& pass) {
         return pass->depthtest == DepthtestMode_Enabled || pass->depthwrite == DepthwriteMode_Enabled;
@@ -1046,6 +1056,8 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     this->m_previousSceneDeltaTime = this->m_sceneDeltaTime;
     this->m_sceneDeltaTime = calculateSceneDeltaTime (currentTime, this->m_previousSceneTime);
     this->m_previousSceneTime = currentTime;
+    // Legacy image shaders sample point lights at the preceding scene time.
+    if (this->m_sceneFrame > 1) this->updateLegacyImagePointLights ();
     this->m_sceneElapsedTime += this->m_sceneDeltaTime;
     // Native scene time resets after its float projection exceeds five days.
     // Local animation anchors keep the stable elapsed clock above.
@@ -1177,6 +1189,8 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 
     // Render light-space depth before any material pass samples _rt_shadowAtlas.
     this->updateLightState ();
+    // The first draw has no preceding scene tick to sample.
+    if (this->m_sceneFrame == 1) this->updateLegacyImagePointLights ();
     this->renderShadowAtlas ();
 
     // update every cached texture instead of walking image objects: textures that
@@ -2312,24 +2326,48 @@ void CScene::updateLightState () {
     lights.updateLegacyPointLights ();
 }
 
+void CScene::updateLegacyImagePointLights () {
+    auto& lights = this->m_lights;
+    if (!this->getCamera ().isOrthogonal ()) return;
+    lights.resetLegacyImagePointLights ();
+    if (lights.pointCount == 0) return;
+    for (const auto* light : this->m_lightObjects) {
+	const auto& data = light->getLight ();
+	if (data.type != LightData::Type_Point) continue;
+	const auto authored = this->m_authoredLightSlots.find (light->getId ());
+	if (authored == this->m_authoredLightSlots.end () || authored->second >= 4) continue;
+	lights.setLegacyImagePointLight (
+	    authored->second, glm::vec3 (light->resolveWorldMatrix ()[3]),
+	    glm::vec4 (light->getPremultipliedColor (), data.radius->value->getFloat ())
+	);
+    }
+}
+
+void CScene::SceneLights::resetLegacyImagePointLights () {
+    this->legacyImagePositions.fill (legacyPointLightDefaultPosition);
+    this->legacyImageColors.fill (glm::vec4 (0.0f));
+}
+
+void CScene::SceneLights::setLegacyImagePointLight (
+    const int slot, const glm::vec3& authoredPosition, const glm::vec4& color
+) {
+    this->legacyImagePositions[slot] = authoredPosition * glm::vec3 (1.0f, -1.0f, 1.0f);
+    // Image PBR squares radius first. The older model path below rounds
+    // after each multiplication instead.
+    packLegacyPointLightColor (this->legacyImageColors, slot, glm::vec3 (color) * (color.w * color.w));
+}
+
 void CScene::SceneLights::updateLegacyPointLights () {
     // Legacy shaders still evaluate direction and attenuation for empty slots.
     // Match the native reset values before filling the assigned lights.
-    this->legacyPositions.fill (glm::vec3 (0.0f, 100.0f, 0.0f));
+    this->legacyPositions.fill (legacyPointLightDefaultPosition);
     this->legacyColors.fill (glm::vec4 (0.0f, 0.0f, 0.0f, 1.0f));
     this->legacyPremultipliedColors.fill (glm::vec4 (0.0f));
     for (int index = 0; index < std::min (this->pointCount, 4); ++index) {
 	this->legacyPositions[index] = glm::vec3 (this->pointOrigins[index]);
 	this->legacyColors[index] = this->pointColors[index];
 	const auto& color = this->pointColors[index];
-	const glm::vec3 radiance = glm::vec3 (color) * color.w * color.w;
-	if (index < 3) {
-	    this->legacyPremultipliedColors[index] = glm::vec4 (radiance, 0.0f);
-	} else {
-	    for (int channel = 0; channel < 3; ++channel) {
-		this->legacyPremultipliedColors[channel].w = radiance[channel];
-	    }
-	}
+	packLegacyPointLightColor (this->legacyPremultipliedColors, index, glm::vec3 (color) * color.w * color.w);
     }
 }
 

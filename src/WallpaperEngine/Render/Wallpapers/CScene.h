@@ -266,6 +266,11 @@ public:
 	/** Four PBR light colors packed into three vec4s; the fourth RGB occupies w. */
 	std::array<glm::vec4, 3> legacyPremultipliedColors = {};
 	void updateLegacyPointLights ();
+	/** Orthographic image lighting in authored canvas coordinates with Y up. */
+	std::array<glm::vec3, 4> legacyImagePositions = {};
+	std::array<glm::vec4, 3> legacyImageColors = {};
+	void resetLegacyImagePointLights ();
+	void setLegacyImagePointLight (int slot, const glm::vec3& authoredPosition, const glm::vec4& color);
 	/** Native compact projection and 2x3 atlas block data, indexed like point arrays. */
 	std::vector<glm::vec4> pointShadowProjections = {};
 	std::vector<glm::vec4> pointShadowTransforms = {};
@@ -362,6 +367,7 @@ private:
     void addObjectToRenderOrder (const Object& object);
     void updateShadowAtlasLayout ();
     void updateLightState ();
+    void updateLegacyImagePointLights ();
     void renderShadowAtlas ();
     void registerFogScripts ();
     void updateFogState ();

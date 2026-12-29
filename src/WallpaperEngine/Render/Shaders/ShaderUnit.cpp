@@ -268,9 +268,14 @@ void ShaderUnit::preprocess () {
     const bool perspectiveImage = perspectiveModel && m_file == "fug_genericimage_1"
         && shaderSourceHash (m_content) == 0x0b7824a81ad92408ULL
         && shaderSourceHash (m_includes) == 0x6fb3caddca32ba29ULL;
-    if (projectedParticle || perspectiveImage || (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/waterwaves")) {
+    const bool projectedEffect = m_type == GLSLContext::UnitType_Vertex
+        && (m_file == "effects/waterwaves"
+            || ((m_file == "effects/waterflow" || m_file == "effects/opacity")
+                && shaderSourceHash (m_content) == 0x24caa8c0d0f6ab03ULL)
+            || (m_file == "effects/waterripple" && shaderSourceHash (m_content) == 0xef5fcf0575faf9bcULL));
+    if (projectedParticle || perspectiveImage || projectedEffect) {
         // Native DP4 accumulates X before Y. A column sum can move a rotated
-        // wave quad or an expanded particle corner across a subpixel boundary.
+        // effect quad or an expanded particle corner across a subpixel boundary.
         const std::string position = projectedParticle ? "position" : "a_Position";
         const std::string clip = "gl_Position = mul(vec4(" + position + ", 1.0), g_ModelViewProjectionMatrix);";
         if (const auto pos = m_preprocessed.find (clip); pos != std::string::npos)
@@ -2765,7 +2770,9 @@ const std::string& ShaderUnit::compile () {
     // Legacy workshop effects share names with newer and customized shaders.
     // Only the measured revisions use the fused driver translations.
     if ((m_type == GLSLContext::UnitType_Fragment
-         && ((m_file == "effects/waterflow" && shaderSourceHash (m_content) == 0x4d09e108d021cb27ULL)
+         && ((m_file == "effects/waterflow"
+                 && (shaderSourceHash (m_content) == 0x4d09e108d021cb27ULL
+                     || shaderSourceHash (m_content) == 0x6a1657864799ba20ULL))
              || (m_file == "effects/waterripple"
                  && (shaderSourceHash (m_content) == 0x122eeac400270174ULL
                      || shaderSourceHash (m_content) == 0xeeca18996ac33888ULL))

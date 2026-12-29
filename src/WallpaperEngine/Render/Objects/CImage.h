@@ -263,6 +263,7 @@ private:
     /** Sampled scene-space API snapshots before each owner's own group solve. */
     std::vector<glm::mat4> m_puppetPublishedSceneBones;
     std::vector<glm::mat4> m_puppetSkinBones = {};
+    std::vector<glm::mat4x3> m_puppetLightingBones = {};
     std::vector<GLfloat> m_puppetPositions = {};
     std::vector<WallpaperEngine::Data::Model::MdlActiveAnimation> m_puppetActiveLayers = {};
     std::unordered_map<int, PuppetLayerPlayback> m_puppetLayerPlayback = {};
