@@ -116,7 +116,7 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
             "cullmode": "nocull", "depthtest": depth, "depthwrite": depth}]})
     if effect:
         shader = "identity" if check_source_size else "passthrough"
-        if effect in ("water_edges", "water_clock", "water_clock_override"):
+        if effect in ("water_edges", "water_clock", "water_clock_override", "waves", "sway", "custom_waves", "blended_waves"):
             shader = "effects/waterripple"
             (root / "shaders/effects").mkdir()
             vertex = VERTEX
@@ -149,8 +149,16 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
                     vertex = vertex.replace("vec4 v_TexCoordRipple;", "float g_AnimationSpeed2 = g_AnimationSpeed; vec4 v_TexCoordRipple;")
                     vertex = vertex.replace("g_AnimationSpeed + scroll;", "g_AnimationSpeed2 + scroll;")
                     fragment = fragment.replace("v_TexCoord, 0.0", "v_TexCoord, 1.0")
-            (root / "shaders/effects/waterripple.vert").write_text(vertex)
-            (root / "shaders/effects/waterripple.frag").write_text(fragment)
+            if effect in ("waves", "custom_waves", "blended_waves"):
+                shader = "effects/waterwaves"
+                if effect != "custom_waves":
+                    fragment = 'uniform float g_Perspective; // {"material":"perspective","default":0}\n' + fragment
+            elif effect == "sway":
+                shader = "effects/foliagesway"
+                fragment = ('uniform vec2 g_Friction; // {"material":"friction","default":"1 1"}\n'
+                            'uniform float g_Strength; // {"material":"strengthuv","default":1}\n' + fragment)
+            (root / f"shaders/{shader}.vert").write_text(vertex)
+            (root / f"shaders/{shader}.frag").write_text(fragment)
         else:
             (root / "shaders/identity.vert").write_text(VERTEX)
             (root / "shaders/identity.frag").write_text(
@@ -167,7 +175,7 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
             write_json(root / f"effects/{name}/effect.json", {"passes": [effect_pass]})
             write_json(root / f"materials/{name}.json", {"passes": [{
                 "shader": shader, "combos": {"TRANSFORM": 1},
-                "blending": "normal", "cullmode": "nocull",
+                "blending": "additive" if effect == "blended_waves" else "normal", "cullmode": "nocull",
                 "depthtest": "disabled", "depthwrite": "disabled"}]})
 
     if particle_child_depth is not None:
@@ -282,11 +290,15 @@ def run(engine, root):
     water = {"id": 10, "name": "water", "image": "models/util/composelayer.json", "origin": "32 20 0",
              "size": "16 16", "scale": "3 1 1", "copybackground": True,
              "effects": [{"id": 11, "file": "effects/identity/effect.json"}]}
-    image, _ = render(engine, root / "childless-water", "stretch",
-                      [water], {}, effect="water_edges")
-    scan = [image.getpixel((x, 90))[0] for x in range(40, 280)]
-    check("childless ripple retains foreground bands at scene pixels",
-          (set(scan), sum(a != b for a, b in zip(scan, scan[1:]))), ({0, 255}, 23))
+    for effect in ("water_edges", "waves", "sway", "custom_waves", "blended_waves"):
+        name = "childless-water" if effect == "water_edges" else f"childless-{effect}"
+        image, _ = render(engine, root / name, "stretch", [water], {}, effect=effect)
+        scan = [image.getpixel((x, 90))[0] for x in range(40, 280)]
+        if effect in ("custom_waves", "blended_waves"):
+            check(f"{effect} keeps the filtered local target", len(set(scan)) > 2, True)
+        else:
+            check(f"{effect} retains foreground bands at scene pixels",
+                  (set(scan), sum(a != b for a, b in zip(scan, scan[1:]))), ({0, 255}, 23))
 
     # At 431999.5 seconds the recovered DXBC speed-square product has bit 0
     # set in 12484.7861328125; the left-associated product rounds one ULP lower.

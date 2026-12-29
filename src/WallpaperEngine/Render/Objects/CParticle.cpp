@@ -9,6 +9,7 @@
 #include "WallpaperEngine/Data/Parsers/ObjectParser.h"
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Maths.h"
+#include "WallpaperEngine/Render/Utils/CanvasProjection.h"
 #include "WallpaperEngine/Render/Utils/NoiseUtils.h"
 #include "WallpaperEngine/Render/Utils/Rotation.h"
 
@@ -4745,10 +4746,19 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     if (sceneCanvas && (!worldSpace || canvasRope)) {
 	const bool restingCanvas = !m_useRopeRenderer && glm::mat3 (view) == glm::mat3 (1.0f)
 	    && glm::vec2 (m_viewProjectionMatrix[3]) == glm::vec2 (0.0f);
-	const auto canvas = restingCanvas
-	    ? calculateParticleCanvasProjection (m_viewProjectionMatrix, { width, height },
-		  camera.getViewportScale () * glm::max (camera.getZoom (), 0.0001f), parallax)
-	    : camera.getProjection () * glm::translate (view, glm::vec3 (parallax, 0.0f)) * centeredCanvas;
+	const auto& state = getScene ().getState ();
+	glm::mat4 canvas;
+	if (restingCanvas && camera.getZoom () == 1.0f && parallax == glm::vec2 (0.0f)
+	    && camera.getViewportScale () != glm::vec2 (1.0f)
+	    && state.getTextureUVsScaling () == Render::WallpaperState::TextureUVsScaling::ZoomFillUVs) {
+	    canvas = fillCanvasProjection (m_viewProjectionMatrix, { width, height },
+	        { state.getViewportWidth (), state.getViewportHeight () });
+	} else if (restingCanvas) {
+	    canvas = calculateParticleCanvasProjection (m_viewProjectionMatrix, { width, height },
+	        camera.getViewportScale () * glm::max (camera.getZoom (), 0.0001f), parallax);
+	} else {
+	    canvas = camera.getProjection () * glm::translate (view, glm::vec3 (parallax, 0.0f)) * centeredCanvas;
+	}
 	m_mvpMatrix = canvas * emitter;
     } else if (!is3D && !worldSpace) {
 	m_mvpMatrix = m_viewProjectionMatrix * m_worldModelMatrix * emitter;

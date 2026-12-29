@@ -666,6 +666,24 @@ void preserveFlareArithmetic (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// The two phase offsets share a speed square, but only the second rounds the time product first.
+void preserveRippleScroll (std::string& source) {
+    const auto at = source.find ("vec2 scroll = ((rotateVec2(param, param_1) * g_ScrollSpeed) * g_ScrollSpeed) * g_Time;");
+    const auto end = source.find ("v_TexCoordRipple *= vec4(g_Scale);", at);
+    if (end == std::string::npos) return;
+    source.replace (at, end - at, R"(
+#ifdef GL_ARB_gpu_shader5
+    precise float speed = g_AnimationSpeed * g_AnimationSpeed;
+    precise vec2 scroll = rotateVec2(param, param_1) * (g_ScrollSpeed * g_ScrollSpeed);
+    precise vec2 first = fma(vec2(speed), vec2(g_Time), v_TexCoord.xy);
+    precise vec2 second = fma(v_TexCoord.xy, vec2(1.333), vec2(-speed * g_Time));
+    precise vec4 phase = fma(scroll.xyxy, vec4(g_Time), vec4(first, second));
+    v_TexCoordRipple = phase;
+#else
+    )" + source.substr (at, end - at) + "\n#endif\n");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 void preserveRippleArithmetic (std::string& source, bool stockMask) {
     // The masked variant rounds the displacement before applying the mask.
     constexpr std::string_view ripple =
@@ -1083,6 +1101,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
             preserveFlareArithmetic (driverFragment);
         }
         auto driverVertex = vertexCompiler.compile ();
+        if (vertex.find ("// Legacy arithmetic effects/waterripple\n") != std::string::npos) {
+            preserveRippleScroll (driverVertex);
+        }
         if (vertex.find ("// Legacy arithmetic effects/shine_cast\n") != std::string::npos) {
             preserveShineDirection (driverVertex);
         }

@@ -31,6 +31,7 @@
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Render/CTexture.h"
 #include "WallpaperEngine/Render/CompositionScratch.h"
+#include "WallpaperEngine/Render/Utils/CanvasProjection.h"
 #include "WallpaperEngine/Render/Utils/NormalMatrix.h"
 #include "WallpaperEngine/Scripting/ScriptEngine.h"
 
@@ -2176,22 +2177,34 @@ void CImage::setup () {
         && dynamic_cast<const CTexture*> (this->m_texture.get ()) != nullptr && !this->m_texture->isAnimated ()
         && std::ranges::find (dependencies, this->m_image.id) != dependencies.end ();
     const bool dynamicEffects = !m_passVisibility.empty () && m_passes.size () > 1;
-    // A childless composition copies its background at layer resolution, then
-    // evaluates the terminal ripple on the scene quad. An extra local color
-    // pass changes the normal-map derivatives and filters the displaced image.
+    // Childless water layers copy the background at layer resolution, then
+    // apply the final displacement on the scene quad. A second local draw
+    // filters the displaced image again. Keep vertex deformations local.
     const auto localTextures = [] (const TextureMap& textures) {
         return std::ranges::none_of (textures, [] (const auto& entry) {
             return entry.second.starts_with ("_rt_") || entry.second.starts_with ("_alias_");
         });
     };
     const auto* terminal = m_passes.empty () ? nullptr : m_passes.back ();
+    const auto terminalDisplacement = [&] {
+        const auto& pass = terminal->getPass ();
+        if (pass.shader == "effects/waterripple") return m_passes.size () == 2;
+        if (pass.blending != BlendingMode_Normal || pass.depthtest != DepthtestMode_Disabled
+            || pass.depthwrite != DepthwriteMode_Disabled || pass.cullmode != CullingMode_Disable) return false;
+        const auto& shader = *terminal->getShader ();
+        if (pass.shader == "effects/waterwaves") return shader.findParameter ("perspective").fragment != nullptr;
+        return pass.shader == "effects/foliagesway" && !fragmentComboEnabled (*terminal, "MODE")
+            && shader.findParameter ("friction").fragment && shader.findParameter ("strengthuv").fragment;
+    };
     const bool directWater = isCompositionLayer () && !m_compositionFBO && m_image.copyBackground
         && !m_image.parent && !scene.camera.projection.isPerspective && !getScene ().isHdr ()
         && !m_image.perspective->value->getBool () && !m_hasPuppetMesh && !dynamicEffects
         && !m_image.ledSource->value->getBool () && dependencies.empty () && m_swapCommands.empty ()
-        && m_passes.size () == 2 && m_passes.front ()->getPass ().shader == "composelayer"
-        && terminal->getPass ().shader == "effects/waterripple" && !terminal->getOverride ().shaderOverride
-        && !terminal->getTarget () && terminal->getBinds ().empty ()
+        && m_passes.size () >= 2 && m_passes.front ()->getPass ().shader == "composelayer"
+        && !terminal->getOverride ().shaderOverride && terminalDisplacement ()
+        && m_copyPasses.empty () && std::ranges::none_of (m_passes, [] (const auto* pass) {
+            return pass->getTarget ().has_value () || !pass->getBinds ().empty ();
+        })
         && terminal->getPass ().usertextures.empty () && terminal->getOverride ().usertextures.empty ()
         && localTextures (terminal->getPass ().textures) && localTextures (terminal->getOverride ().textures)
         && localTextures (terminal->getShader ()->getVertex ().getTextures ())
@@ -3241,9 +3254,6 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     const bool sceneQuad = m_finalPassDrawsToScene && m_texcoordScene != GL_NONE
         && m_finalPassRouting->sceneTexcoord == m_texcoordScene;
     const bool composition = m_image.model->passthrough && isCompositionLayer ();
-    uploadIfChanged (m_sceneSpacePosition,
-        (sceneQuad || composition) ? sceneQuadTriangles (sceneSpacePosition) : sceneSpacePosition,
-        m_cachedSceneSpacePosition);
     const glm::vec2 half = size * 0.5f;
     const std::array<GLfloat, 18> effectSpacePosition = {
 	-half.x, -half.y, 0, -half.x, half.y, 0, half.x, -half.y, 0,
@@ -3254,12 +3264,17 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     uploadIfChanged (m_effectSpacePosition,
         (sceneQuad || solidEffect) ? sceneQuadTriangles (effectSpacePosition) : effectSpacePosition,
         m_cachedEffectSpacePosition);
+    const bool localWater = composition && !m_compositionFBO && m_retainedEffectPresentation && usesCanvasProjection ();
+    const auto& scenePositions = localWater ? effectSpacePosition : sceneSpacePosition;
+    uploadIfChanged (m_sceneSpacePosition,
+        (sceneQuad || composition) ? sceneQuadTriangles (scenePositions) : scenePositions, m_cachedSceneSpacePosition);
     // Scroll samples the cropped source via a separate copy. Use the scene
     // diagonal there too, or filtering a padded texture can change a texel.
     const bool scrollCopy = sceneQuad && !m_finalPassRouting->samplesSourceTexture
         && m_finalPassRouting->pass->getPass ().shader == "effects/scroll";
     const bool copyQuad = composition || scrollCopy;
-    uploadIfChanged (m_copySpacePosition, copyQuad ? sceneQuadTriangles (copySpacePosition) : copySpacePosition,
+    const auto& copyPositions = localWater ? effectSpacePosition : copySpacePosition;
+    uploadIfChanged (m_copySpacePosition, copyQuad ? sceneQuadTriangles (copyPositions) : copyPositions,
         m_cachedCopySpacePosition);
     uploadIfChanged (m_texcoordCopy, copyQuad ? sceneQuadTriangles (texcoordCopy) : texcoordCopy,
         m_cachedTexcoordCopy);
@@ -3344,6 +3359,29 @@ void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
         m_effectSceneProjection[3] = projectEffectOrigin (
             screen, { getScene ().getWidth (), getScene ().getHeight () }, transform.origin
         );
+    }
+    if (m_image.model->passthrough && isCompositionLayer () && !m_compositionFBO
+        && m_retainedEffectPresentation && usesCanvasProjection ()) {
+        // The background copy projects layer-local corners. Stock crops the canvas
+        // before projecting its origin, so the basis and translation round separately.
+        const auto& scene = getScene ();
+        const auto& camera = scene.getCamera ();
+        const auto& state = scene.getState ();
+        m_modelViewProjectionCopy = m_effectSceneProjection;
+        if (state.getTextureUVsScaling () == Render::WallpaperState::TextureUVsScaling::ZoomFillUVs
+            && camera.getZoom () == 1.0f && glm::mat3 (camera.getLookAt ()) == glm::mat3 (1.0f)
+            && glm::vec2 (m_modelViewProjectionScreen[3]) == glm::vec2 (0.0f)
+            && glm::mat3 (m_sceneModelMatrix) == glm::mat3 (1.0f)) {
+            const auto canvas = Render::Utils::fillCanvasProjection (
+                m_sceneViewProjectionMatrix, { scene.getWidth (), scene.getHeight () },
+                { state.getViewportWidth (), state.getViewportHeight () }
+            );
+            const auto centered = glm::translate (canvas, { transform.origin.x, -transform.origin.y, transform.origin.z });
+            m_modelViewProjectionCopy = glm::scale (centered, { transform.scale.x, -transform.scale.y, 1.0f });
+        }
+        m_modelViewProjectionCopyInverse = glm::inverse (m_modelViewProjectionCopy);
+        m_modelViewProjectionScreen = m_modelViewProjectionCopy;
+        m_modelViewProjectionScreenInverse = m_modelViewProjectionCopyInverse;
     }
     this->m_effectSceneProjectionInverse = glm::inverse (this->m_effectSceneProjection);
     this->m_framebufferReadProjection = glm::scale (

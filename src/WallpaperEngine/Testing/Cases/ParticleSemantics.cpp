@@ -1,6 +1,7 @@
 #include "WallpaperEngine/Data/Model/DynamicValue.h"
 #include "WallpaperEngine/Maths.h"
 #include "WallpaperEngine/Render/Objects/CParticle.h"
+#include "WallpaperEngine/Render/Utils/CanvasProjection.h"
 
 #ifdef CHECK
 #undef CHECK
@@ -254,6 +255,23 @@ TEST_CASE ("particle canvas projects parallax before the emitter origin", "[part
         const auto previous = glm::translate (centered, glm::vec3 (-extent.x / 2, extent.y / 2, 0.0f));
         CHECK (calculateParticleCanvasProjection (centered, extent, glm::vec2 (1), glm::vec2 (0)) == previous);
     }
+}
+
+TEST_CASE ("fill projection divides the canvas span and offset independently", "[particle][canvas]") {
+    using WallpaperEngine::Render::Utils::fillCanvasProjection;
+    glm::mat4 projection (1.0f);
+    projection[2].z = -0.0001f;
+    projection[3].z = 0.25f;
+    // The captured 3000 x 1688 scene crops a quarter pixel at each edge.
+    // Deriving the basis from the viewport zoom moves a torch corner by 1/256 px.
+    const auto fill = fillCanvasProjection (projection, { 3000, 1688 }, { 640, 360 });
+    CHECK (fill[0].x == 0.0006666666595265269f);
+    CHECK (fill[1].y == 0.0011851851595565677f);
+    CHECK (fill[3] == glm::vec4 (-1.0f, 1.0002963542938232f, 0.25f, 1.0f));
+    CHECK (fill[2] == projection[2]);
+    const auto portrait = fillCanvasProjection (projection, { 1688, 3000 }, { 360, 640 });
+    CHECK (portrait[0].x == fill[1].y);
+    CHECK (portrait[3].x == -fill[3].y);
 }
 
 TEST_CASE ("sphere azimuth preserves the native cosine before normalization", "[particle][sphere-sampling]") {
