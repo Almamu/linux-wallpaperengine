@@ -2,6 +2,7 @@
 
 #ifdef ENABLE_WAYLAND
 
+#include <chrono>
 #include <glm/vec4.hpp>
 
 #include "FullScreenDetector.h"
@@ -32,6 +33,8 @@ private:
     zwlr_foreign_toplevel_manager_v1* m_toplevelManager = nullptr;
 
     uint32_t m_fullscreenCount = 0;
+    /** Last toplevel-state refresh; a roundtrip every rendered frame is wasted compositor I/O */
+    mutable std::chrono::steady_clock::time_point m_lastRefresh {};
 
     WaylandFullscreenDetectorCallbackData m_callbackData {};
 

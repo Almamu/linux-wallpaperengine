@@ -510,6 +510,14 @@ void ApplicationContext::loadSettingsFromArgv () {
 	    this->settings.render.pauseOnFullscreenOnlyWhenActive = true;
 	});
 
+    performanceGroup.add_argument ("--fullscreen-pause-any-window")
+	.help (
+	    "Wayland only: pause while any non-minimized window is on the screen, not just fullscreen ones "
+	    "(tiling compositors usually cover the wallpaper this way)"
+	)
+	.flag ()
+	.action ([this] (const std::string& value) -> void { this->settings.render.pauseOnAnyWindow = true; });
+
     performanceGroup.add_argument ("--fullscreen-pause-ignore-appid")
 	.help ("Wayland only: ignore fullscreen windows whose app_id contains this value (repeatable)")
 	.action ([this] (const std::string& value) -> void {

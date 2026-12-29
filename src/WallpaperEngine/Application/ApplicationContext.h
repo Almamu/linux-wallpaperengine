@@ -123,6 +123,12 @@ public:
 	     */
 	    bool pauseOnFullscreenOnlyWhenActive;
 	    /**
+	     * Wayland-only: treat any non-minimized toplevel as a pause trigger, not just fullscreen ones.
+	     * For tiling compositors (Hyprland, niri) where a window is usually maximized or fills the
+	     * workspace, covering the wallpaper completely.
+	     */
+	    bool pauseOnAnyWindow;
+	    /**
 	     * Wayland-only: list of app_id substrings to ignore for fullscreen pause.
 	     * Example: "firefox" will match "org.mozilla.firefox".
 	     */
@@ -205,6 +211,7 @@ public:
             .hwdec = "auto",
             .pauseOnFullscreen = true,
             .pauseOnFullscreenOnlyWhenActive = false,
+            .pauseOnAnyWindow = false,
             .fullscreenPauseIgnoreAppIds = {},
             .debug = {
                 .baseOnly = false,
