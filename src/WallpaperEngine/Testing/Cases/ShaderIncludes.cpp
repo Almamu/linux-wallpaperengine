@@ -542,6 +542,41 @@ void main() {
     }
 }
 
+TEST_CASE ("two-tap water flow keeps uncentered phases and fused sample positions", "[shader][two-tap-flow]") {
+    const auto sources = compileLinked ("void main() { gl_Position = vec4(0.0); }", R"(
+varying vec4 v_TexCoord;
+uniform sampler2D g_Texture0;
+uniform sampler2D g_Texture1;
+uniform sampler2D g_Texture2;
+uniform float g_FlowPhaseScale;
+uniform float g_Time;
+uniform float g_FlowSpeed;
+uniform float g_FlowAmp;
+void main() {
+    float flowPhase = texSample2D(g_Texture2, v_TexCoord.xy * g_FlowPhaseScale).r - 0.5;
+    vec2 flowMask = texSample2D(g_Texture1, v_TexCoord.zw).rg;
+    float flowAmount = length(flowMask);
+    vec2 cycles = vec2(frac(g_Time * g_FlowSpeed), frac(g_Time * g_FlowSpeed + 0.5));
+    float blend = smoothstep(max(flowPhase, 0.0), min(1.0, 1.0 + flowPhase), 2.0 * abs(cycles.x - 0.5));
+    vec2 flowUVOffset1 = flowMask * g_FlowAmp * 0.1 * cycles.x;
+    vec2 flowUVOffset2 = flowMask * g_FlowAmp * 0.1 * cycles.y;
+    vec4 albedo = texSample2D(g_Texture0, v_TexCoord.xy);
+    vec4 flowAlbedo = mix(texSample2D(g_Texture0, v_TexCoord.xy + flowUVOffset1),
+        texSample2D(g_Texture0, v_TexCoord.xy + flowUVOffset2), blend);
+    gl_FragColor = mix(albedo, flowAlbedo, flowAmount);
+}
+)", {});
+    for (bool legacy : { false, true }) {
+        auto fragment = sources.second;
+        if (legacy) fragment.insert (fragment.find ('\n') + 1, "// Legacy arithmetic effects/waterflow\n");
+        const auto driver = GLSLContext::get ().toGlsl (sources.first, fragment).second;
+        const auto active = driver.substr (0, driver.find ("#if 0"));
+        CHECK ((active.find ("precise vec2 cycles = fract(fma(") != std::string::npos) == legacy);
+        CHECK ((active.find ("fma(scale.xyxy, cycles.xxyy, v_TexCoord.xyxy)") != std::string::npos) == legacy);
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("v_TexCoord.xy + flowUVOffset1"));
+    }
+}
+
 TEST_CASE ("legacy ripples round displacement before masking in either sampler layout", "[shader][legacy-ripple]") {
     for (const int mask : { 1, 2 }) {
         const std::string waves = "g_Texture" + std::to_string (3 - mask);

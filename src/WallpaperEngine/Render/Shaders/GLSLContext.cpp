@@ -327,11 +327,31 @@ void preserveRayNoise (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
-// Water flow uses four staggered phases. Keep the UV addition fused so a
-// sample does not round onto the adjacent filtering step.
+// Keep each flow sample's UV addition fused. Rounding the displacement
+// separately can put the sample on the next filtering step.
 void preserveWaterFlow (std::string& source) {
-    const auto start = source.find ("vec4 cycles = vec4(fract(g_Time * g_FlowSpeed)");
     constexpr std::string_view last = "out_FragColor = mix(albedo, flowAlbedo, vec4(flowAmount));";
+    // The older two-tap shader uses uncentered cycles and a phase-dependent blend.
+    const auto pair = source.find ("vec2 cycles = vec2(fract(g_Time * g_FlowSpeed)");
+    if (pair != std::string::npos) {
+        const auto end = source.find (last, pair);
+        if (end == std::string::npos || source.find ("vec2 flowUVOffset2 = ", pair) >= end
+            || source.find ("float flowPhase = texture(g_Texture2, v_TexCoord.xy * g_FlowPhaseScale).x - 0.5;") >= pair) return;
+        source.replace (pair, end - pair, R"(
+#ifdef GL_ARB_gpu_shader5
+    precise vec2 cycles = fract(fma(vec2(g_Time), vec2(g_FlowSpeed), vec2(0.0, 0.5)));
+    float blend = 2.0 * abs(cycles.x - 0.5);
+    blend = smoothstep(max(flowPhase, 0.0), min(1.0, 1.0 + flowPhase), blend);
+    precise vec2 scale = (flowMask * g_FlowAmp) * 0.1;
+    precise vec4 uv = fma(scale.xyxy, cycles.xxyy, v_TexCoord.xyxy);
+    vec4 albedo = texture(g_Texture0, v_TexCoord.xy);
+    vec4 flowAlbedo = mix(texture(g_Texture0, uv.xy), texture(g_Texture0, uv.zw), vec4(blend));
+#else
+    )" + source.substr (pair, end - pair) + "\n#endif\n    ");
+        source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+        return;
+    }
+    const auto start = source.find ("vec4 cycles = vec4(fract(g_Time * g_FlowSpeed)");
     const auto end = source.find (last, start);
     if (end == std::string::npos || source.find ("vec4 flowUVOffset2 = ", start) >= end
         || source.find ("float flowPhase = texture(g_Texture2, v_TexCoord.xy * g_FlowPhaseScale).x;") >= start

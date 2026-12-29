@@ -2772,7 +2772,8 @@ const std::string& ShaderUnit::compile () {
     if ((m_type == GLSLContext::UnitType_Fragment
          && ((m_file == "effects/waterflow"
                  && (shaderSourceHash (m_content) == 0x4d09e108d021cb27ULL
-                     || shaderSourceHash (m_content) == 0x6a1657864799ba20ULL))
+                     || shaderSourceHash (m_content) == 0x6a1657864799ba20ULL
+                     || shaderSourceHash (m_content) == 0xdf6f65247b5650ecULL))
              || (m_file == "effects/waterripple"
                  && (shaderSourceHash (m_content) == 0x122eeac400270174ULL
                      || shaderSourceHash (m_content) == 0xeeca18996ac33888ULL
