@@ -502,8 +502,13 @@ void preserveGodrayCast (std::string& source) {
         const auto entry = source.rfind ("void main()", at);
         if (entry == std::string::npos || first == std::string::npos) return;
         const auto second = source.find (gain, first + gain.size ());
-        if (second == std::string::npos) return;
-        source.replace (second, gain.size (), "lwe_RayGain");
+        // Older casts scale the entire RGBA vector once. Newer casts
+        // apply the same gain separately to RGB and saturated alpha.
+        if (second != std::string::npos) {
+            source.replace (second, gain.size (), "lwe_RayGain");
+        } else if (source.find ("out_FragColor = albedo * " + gain + ";", output) != output) {
+            return;
+        }
         source.replace (first, gain.size (), "lwe_RayGain");
         source.insert (output,
             "\n#ifdef GL_ARB_gpu_shader5\n"

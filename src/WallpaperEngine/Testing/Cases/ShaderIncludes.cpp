@@ -676,20 +676,28 @@ void main() {
         vec4 sample = texSample2D(g_Texture0, vec2(float(i)));
         albedo += sample * (i / (taps - 1.0));
     }
+#if LEGACY
+    gl_FragColor = g_Intensity * strength * albedo;
+#else
     gl_FragColor = vec4(g_Intensity * strength * albedo.rgb, saturate(g_Intensity * strength * albedo.a));
+#endif
 }
 )");
     const AssetLocator assets (std::move (container));
     const ShaderConstantMap constants;
     const TextureMap textures;
     const ComboMap overrides;
-    for (int samples : { 0, 1 }) {
-        const ComboMap combos { { "SAMPLES", samples } };
+    for (const auto& [samples, legacy] : { std::pair { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } }) {
+        const ComboMap combos { { "SAMPLES", samples }, { "LEGACY", legacy } };
         Shader shader (assets, "effects/godrays_cast", combos, overrides, textures, textures, constants);
         const auto result = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ());
         const auto active = result.second.substr (0, result.second.find ("#if 0"));
         CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("albedo += _sample * lwe_RayWeights[i]"));
         CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("float lwe_RayGain = (g_Intensity * "));
+        if (legacy) {
+            CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("albedo * lwe_RayGain"));
+            continue;
+        }
         CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("albedo.xyz * lwe_RayGain"));
         CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("lwe_RayGain * albedo.w"));
     }
