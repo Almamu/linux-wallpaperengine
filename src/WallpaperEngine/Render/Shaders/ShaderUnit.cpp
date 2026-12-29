@@ -186,6 +186,13 @@ void ShaderUnit::preprocess () {
 	// The orthographic reflection offset uses the native 4000-unit depth
 	// span. Leave the actual depth buffer and perspective path alone.
 	if (m_combos.contains ("LWE_REFLECTED_AMBIENT_Y") && m_combos.at ("LWE_REFLECTED_AMBIENT_Y") == 1) {
+	    // Native reflections square the Fresnel term twice. A general pow
+	    // can move the reflected sample across an RGB8 rounding boundary.
+	    constexpr std::string_view fourth = "pow(fresnelTerm, 4.0)";
+	    if (const auto pos = m_preprocessed.find (fourth); pos != std::string::npos) {
+		m_preprocessed.replace (pos, fourth.size (),
+		    "((fresnelTerm * fresnelTerm) * (fresnelTerm * fresnelTerm))");
+	    }
 	    constexpr std::string_view project = "normal = normalize(mul(normal, CAST3X3(g_ViewProjectionMatrix)));";
 	    if (const auto pos = m_preprocessed.find (project); pos != std::string::npos) {
 		m_preprocessed.replace (pos, project.size (),
