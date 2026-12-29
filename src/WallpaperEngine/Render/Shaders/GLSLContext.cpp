@@ -530,10 +530,15 @@ void preserveGodrayCast (std::string& source) {
         // apply the same gain separately to RGB and saturated alpha.
         if (second != std::string::npos) {
             source.replace (second, gain.size (), "lwe_RayGain");
-        } else if (source.find ("out_FragColor = albedo * " + gain + ";", output) != output) {
-            return;
+            source.replace (first, gain.size (), "lwe_RayGain");
+        } else {
+            const auto legacy = "out_FragColor = albedo * " + gain + ";";
+            if (source.compare (output, legacy.size (), legacy) != 0) return;
+            // A single vector multiply lets the driver fold intensity into
+            // the accumulated opacity even with a precise gain.
+            source.replace (output, legacy.size (),
+                "out_FragColor = vec4(albedo.rgb * lwe_RayGain, albedo.a * lwe_RayGain);");
         }
-        source.replace (first, gain.size (), "lwe_RayGain");
         source.insert (output,
             "\n#ifdef GL_ARB_gpu_shader5\n"
             "    precise\n"

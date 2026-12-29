@@ -730,7 +730,7 @@ void main() {
         CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("albedo += _sample * lwe_RayWeights[i]"));
         CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("float lwe_RayGain = (g_Intensity * "));
         if (legacy) {
-            CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("albedo * lwe_RayGain"));
+            CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("vec4(albedo.rgb * lwe_RayGain, albedo.a * lwe_RayGain)"));
             continue;
         }
         CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("albedo.xyz * lwe_RayGain"));
