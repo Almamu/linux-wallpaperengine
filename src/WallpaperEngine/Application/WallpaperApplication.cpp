@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <ctime>
 #include <climits>
 #include <cmath>
 #include <condition_variable>
@@ -2085,9 +2086,6 @@ void WallpaperApplication::render () {
     if (!lockscreenActive && !this->m_lockscreenFrames.empty ()) this->releaseLockscreenFrames ();
     if (!this->m_buildingSwitch) this->processPreparedSwitches ();
 
-    static time_t seconds;
-    static struct tm* timeinfo;
-
     if (this->m_isPaused) {
 	usleep (FULLSCREEN_CHECK_WAIT_TIME);
 	this->m_videoDriver->dispatchPendingEvents ();
@@ -2113,10 +2111,14 @@ void WallpaperApplication::render () {
 
 	this->m_isPaused = false;
     } else {
-	// update g_Daytime
-	time (&seconds);
-	timeinfo = localtime (&seconds);
-	g_Daytime = static_cast<float> ((timeinfo->tm_hour * 60) + timeinfo->tm_min) / (24.0f * 60.0f);
+	// SceneScript and shaders consume local time as a fraction of the day.
+	// Keep milliseconds until the final conversion to the engine's float.
+	timespec wallTime;
+	clock_gettime (CLOCK_REALTIME, &wallTime);
+	std::tm local;
+	localtime_r (&wallTime.tv_sec, &local);
+	g_Daytime = static_cast<float> (local.tm_hour * (1.0 / 24.0) + local.tm_min * (1.0 / 1440.0)
+	    + local.tm_sec * (1.0 / 86400.0) + (wallTime.tv_nsec / 1000000) * (1.0 / 86400000.0));
 
 	// keep track of the previous frame's time
 	g_TimeLast = g_Time;

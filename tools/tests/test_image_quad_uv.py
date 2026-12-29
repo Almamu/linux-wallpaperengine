@@ -55,6 +55,46 @@ class ImageQuadUV(unittest.TestCase):
             self.assertEqual([frame.getpixel((x, 180)) for x in (88, 89, 90)], [red, red, green])
             self.assertEqual([frame.getpixel((x, 180)) for x in (375, 400)], [red, green])
 
+    def test_filtered_parallax_image_projects_local_corners(self):
+        with tempfile.TemporaryDirectory(prefix='lwe-filtered-autosize-') as directory:
+            root = Path(directory)
+            for folder in ('models', 'materials'):
+                (root / folder).mkdir()
+            width, height = 2659, 874
+            half = width * (height // 2)
+            # A blue channel across both halves exposes coverage. Red and green
+            # meet at the center so one interior sample also checks filtering.
+            pixels = bytes((255, 0, 255, 255)) * half + bytes((0, 255, 255, 255)) * half
+            (root / 'materials/source.tex').write_bytes(
+                b'TEXV0005\0TEXI0001\0' + struct.pack('<7I', 0, 2, width, height, width, height, 0)
+                + b'TEXB0001\0' + struct.pack('<5I', 1, 1, width, height, len(pixels)) + pixels)
+            (root / 'models/probe.json').write_text(json.dumps({
+                'material': 'materials/probe.json', 'autosize': True}))
+            (root / 'materials/probe.json').write_text(json.dumps({'passes': [{
+                'shader': 'genericimage4', 'textures': ['source'], 'blending': 'translucent',
+                'cullmode': 'nocull', 'depthtest': 'disabled', 'depthwrite': 'disabled'}]}))
+            scene = {
+                'camera': {'eye': '0 0 0', 'center': '0 0 -1', 'up': '0 1 0'},
+                'general': {'orthogonalprojection': {'width': 3440, 'height': 1440},
+                            'clearcolor': '0 0 0', 'bloom': False, 'camerafade': False,
+                            'cameraparallax': True, 'cameraparallaxamount': .5,
+                            'cameraparallaxmouseinfluence': 0, 'cameraparallaxdelay': 0},
+                'objects': [{'id': 1, 'name': 'Probe', 'image': 'models/probe.json',
+                             'alignment': 'center', 'origin': '737.1109619140625 989.53638 0',
+                             'scale': '1.04 1.04 1', 'parallaxDepth': '.2 .2'}],
+            }
+            frame, _ = render_scene(self, root, scene, parallax=True, window_geometry='0x0x3440x1440')
+
+        # Screenshot rows count from the top.
+        self.assertEqual(frame.size, (3440, 1440))
+        red, green, blue = frame.getpixel((1500, 423))
+        self.assertEqual(blue, 255)
+        self.assertTrue(100 <= red <= 155 and 100 <= green <= 155, (red, green, blue))
+        # The deterministic parallax shifts the right edge to X=2021.50185
+        # from local corners, versus X=2021.50208 from baked positions. With
+        # 1/256-pixel viewport rounding only the former excludes X=2021.5.
+        self.assertEqual([frame.getpixel((x, 423))[2] for x in (2020, 2021, 2022)], [255, 0, 0])
+
     def test_scene_quad_interpolates_across_the_authored_diagonal(self):
         with tempfile.TemporaryDirectory(prefix='lwe-image-diagonal-') as directory:
             root = Path(directory)

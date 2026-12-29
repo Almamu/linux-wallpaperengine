@@ -2864,13 +2864,15 @@ void CImage::updateFinalPassVisibility (const bool force) {
     pass->setModelViewProjectionMatrix (projection, usesReverseProjection (projection));
     pass->setModelViewProjectionMatrixInverse (inverseProjection);
 
-    // Project point-sampled pixel art from its local corners. Baking the layer
-    // transform into the vertices can round the edge onto a different texel.
-    const bool pointImage = route.samplesSourceTexture && m_texcoordScene != GL_NONE
+    // Baking scale and translation into the corners can round an edge onto a
+    // different texel, including on filtered layers displaced by parallax.
+    const bool parallaxImage = model.autosize && !m_image.parent && m_image.effects.empty ()
+        && getScene ().getScene ().camera.parallax.enabled->value->getBool ();
+    const bool localImage = route.samplesSourceTexture && m_texcoordScene != GL_NONE
         && route.sceneTexcoord == m_texcoordScene && usesCanvasProjection ()
-        && (m_texture->getFlags () & TextureFlags_NoInterpolation) && !m_texture->isAnimated ()
-        && pass->getPass ().shader == "genericimage4" && pass->getPass ().combos.empty ();
-    if ((!route.samplesSourceTexture || pointImage) && !m_hasPuppetMesh && !model.passthrough) {
+        && ((m_texture->getFlags () & TextureFlags_NoInterpolation) || parallaxImage)
+        && !m_texture->isAnimated () && pass->getPass ().shader == "genericimage4" && pass->getPass ().combos.empty ();
+    if ((!route.samplesSourceTexture || localImage) && !m_hasPuppetMesh && !model.passthrough) {
 	// Vertex effects also deform local image coordinates before layer scale/rotation.
 	pass->setPosition (this->m_effectSpacePosition);
 	pass->setModelMatrix (&this->m_effectSceneModel);
