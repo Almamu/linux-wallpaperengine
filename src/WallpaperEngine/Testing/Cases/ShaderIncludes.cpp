@@ -542,6 +542,40 @@ void main() {
     }
 }
 
+TEST_CASE ("legacy ripples round displacement before masking in either sampler layout", "[shader][legacy-ripple]") {
+    for (const int mask : { 1, 2 }) {
+        const std::string waves = "g_Texture" + std::to_string (3 - mask);
+        const std::string opacity = "g_Texture" + std::to_string (mask);
+        const auto shaders = compileLinked ("void main() { gl_Position = vec4(0.0); }", R"(
+uniform sampler2D g_Texture0;
+uniform sampler2D g_Texture1;
+uniform sampler2D g_Texture2;
+uniform float g_Strength;
+varying vec4 v_TexCoord;
+varying vec4 v_TexCoordRipple;
+void main() {
+    vec2 texCoord = v_TexCoord.xy;
+    float mask = texSample2D()" + opacity + R"(, v_TexCoord.zw).r;
+    vec3 n1 = texSample2D()" + waves + R"(, v_TexCoordRipple.xy).xyz * 2.0 - 1.0;
+    vec3 n2 = texSample2D()" + waves + R"(, v_TexCoordRipple.zw).xyz * 2.0 - 1.0;
+    vec3 normal = normalize(vec3(n1.xy + n2.xy, n1.z));
+    texCoord += normal.xy * g_Strength * g_Strength * mask;
+    gl_FragColor = texSample2D(g_Texture0, texCoord);
+}
+)", {});
+        for (bool legacy : { false, true }) {
+            CAPTURE (mask, legacy);
+            auto fragment = shaders.second;
+            if (legacy) fragment.insert (fragment.find ('\n') + 1, "// Legacy arithmetic effects/waterripple\n");
+            const auto driver = GLSLContext::get ().toGlsl (shaders.first, fragment);
+            const auto active = driver.second.substr (0, driver.second.find ("#if 0"));
+            CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("mask = texture(" + opacity + ", v_TexCoord.zw).x"));
+            CHECK ((active.find ("fma(texture(" + waves + ", v_TexCoordRipple.zw)") != std::string::npos) == legacy);
+            CHECK ((active.find ("fma(normal.xy * (g_Strength * g_Strength), vec2(mask), texCoord)") != std::string::npos) == legacy);
+        }
+    }
+}
+
 TEST_CASE ("legacy foliage uses the measured displacement only with its mask", "[shader][legacy-foliage]") {
     for (int mask : { 0, 1 }) {
         const auto shaders = compileLinked ("void main() { gl_Position = vec4(0.0); }", R"(

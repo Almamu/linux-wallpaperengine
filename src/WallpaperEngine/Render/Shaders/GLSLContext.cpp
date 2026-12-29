@@ -898,26 +898,31 @@ void preserveRippleScroll (std::string& source) {
 
 void preserveRippleArithmetic (std::string& source, bool stockMask) {
     // The masked variant rounds the displacement before applying the mask.
-    constexpr std::string_view ripple =
-        "vec3 n1 = (texture(g_Texture2, v_TexCoordRipple.xy).xyz * 2.0) - vec3(1.0);\n"
-        "    vec3 n2 = (texture(g_Texture2, v_TexCoordRipple.zw).xyz * 2.0) - vec3(1.0);\n"
+    // Earlier revisions bind the normal map before the mask.
+    const bool maskLast = stockMask && source.find ("float mask = texture(g_Texture2, v_TexCoord.zw).x;") != std::string::npos;
+    const std::string normalMap = maskLast ? "g_Texture1" : "g_Texture2";
+    const std::string ripple =
+        "vec3 n1 = (texture(" + normalMap + ", v_TexCoordRipple.xy).xyz * 2.0) - vec3(1.0);\n"
+        "    vec3 n2 = (texture(" + normalMap + ", v_TexCoordRipple.zw).xyz * 2.0) - vec3(1.0);\n"
         "    vec3 normal = normalize(vec3(n1.xy + n2.xy, n1.z));\n"
         "    texCoord += (((normal.xy * g_Strength) * g_Strength) * mask);";
     const auto at = source.find (ripple);
     if (at == std::string::npos) return;
     const std::string_view prefix (source.data (), at);
-    const bool masked = stockMask && prefix.ends_with ("float mask = texture(g_Texture1, v_TexCoord.zw).x;\n    ");
+    const bool masked = stockMask && prefix.ends_with (maskLast
+        ? "float mask = texture(g_Texture2, v_TexCoord.zw).x;\n    "
+        : "float mask = texture(g_Texture1, v_TexCoord.zw).x;\n    ");
     if (!masked && !prefix.ends_with ("float mask = 1.0;\n    ")) return;
     source.replace (at, ripple.size (),
         "\n#ifdef GL_ARB_gpu_shader5\n"
-        "    vec3 n1 = texture(g_Texture2, v_TexCoordRipple.xy).xyz * 2.0 - 1.0;\n"
-        "    precise vec2 xy = fma(texture(g_Texture2, v_TexCoordRipple.zw).xy, vec2(2.0), n1.xy) - 1.0;\n"
+        "    vec3 n1 = texture(" + normalMap + ", v_TexCoordRipple.xy).xyz * 2.0 - 1.0;\n"
+        "    precise vec2 xy = fma(texture(" + normalMap + ", v_TexCoordRipple.zw).xy, vec2(2.0), n1.xy) - 1.0;\n"
         "    vec3 normal = normalize(vec3(xy, n1.z));\n"
         + std::string (masked
             ? "    precise vec2 rippleUV = fma(normal.xy * (g_Strength * g_Strength), vec2(mask), texCoord);\n"
             : "    precise vec2 rippleUV = fma(normal.xy, vec2(g_Strength * g_Strength), texCoord);\n") +
         "    texCoord = rippleUV;\n"
-        "#else\n    " + std::string (ripple) + "\n#endif");
+        "#else\n    " + ripple + "\n#endif");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 }
