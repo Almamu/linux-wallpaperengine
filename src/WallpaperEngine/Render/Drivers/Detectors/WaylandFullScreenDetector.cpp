@@ -99,10 +99,13 @@ namespace {
 	const WallpaperEngine::Application::ApplicationContext& ctx, const bool fullscreen, const bool activated,
 	const bool minimized, const std::string& appId
     ) {
-	// --fullscreen-pause-any-window: a mapped, non-minimized toplevel is enough to pause, tiling
-	// compositors (Hyprland, niri) usually have it maximized or filling the workspace
+	// --fullscreen-pause-any-window: an activated (focused) toplevel is enough to pause, tiling
+	// compositors (Hyprland, niri) usually have it maximized or filling the workspace. Activation
+	// follows workspace visibility: switching to an empty workspace deactivates the window, so
+	// the wallpaper resumes; counting every mapped toplevel instead left it paused behind hidden
+	// workspaces, as compositors do not report workspace changes any other way
 	if (ctx.settings.render.pauseOnAnyWindow) {
-	    if (minimized) {
+	    if (!activated || minimized) {
 		return false;
 	    }
 	} else if (!fullscreen) {
