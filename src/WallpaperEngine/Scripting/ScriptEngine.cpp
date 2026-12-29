@@ -1168,17 +1168,6 @@ void ScriptEngine::initializeQueuedScripts (ScriptableObject* target) {
     for (const auto& [key, module] : started) {
 	this->notifyMediaUpdate (this->m_mediaSource.getMediaInfo (), module);
     }
-
-    // createLayer initializes immediately, but its first update belongs to the
-    // normal traversal. Startup also includes children created by init hooks,
-    // after every existing layer has finished initializing.
-    if (target == nullptr) {
-	for (const auto& [key, module] : this->m_scriptModuleOrder) {
-	    if (module->initialized && module->updateEnabled)
-		this->callLifecycleHook (*key, *module, "update");
-	    this->m_scene.loadingCheckpoint ();
-	}
-    }
 }
 
 void ScriptEngine::applyUserProperties (JSValue changed, LoadedModule* target) {

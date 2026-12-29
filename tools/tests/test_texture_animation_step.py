@@ -65,16 +65,16 @@ export function update(value) {
             samples = [json.loads(match) for match in re.findall(r"TEX_STEP (\[[^\n]+?\])", output)]
             self.assertEqual([sample[0] for sample in samples], list(range(28)), output)
             self.assertGreaterEqual(sum(dt >= .24 for _, dt, _ in samples), 3, samples)
-            # The first update initializes the property during construction. The first
-            # rendered tick then sees slot zero and submits the next slot with zero dt.
-            self.assertEqual([sample[2] for sample in samples[:3]], [0, 0, 1])
+            # Each update corresponds to a render tick. The zero-duration first
+            # slot advances immediately, even on the first tick.
+            self.assertEqual([sample[2] for sample in samples[:2]], [0, 1])
             expected_slot, elapsed = 0, 0.0
             repeated = False
-            for index, dt, slot in samples[1:]:
+            for index, dt, slot in samples:
                 self.assertEqual(slot, expected_slot, f"frame {index}, dt {dt}, elapsed within slot {elapsed}")
                 if 8 <= index < 12:
                     continue
-                elapsed += 0.0 if index == 1 else dt
+                elapsed += dt
                 if elapsed >= durations[slot]:
                     expected_slot = (slot + 1) % len(durations)
                     elapsed = min(elapsed - durations[slot], durations[expected_slot])
