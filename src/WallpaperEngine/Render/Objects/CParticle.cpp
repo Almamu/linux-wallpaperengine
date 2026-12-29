@@ -4718,9 +4718,12 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     // Apply parallax in view space before projecting the canvas corner.
     // Rounding the projected eye and parallax separately moves ribbon edges.
     const bool sceneCanvas = !is3D && !reflection && !m_particleParent && (m_particle.flags & 4) == 0;
-    if (sceneCanvas && (!worldSpace || canvasRope)) {
-	const bool restingCanvas = !m_useRopeRenderer && glm::mat3 (view) == glm::mat3 (1.0f)
-	    && glm::vec2 (m_viewProjectionMatrix[3]) == glm::vec2 (0.0f);
+    const bool restingCanvas = sceneCanvas && !m_useRopeRenderer && glm::mat3 (view) == glm::mat3 (1.0f)
+        && glm::vec2 (m_viewProjectionMatrix[3]) == glm::vec2 (0.0f);
+    // Project the parallax shift separately from the centered origin for
+    // world-space sprite trails, just as for locally emitted trails.
+    const bool shiftedTrail = spriteTrail && restingCanvas && parallax != glm::vec2 (0.0f);
+    if (sceneCanvas && (!worldSpace || canvasRope || shiftedTrail)) {
 	const auto& state = getScene ().getState ();
 	glm::mat4 canvas;
 	if (restingCanvas && camera.getZoom () == 1.0f && parallax == glm::vec2 (0.0f)
