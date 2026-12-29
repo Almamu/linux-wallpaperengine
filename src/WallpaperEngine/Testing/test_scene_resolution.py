@@ -114,9 +114,44 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
         write_json(root / f"materials/{identifier}.json", {"passes": [{
             "shader": "probe", "textures": [source_name], "blending": "normal",
             "cullmode": "nocull", "depthtest": depth, "depthwrite": depth}]})
-    if effect:
+    if effect == "precise_blur":
+        shader = "effects/blur_precise_gaussian"
+        target = "_rt_FullCompoBuffer1"
+        (root / "shaders/effects").mkdir()
+        (root / f"shaders/{shader}.vert").write_text(
+            '// [COMBO] {"combo":"VERTICAL","default":0}\n'
+            'uniform vec2 g_Scale; // {"material":"scale","default":"1 1"}\n' +
+            VERTEX.replace("v_TexCoord = a_TexCoord;", "v_TexCoord = a_TexCoord * g_Scale;"))
+        (root / f"shaders/{shader}.frag").write_text("""
+uniform sampler2D g_Texture0;
+uniform sampler2D g_Texture1;
+varying vec2 v_TexCoord;
+void main() {
+#if VERTICAL
+    float band = step(0.5, frac(v_TexCoord.x * 12.0));
+    // Probe both inputs away from the texture border.
+    float previousGreen = texSample2D(g_Texture1, vec2(0.5)).g;
+    float horizontalBlue = texSample2D(g_Texture0, vec2(0.5)).b;
+    gl_FragColor = vec4(band, previousGreen, horizontalBlue, 1.0);
+#else
+    gl_FragColor = vec4(0, 0, 1, 1);
+#endif
+}
+""")
+        write_json(root / "effects/identity/effect.json", {
+            "passes": [{"material": "materials/blur_x.json", "target": target},
+                       {"material": "materials/blur_y.json",
+                        "bind": [{"name": target, "index": 0}, {"name": "previous", "index": 1}]}],
+            "fbos": [{"name": target, "format": "rgba_backbuffer"}],
+        })
+        for name, combos in (("blur_x", {}), ("blur_y", {"VERTICAL": 1})):
+            write_json(root / f"materials/{name}.json", {"passes": [{
+                "shader": shader, "combos": combos, "blending": "normal", "cullmode": "nocull",
+                "depthtest": "disabled", "depthwrite": "disabled"}]})
+    elif effect:
         shader = "identity" if check_source_size else "passthrough"
-        if effect in ("water_edges", "water_clock", "water_clock_override", "waves", "sway", "custom_waves", "blended_waves"):
+        if effect in ("water_edges", "water_clock", "water_clock_override", "waves", "sway", "custom_waves",
+                      "blended_waves", "clouds", "custom_clouds"):
             shader = "effects/waterripple"
             (root / "shaders/effects").mkdir()
             vertex = VERTEX
@@ -157,6 +192,11 @@ void main() { gl_FragColor = vec4(v_TexCoord, 0.0, 1.0); }
                 shader = "effects/foliagesway"
                 fragment = ('uniform vec2 g_Friction; // {"material":"friction","default":"1 1"}\n'
                             'uniform float g_Strength; // {"material":"strengthuv","default":1}\n' + fragment)
+            elif effect in ("clouds", "custom_clouds"):
+                shader = "effects/clouds"
+                fragment = 'uniform float g_CloudThreshold; // {"material":"threshold","default":0}\n' + fragment
+                if effect == "clouds":
+                    fragment = 'uniform float g_CloudFeather; // {"material":"feather","default":0.5}\n' + fragment
             (root / f"shaders/{shader}.vert").write_text(vertex)
             (root / f"shaders/{shader}.frag").write_text(fragment)
         else:
@@ -290,15 +330,23 @@ def run(engine, root):
     water = {"id": 10, "name": "water", "image": "models/util/composelayer.json", "origin": "32 20 0",
              "size": "16 16", "scale": "3 1 1", "copybackground": True,
              "effects": [{"id": 11, "file": "effects/identity/effect.json"}]}
-    for effect in ("water_edges", "waves", "sway", "custom_waves", "blended_waves"):
+    for effect in ("water_edges", "waves", "sway", "custom_waves", "blended_waves",
+                   "clouds", "custom_clouds", "precise_blur"):
         name = "childless-water" if effect == "water_edges" else f"childless-{effect}"
-        image, _ = render(engine, root / name, "stretch", [water], {}, effect=effect)
+        layers, sources = [water], {}
+        if effect == "precise_blur":
+            layers.insert(0, layer(1, "32 20 0", "64 40"))
+            sources[1] = Image.new("RGB", (8, 8), GREEN)
+        image, _ = render(engine, root / name, "stretch", layers, sources, effect=effect)
         scan = [image.getpixel((x, 90))[0] for x in range(40, 280)]
-        if effect in ("custom_waves", "blended_waves"):
+        if effect in ("custom_waves", "blended_waves", "custom_clouds"):
             check(f"{effect} keeps the filtered local target", len(set(scan)) > 2, True)
         else:
             check(f"{effect} retains foreground bands at scene pixels",
                   (set(scan), sum(a != b for a, b in zip(scan, scan[1:]))), ({0, 255}, 23))
+        if effect == "precise_blur":
+            check("vertical blur reads both the horizontal target and the background",
+                  {image.getpixel((x, 90))[1:] for x in range(40, 280)}, {(255, 255)})
 
     # At 431999.5 seconds the recovered DXBC speed-square product has bit 0
     # set in 12484.7861328125; the left-associated product rounds one ULP lower.

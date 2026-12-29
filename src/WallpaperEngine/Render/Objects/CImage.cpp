@@ -2177,48 +2177,81 @@ void CImage::setup () {
         && dynamic_cast<const CTexture*> (this->m_texture.get ()) != nullptr && !this->m_texture->isAnimated ()
         && std::ranges::find (dependencies, this->m_image.id) != dependencies.end ();
     const bool dynamicEffects = !m_passVisibility.empty () && m_passes.size () > 1;
-    // Childless water layers copy the background at layer resolution, then
-    // apply the final displacement on the scene quad. A second local draw
-    // filters the displaced image again. Keep vertex deformations local.
-    const auto localTextures = [] (const TextureMap& textures) {
-        return std::ranges::none_of (textures, [] (const auto& entry) {
+    // Childless composition layers copy the background at layer resolution, then
+    // apply the final effect on the scene quad. A second local draw
+    // filters the image again. Keep vertex deformations local.
+    const auto localTextures = [] (const TextureMap& textures, bool inactiveSceneSampler = false) {
+        return std::ranges::none_of (textures, [&] (const auto& entry) {
+            // The shine shader declares the scene sampler even when COPYBG is off.
+            if (inactiveSceneSampler && entry.first == 2 && entry.second == "_rt_FullFrameBuffer") return false;
             return entry.second.starts_with ("_rt_") || entry.second.starts_with ("_alias_");
         });
     };
     const auto* terminal = m_passes.empty () ? nullptr : m_passes.back ();
-    const auto terminalDisplacement = [&] {
+    const auto supportedTerminal = [&] {
         const auto& pass = terminal->getPass ();
         if (pass.shader == "effects/waterripple") return m_passes.size () == 2;
         if (pass.blending != BlendingMode_Normal || pass.depthtest != DepthtestMode_Disabled
             || pass.depthwrite != DepthwriteMode_Disabled || pass.cullmode != CullingMode_Disable) return false;
         const auto& shader = *terminal->getShader ();
+        if (pass.shader == "effects/clouds")
+            return shader.findParameter ("threshold").fragment && shader.findParameter ("feather").fragment;
+        if (pass.shader == "effects/pulse")
+            return shader.findParameter ("bounds").vertex && shader.findParameter ("amount").vertex;
+        if (pass.shader == "effects/caustics")
+            return shader.findParameter ("ui_editor_properties_brightness").fragment != nullptr;
+        const auto usesPrevious = [&] (std::string_view buffer) {
+            const auto& binds = terminal->getBinds ();
+            return binds.size () == 2 && binds.contains (0) && binds.at (0) == buffer
+                && binds.contains (1) && binds.at (1) == "previous";
+        };
+        if (pass.shader == "effects/shine_combine")
+            return usesPrevious ("_rt_HalfCompoBuffer2") && !fragmentComboEnabled (*terminal, "COPYBG");
+        if (pass.shader == "effects/blur_precise_gaussian")
+            return usesPrevious ("_rt_FullCompoBuffer1") && fragmentComboEnabled (*terminal, "VERTICAL")
+                && shader.findParameter ("scale").vertex;
         if (pass.shader == "effects/waterwaves") return shader.findParameter ("perspective").fragment != nullptr;
         return pass.shader == "effects/foliagesway" && !fragmentComboEnabled (*terminal, "MODE")
             && shader.findParameter ("friction").fragment && shader.findParameter ("strengthuv").fragment;
     };
-    const bool directWater = isCompositionLayer () && !m_compositionFBO && m_image.copyBackground
+    // Blur and shine use private intermediate buffers. The final draw must
+    // read from the local chain and never from its own destination.
+    const auto localPass = [&] (const auto* pass) {
+        const auto target = pass->getTarget ();
+        if (!target && pass->getBinds ().empty ()) return true;
+        const auto& effect = terminal->getPass ().shader;
+        const bool shine = effect == "effects/shine_combine";
+        if (!shine && effect != "effects/blur_precise_gaussian" && effect != "effects/caustics") return false;
+        const auto localBuffer = [shine] (std::string_view name) {
+            return shine ? name == "_rt_HalfCompoBuffer1" || name == "_rt_HalfCompoBuffer2" : name == "_rt_FullCompoBuffer1";
+        };
+        if (target && !localBuffer (target->get ())) return false;
+        return std::ranges::all_of (pass->getBinds (), [&] (const auto& bind) {
+            return bind.second == "previous" || localBuffer (bind.second);
+        });
+    };
+    const bool directComposition = isCompositionLayer () && !m_compositionFBO && m_image.copyBackground
         && !m_image.parent && !scene.camera.projection.isPerspective && !getScene ().isHdr ()
         && !m_image.perspective->value->getBool () && !m_hasPuppetMesh && !dynamicEffects
         && !m_image.ledSource->value->getBool () && dependencies.empty () && m_swapCommands.empty ()
         && m_passes.size () >= 2 && m_passes.front ()->getPass ().shader == "composelayer"
-        && !terminal->getOverride ().shaderOverride && terminalDisplacement ()
-        && m_copyPasses.empty () && std::ranges::none_of (m_passes, [] (const auto* pass) {
-            return pass->getTarget ().has_value () || !pass->getBinds ().empty ();
-        })
+        && !terminal->getTarget () && !terminal->getOverride ().shaderOverride && supportedTerminal ()
+        && m_copyPasses.empty () && std::ranges::all_of (m_passes, localPass)
         && terminal->getPass ().usertextures.empty () && terminal->getOverride ().usertextures.empty ()
         && localTextures (terminal->getPass ().textures) && localTextures (terminal->getOverride ().textures)
         && localTextures (terminal->getShader ()->getVertex ().getTextures ())
-        && localTextures (terminal->getShader ()->getFragment ().getTextures ());
+        && localTextures (terminal->getShader ()->getFragment ().getTextures (),
+                          terminal->getPass ().shader == "effects/shine_combine");
     // Extract an animated frame at image resolution before the static mesh minifies it.
     // The local frame has one mip and uses the mesh's authored UVs on presentation.
-    const bool separatePresentation = finalFog || selfDependency || (isCompositionLayer () && !directWater)
+    const bool separatePresentation = finalFog || selfDependency || (isCompositionLayer () && !directComposition)
 	|| (m_hasPuppetMesh && m_passes.size () > 1) || this->usesAnimatedMeshComposite ()
 	|| (dynamicEffects && (model.fullscreen || model.passthrough || model.solidlayer
 	    || m_prelightingPass != nullptr || !m_swapCommands.empty ()
 	    || std::ranges::any_of (m_passes, [] (const auto* pass) { return pass->getTarget ().has_value (); })));
     // On an ordinary image the last active effect uses the scene quad directly.
     // Keep a separate draw available if a consumer needs its uncomposited texture.
-    const bool retainedPresentation = (dynamicEffects || directWater) && !separatePresentation;
+    const bool retainedPresentation = (dynamicEffects || directComposition) && !separatePresentation;
     // A self-dependent image finishes its authored chain in its local target before compositing.
     if ((debug.baseOnly || this->m_image.colorBlendMode->value->getInt () <= 0)
 	&& (separatePresentation || retainedPresentation)) {
