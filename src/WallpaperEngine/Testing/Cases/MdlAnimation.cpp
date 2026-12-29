@@ -50,19 +50,21 @@ void patchU32 (std::vector<char>& data, const size_t offset, const uint32_t valu
     std::memcpy (data.data () + offset, &value, sizeof (value));
 }
 
-void appendFrame (std::vector<char>& data, const glm::vec3& translation) {
+void appendFrame (std::vector<char>& data, const glm::vec3& translation, const glm::vec3& euler = glm::vec3 (0.0f)) {
     for (int component = 0; component < 3; component++) {
 	appendValue (data, translation[component]);
     }
     for (int component = 0; component < 3; component++) {
-	appendValue (data, 0.0f);
+	appendValue (data, euler[component]);
     }
     for (int component = 0; component < 3; component++) {
 	appendValue (data, 1.0f);
     }
 }
 
-std::vector<char> makeAnimatedModelSections (const uint32_t submeshCount = 0) {
+std::vector<char> makeAnimatedModelSections (
+    const uint32_t submeshCount = 0, const glm::vec3& rotation = glm::vec3 (0.0f)
+) {
     std::vector<char> data;
     if (submeshCount != 0) {
 	appendMarker (data, "MDLV0016");
@@ -119,7 +121,7 @@ std::vector<char> makeAnimatedModelSections (const uint32_t submeshCount = 0) {
     for (uint32_t bone = 0; bone < 2; bone++) {
 	appendValue<uint32_t> (data, 0);
 	appendValue<uint32_t> (data, sizeof (float) * 9 * 2);
-	appendFrame (data, glm::vec3 (0.0f));
+	appendFrame (data, glm::vec3 (0.0f), rotation);
 	appendFrame (data, bone == 0 ? glm::vec3 (2.0f, 0.0f, 0.0f) : glm::vec3 (0.0f, 2.0f, 0.0f));
     }
 
@@ -174,6 +176,20 @@ TEST_CASE ("MDL animation parser shares legacy skeleton attachments and event-on
     CHECK (animationData.animations[1].id == 9);
     CHECK (animationData.animations[1].mode.empty ());
     CHECK (animationData.animations[1].boneFrames.empty ());
+}
+
+TEST_CASE ("MDLA bone keys round trigonometry before float quaternion products", "[mdl][animation][bone-key]") {
+    // Two adjacent keys distinguish single-precision sin from rounding all four
+    // quaternion components only after double-precision multiplication.
+    const auto rotation = [] (glm::vec3 angles) {
+        const auto data = MdlAnimationParser::parse (makeAnimatedModelSections (0, angles), "rotation.mdl");
+        return data.animations.at (0).boneFrames.at (0).at (0).rotation;
+    };
+    const auto a = rotation ({ -0.26816562f, 0.20068975f, -0.047022402f });
+    CHECK (a.x == -0.13063827f);
+    CHECK (a.z == -0.009792787f);
+    const auto b = rotation ({ -0.2680816f, 0.19665055f, -0.046074588f });
+    CHECK (b.w == 0.9862837f);
 }
 
 TEST_CASE ("MDL bone controls retain their extra animation pose tracks", "[mdl][animation][solver-track-mask]") {

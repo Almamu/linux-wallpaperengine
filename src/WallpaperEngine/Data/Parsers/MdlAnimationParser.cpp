@@ -18,6 +18,17 @@ using namespace WallpaperEngine::Data::Parsers;
 namespace {
 constexpr size_t SECTION_HEADER_SIZE = 9;
 
+// MDLA bone keys round each half-angle function to float before the
+// quaternion products. A one-bit error here can move a skinned edge.
+glm::quat boneKeyRotation (const glm::vec3& euler) {
+    const glm::dvec3 half = glm::dvec3 (euler) * 0.5;
+    const glm::vec3 c (glm::cos (half)), s (glm::sin (half));
+    return glm::quat (
+        c.x * c.y * c.z + s.x * s.y * s.z, s.x * c.y * c.z - c.x * s.y * s.z,
+        c.x * s.y * c.z + s.x * c.y * s.z, c.x * c.y * s.z - s.x * s.y * c.z
+    );
+}
+
 template <typename T> T readValue (const std::vector<char>& data, size_t& offset, const size_t end) {
     if (offset > end || sizeof (T) > end - offset || offset + sizeof (T) > data.size ()) {
 	throw std::runtime_error ("animation data ends unexpectedly");
@@ -765,7 +776,7 @@ void parseAnimations (
 		for (int component = 0; component < 3; component++) {
 		    eulerRotation[component] = readValue<float> (data, offset, sectionEnd);
 		}
-		frame.rotation = glm::quat (eulerRotation);
+		frame.rotation = boneKeyRotation (eulerRotation);
 		for (int component = 0; component < 3; component++) {
 		    frame.scale[component] = readValue<float> (data, offset, sectionEnd);
 		}
