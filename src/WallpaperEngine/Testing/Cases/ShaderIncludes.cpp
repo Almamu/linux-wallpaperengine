@@ -582,6 +582,29 @@ void main() {
     }
 }
 
+TEST_CASE ("eight-tap shine accumulates rounded weights on the measured revision", "[shader][shine-gain]") {
+    const auto shaders = compileLinked ("void main() { gl_Position = vec4(0.0); }", R"(
+uniform float g_Intensity;
+uniform sampler2D g_Texture0;
+void main() {
+    vec4 albedo = vec4(0.0);
+    for (int i = 0; i < 8; ++i) {
+        vec4 sample = texSample2D(g_Texture0, vec2(float(i)));
+        albedo += sample * (float(i) / 7.0);
+    }
+    gl_FragColor = vec4(g_Intensity * 0.375 * albedo.rgb, saturate(g_Intensity * 0.375 * albedo.a));
+}
+)", {});
+    for (bool legacy : { false, true }) {
+        auto fragment = shaders.second;
+        if (legacy) fragment.insert (fragment.find ('\n') + 1, "// Legacy arithmetic effects/shine_cast\n");
+        const auto result = GLSLContext::get ().toGlsl (shaders.first, fragment);
+        const auto active = result.second.substr (0, result.second.find ("#if 0"));
+        CHECK ((active.find ("albedo = fma(_sample, vec4(float(i) * (1.0 / 7.0)), albedo)") != std::string::npos) == legacy);
+        CHECK ((active.find ("precise float gain = g_Intensity * 0.375") != std::string::npos) == legacy);
+    }
+}
+
 TEST_CASE ("static drop noise rounds the X product before adding Y", "[shader][drop-seed]") {
     const std::string fragment = R"(
 uniform float g_Time;

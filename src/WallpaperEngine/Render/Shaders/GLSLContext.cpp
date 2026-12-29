@@ -310,6 +310,28 @@ void preserveShineDirection (std::string& vertex) {
     vertex.insert (vertex.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// The eight-tap shine pass multiplies by a rounded reciprocal before
+// accumulating each sample. Round the final gain before modulating RGBA.
+void preserveShineCast (std::string& source) {
+    constexpr std::string_view tap = "albedo += (_sample * (float(i) / 7.0));";
+    constexpr std::string_view output =
+        "out_FragColor = vec4(albedo.xyz * (g_Intensity * 0.375), clamp((g_Intensity * 0.375) * albedo.w, 0.0, 1.0));";
+    const auto at = source.find (tap);
+    const auto end = source.find (output, at);
+    if (end == std::string::npos) return;
+
+    source.replace (end, output.size (),
+        "\n#ifdef GL_ARB_gpu_shader5\n"
+        "    precise float gain = g_Intensity * 0.375;\n"
+        "    out_FragColor = vec4(albedo.xyz * gain, clamp(gain * albedo.w, 0.0, 1.0));\n"
+        "#else\n    " + std::string (output) + "\n#endif\n");
+    source.replace (at, tap.size (),
+        "\n#ifdef GL_ARB_gpu_shader5\n"
+        "        albedo = fma(_sample, vec4(float(i) * (1.0 / 7.0)), albedo);\n"
+        "#else\n        " + std::string (tap) + "\n#endif\n");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // Keep sample weight and final gain separate. Combining either factor
 // with the tap first can change the rounded opacity of a light shaft.
 void preserveGodrayCast (std::string& source) {
@@ -1063,6 +1085,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         auto driverVertex = vertexCompiler.compile ();
         if (vertex.find ("// Legacy arithmetic effects/shine_cast\n") != std::string::npos) {
             preserveShineDirection (driverVertex);
+        }
+        if (fragment.find ("// Legacy arithmetic effects/shine_cast\n") != std::string::npos) {
+            preserveShineCast (driverFragment);
         }
         if (vertex.find ("// Processed shader genericparticle\n") != std::string::npos) {
             preserveTrailArithmetic (driverVertex, driverFragment);

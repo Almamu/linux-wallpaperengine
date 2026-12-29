@@ -2702,7 +2702,8 @@ const std::string& ShaderUnit::compile () {
     // Only the measured revisions use the fused driver translations.
     if ((m_type == GLSLContext::UnitType_Fragment
          && ((m_file == "effects/waterflow" && shaderSourceHash (m_content) == 0x4d09e108d021cb27ULL)
-             || (m_file == "effects/waterripple" && shaderSourceHash (m_content) == 0x122eeac400270174ULL)))
+             || (m_file == "effects/waterripple" && shaderSourceHash (m_content) == 0x122eeac400270174ULL)
+             || (m_file == "effects/shine_cast" && shaderSourceHash (m_content) == 0x56f8c6d3b18667fbULL)))
         || (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/shine_cast"
             && shaderSourceHash (m_content) == 0xd5c29613e61910ddULL))
         m_final += "// Legacy arithmetic " + m_file + "\n";
