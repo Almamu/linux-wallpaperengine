@@ -544,7 +544,15 @@ void preserveGodrayCast (std::string& source) {
             "    precise\n"
             "#endif\n"
             "    float lwe_RayGain = " + gain + ";\n    ");
-        source.replace (at, tap.size (), "albedo += _sample * lwe_RayWeights[i];");
+        // The 30-tap single-color cast accumulates each weighted sample
+        // with one rounding. A separate multiply can shift opacity by one level.
+        const bool fused = count == 30 && second == std::string::npos
+            && source.find ("uniform vec3 g_ColorRays;") != std::string::npos;
+        source.replace (at, tap.size (), fused
+            ? "\n#ifdef GL_ARB_gpu_shader5\n"
+              "        albedo = fma(_sample, vec4(lwe_RayWeights[i]), albedo);\n"
+              "#else\n        albedo += _sample * lwe_RayWeights[i];\n#endif\n"
+            : "albedo += _sample * lwe_RayWeights[i];");
         // A loop-local weight can still be reassociated into sample * i * reciprocal.
         std::string weights = "const float lwe_RayWeights[] = float[](";
         for (int i = 0; i < count; ++i) {
