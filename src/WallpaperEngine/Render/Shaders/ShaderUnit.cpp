@@ -2731,6 +2731,8 @@ const std::string& ShaderUnit::compile () {
                      || shaderSourceHash (m_content) == 0xeeca18996ac33888ULL))
              || (m_file == "effects/foliagesway" && shaderSourceHash (m_content) == 0xa0e0edfad609d44bULL
                  && m_link && shaderSourceHash (m_link->m_content) == 0xafbe314004e39aeaULL)
+             || (m_file == "effects/filmgrain" && shaderSourceHash (m_content) == 0x3e45cc08b8c4cd88ULL
+                 && m_link && shaderSourceHash (m_link->m_content) == 0x941ca21320f58181ULL)
              || (m_file == "effects/caustics" && shaderSourceHash (m_content) == 0x97e287cc4b557fa4ULL
                  && m_link && shaderSourceHash (m_link->m_content) == 0xbcdb8fde81450a67ULL)
              || (m_file == "effects/shine_cast" && shaderSourceHash (m_content) == 0x56f8c6d3b18667fbULL)))

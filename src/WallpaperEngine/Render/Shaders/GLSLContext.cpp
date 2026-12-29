@@ -51,6 +51,22 @@ void preserveGaussianArithmetic (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// The dark half of the stock film grain soft-light curve uses a MAD.
+// Preserve its rounding after the GLSL 330 translation.
+void preserveFilmGrain (std::string& source) {
+    constexpr std::string_view blend = "vec3 ApplyBlending(int blendMode, vec3 A, vec3 B, float opacity)\n{";
+    const auto begin = source.find (blend);
+    if (begin == std::string::npos || source.find ("ApplyBlending(12,") == std::string::npos) return;
+    source.insert (begin + blend.size (), R"(
+#ifdef GL_ARB_gpu_shader5
+    precise vec3 low = fma(A + A, B, (1.0 - 2.0 * B) * (A * A));
+    vec3 high = sqrt(A) * (2.0 * B - 1.0) + (A + A) * (1.0 - B);
+    return mix(A, mix(high, low, lessThan(B, vec3(0.5))), vec3(opacity));
+#endif
+)");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // The stock lighting shader uses MAD for both GGX denominators, then squares
 // the distribution denominator before multiplying by pi. SPIRV-Cross lowers
 // fma to two operations for GLSL 330, so restore it in the driver source.
@@ -1171,6 +1187,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         }
         if (vertex.find ("// Processed shader genericparticle\n") != std::string::npos) {
             preserveTrailArithmetic (driverVertex, driverFragment);
+        }
+        if (fragment.find ("// Legacy arithmetic effects/filmgrain\n") != std::string::npos) {
+            preserveFilmGrain (driverFragment);
         }
         if (fragment.find ("// Legacy arithmetic effects/caustics\n") != std::string::npos) {
             preserveCausticsCoordinates (driverFragment);
