@@ -204,6 +204,7 @@ public:
     const glm::vec2* getMousePosition () const;
     const glm::vec2* getMousePositionLast () const;
     const glm::vec2* getMousePositionNormalized () const;
+    [[nodiscard]] glm::vec3 getCursorWorldPosition () const;
     [[nodiscard]] glm::vec2 getCameraParallaxCursor () const;
     const glm::vec2* getParallaxPosition () const;
 
@@ -415,6 +416,7 @@ private:
     glm::vec2 m_mousePosition = {};
     glm::vec2 m_mousePositionLast = {};
     glm::vec2 m_mousePositionNormalized = {};
+    std::optional<glm::vec2> m_cursorNdc;
     // Camera and shader cursors use canvas pixels in orthographic scenes and
     // centered, normalized displacements in perspective scenes.
     glm::vec2 m_cameraParallaxDisplacement = {};

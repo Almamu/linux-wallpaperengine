@@ -7,6 +7,7 @@
 #include "WallpaperEngine/Render/Objects/CText.h"
 #include "WallpaperEngine/Render/Objects/CShape.h"
 
+#include "WallpaperEngine/Render/Utils/CanvasProjection.h"
 #include "WallpaperEngine/Render/WallpaperState.h"
 
 #include "CScene.h"
@@ -2048,6 +2049,8 @@ glm::vec2 CScene::updateMouse (const glm::ivec4& viewport) {
 
     // Invert previous normalization of Y to match what the shader expects
     double mouseY = 1.0 - normalizedMouseY;
+    // Preserve viewport precision before cropping or flipping the shader UVs.
+    m_cursorNdc = glm::vec2 (static_cast<float> (mouseX) * 2.0f - 1.0f, 1.0f - static_cast<float> (mouseY) * 2.0f);
 
     this->m_mousePosition.x = this->m_mousePositionNormalized.x;
     this->m_mousePosition.y = uvs.vstart + mouseY * (uvs.vend - uvs.vstart);
@@ -2480,6 +2483,26 @@ const glm::vec2* CScene::getMousePosition () const { return &this->m_mousePositi
 const glm::vec2* CScene::getMousePositionLast () const { return &this->m_mousePositionLast; }
 
 const glm::vec2* CScene::getMousePositionNormalized () const { return &this->m_mousePositionNormalized; }
+
+glm::vec3 CScene::getCursorWorldPosition () const {
+    const auto& state = getState ();
+    const auto scale = m_camera->getViewportScale ();
+    if (!m_cursorNdc || !m_camera->isOrthogonal () || m_camera->getZoom () != 1.0f
+        || m_camera->getLookAt () != glm::mat4 (1.0f) || (scale.x <= 1.0f && scale.y <= 1.0f)
+        || state.getTextureUVsScaling () != WallpaperState::TextureUVsScaling::ZoomFillUVs) {
+        return m_camera->screenToWorld (m_mousePositionNormalized);
+    }
+
+    // SceneScript unprojects through the cropped, Y-up canvas. Keep its
+    // +/-2000 depth range because it also affects XY rounding in the inverse.
+    auto canvas = Render::Utils::fillCanvasProjection (glm::mat4 (1.0f),
+        { m_camera->getWidth (), m_camera->getHeight () }, { state.getViewportWidth (), state.getViewportHeight () });
+    canvas[3].y = -canvas[3].y;
+    canvas[2].z = 1.0f / 4000.0f;
+    canvas[3].z = 0.5f;
+    const glm::vec4 point = glm::inverse (canvas) * glm::vec4 (*m_cursorNdc, 0.5f, 1.0f);
+    return glm::vec3 (glm::vec2 (point) / point.w, 0.0f);
+}
 
 glm::vec2 CScene::getCameraParallaxCursor () const {
     if (m_camera->isOrthogonal ()) return m_cameraParallaxDisplacement;

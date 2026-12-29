@@ -1389,8 +1389,7 @@ JSValue ScriptEngine::makeCursorEvent (
 void ScriptEngine::dispatchCursorEvents () {
     const auto& input = this->m_scene.getContext ().getInputContext ().getMouseInput ();
     const bool leftDown = input.leftClick () == Input::MouseClickStatus::Clicked;
-    const glm::vec3 worldPosition
-	= this->m_scene.getCamera ().screenToWorld (*this->m_scene.getMousePositionNormalized ());
+    const glm::vec3 worldPosition = this->m_scene.getCursorWorldPosition ();
     const glm::vec3 cursorDelta
 	= worldPosition - this->m_lastCursorWorldPosition.value_or (worldPosition + glm::vec3 (1.0f));
     const bool moved = !this->m_lastCursorWorldPosition.has_value ()

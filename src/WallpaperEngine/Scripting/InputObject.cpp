@@ -10,7 +10,7 @@ JSValue get_cursor_world_position (JSContext* ctx, JSValueConst this_val, int ar
     JSClassID classId;
     auto* input = static_cast<InputObject*> (JS_GetAnyOpaque (this_val, &classId));
     const auto& scene = input->getScene ();
-    const glm::vec3 position = scene.getCamera ().screenToWorld (*scene.getMousePositionNormalized ());
+    const glm::vec3 position = scene.getCursorWorldPosition ();
 
     JSValue result = scene.getScriptEngine ().getAdapters ().vec3->instantiate ();
     JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, position.x));
