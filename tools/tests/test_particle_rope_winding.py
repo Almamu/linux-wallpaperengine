@@ -91,6 +91,50 @@ class ParticleRopeWinding(unittest.TestCase):
                     unculled, culled = self.render_culling_pair(renderer, case)
                     self.assertGreater(culled, unculled * .9, (unculled, culled))
 
+    def test_short_rope_trail_defaults_to_four_history_samples(self):
+        from PIL import ImageChops
+
+        frames = []
+        with tempfile.TemporaryDirectory(prefix='lwe-short-rope-trail-') as directory:
+            for name, settings in (('implicit', {}), ('explicit', {'segments': 4})):
+                root = Path(directory) / name
+                scene = write_rope_probe(root, 'ropetrail', 'ortho', 'nocull')
+                path = root / 'particles/probe.json'
+                definition = json.loads(path.read_text())
+                definition['emitter'][0]['delay'] = .1
+                definition['initializer'][-1].update(min='320 0 0', max='320 0 0')
+                definition['renderer'] = [{'name': 'ropetrail', 'length': .2, **settings}]
+                path.write_text(json.dumps(definition))
+
+                scene['objects'][0]['origin']['script'] = """let ticks=0, steps=0;
+export function init(value) {
+    thisLayer.instance.rate=0;
+    return value;
+}
+export function update(value) {
+    ++ticks;
+    thisLayer.instance.rate=0;
+    if (ticks>4 && steps<18 && engine.frametime>.0001 && engine.frametime<.08) {
+        thisLayer.instance.rate=.03125/engine.frametime;
+        ++steps;
+    }
+    return value;
+}"""
+                # Draw the entire stock vertex shader's ribbon, including its oldest interval.
+                (root / 'shaders').mkdir()
+                (root / 'shaders/genericropeparticle.frag').write_text(
+                    'void main() { gl_FragColor = vec4(1.0); }\n')
+                frame, _ = render_scene(self, root, scene, frames=60, fps=60)
+                self.assertGreater(visible_pixels(frame), 20, name)
+                frames.append(frame)
+
+        self.assertIsNone(ImageChops.difference(*frames).getbbox(),
+                          'An omitted history count must render exactly like four samples')
+        left, _, right, _ = frames[0].getbbox()
+        # A .05 s countdown resets every two .03125 s steps. On the final
+        # step the live head is seven 10-pixel steps beyond the oldest sample.
+        self.assertAlmostEqual(right - left, 70, delta=2)
+
     def test_ordinary_rope_subdivision_one_curves_between_particles(self):
         positions = [(-126, 72, 0), (-72, 0, 0), (56, 0, 0), (122, 64, 0)]
         with tempfile.TemporaryDirectory(prefix='lwe-rope-curve-') as directory:

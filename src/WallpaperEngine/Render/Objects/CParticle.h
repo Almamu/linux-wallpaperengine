@@ -118,9 +118,6 @@ constexpr uint32_t DEFAULT_MAX_PARTICLES = 1000;
  */
 struct ParticleInstance {
     uint64_t serial = 0; // Stable across pool compaction; never reused by this emitter.
-    struct TrailPoint {
-	glm::vec3 position { 0.0f };
-    };
 
     // Position and movement
     glm::vec3 position { 0.0f };
@@ -161,9 +158,7 @@ struct ParticleInstance {
 
     // Rope trails follow one particle through time. Keeping the history on the
     // particle also makes order-preserving compaction move it with its owner.
-    std::vector<TrailPoint> trailHistory;
-    TrailPoint trailLastFrame;
-    bool trailLastFrameValid { false };
+    std::vector<glm::vec3> trailHistory;
 
     // Get normalized lifetime position (0.0 to 1.0)
     float getLifetimePos () const {
@@ -427,7 +422,6 @@ protected:
     };
     void renderSprites (const ReflectionView* reflection = nullptr);
     void renderRope ();
-    void renderRopeTrail ();
     void updateRopeTrailHistory (float dt);
     struct RendererPass {
         std::unique_ptr<ImageEffectPassOverride> overrides;
@@ -614,8 +608,8 @@ private:
     // Rope renderer (rope + ropetrail both use genericropeparticle shader)
     bool m_useRopeRenderer { false };
     bool m_useRopeTrailRenderer { false };
-    int m_ropeSubdivision { 4 }; // Catmull-Rom subdivisions between points (smoothing)
-    int m_ropeSegments { 8 }; // ropetrail: historical position snapshots per particle
+    int m_ropeSubdivision { 4 }; // interior samples per cubic segment
+    int m_ropeSegments { 4 }; // ropetrail: historical position snapshots per particle
     float m_ropeUVScale { 1.0f };
     float m_ropeMeanLifetime { 0.0f };
     float m_ropeEmitterRate { 0.0f };
@@ -623,12 +617,12 @@ private:
     bool m_ropeUVSmoothing { true }; // rope only
     bool m_ropeFadeAlpha { false };
     bool m_ropeFadeSize { false };
-    float m_ropeHistoryTimer { 0.0f };
+    float m_ropeSamplePeriod { 0.0f };
+    float m_ropeSampleCountdown { 0.0f };
 
     // Per-vertex float counts for different renderer types
     static constexpr int SPRITE_FLOATS_PER_VERTEX = 17;
-    static constexpr int ROPE_FLOATS_PER_VERTEX = 26;
-    static constexpr int CURVE_FLOATS_PER_VERTEX = ROPE_FLOATS_PER_VERTEX + 1;
+    static constexpr int ROPE_FLOATS_PER_VERTEX = 27;
 
     // Roots and children draw from the same scene stream in simulation order.
     std::mt19937& m_rng;

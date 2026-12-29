@@ -853,7 +853,6 @@ struct ParticleRenderer {
     float minLength;
     float subdivision;
     float segments; // ropetrail: number of history segments per particle
-    bool segmentsExplicit;
     float uvScale;
     bool uvScrolling;
     bool uvSmoothing; // rope only: reduces flickering when lifetimes are identical

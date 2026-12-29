@@ -1523,7 +1523,6 @@ ParticleRenderer ObjectParser::parseParticleRenderer (const JSON& it) {
 	.minLength = it.optional ("minlength", 0.0f),
 	.subdivision = it.optional ("subdivision", subdivisionDefault),
 	.segments = it.optional ("segments", 4.0f),
-	.segmentsExplicit = it.contains ("segments"),
 	.uvScale = it.optional ("uvscale", 1.0f),
 	.uvScrolling = it.optional ("uvscrolling", false),
 	.uvSmoothing = it.optional ("uvsmoothing", true),
