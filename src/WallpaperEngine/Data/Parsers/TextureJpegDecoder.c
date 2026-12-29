@@ -26,14 +26,16 @@ static int decode (struct Decoder* decoder, const unsigned char* bytes, int size
     j_decompress_ptr jpeg = &decoder->jpeg;
     jpeg_create_decompress (jpeg);
     jpeg_mem_src (jpeg, bytes, (unsigned long) size);
-    // Retain only marker presence for the baseline JFIF check.
+    // Retain only marker presence for the baseline 4:2:0 check.
     jpeg_save_markers (jpeg, JPEG_APP0 + 1, 1);
     jpeg_save_markers (jpeg, JPEG_APP0 + 2, 1);
     if (jpeg_read_header (jpeg, TRUE) != JPEG_HEADER_OK || jpeg->data_precision != 8
 	|| jpeg->jpeg_color_space != JCS_YCbCr || jpeg->num_components != 3) return 0;
 
     const jpeg_component_info* components = jpeg->comp_info;
-    const int baseline420 = jpeg->is_baseline && jpeg->saw_JFIF_marker && !jpeg->saw_Adobe_marker
+    // Compiled lower mips can start with a quantization table (DQT) instead of APP0/JFIF.
+    const int startsWithDqt = size >= 4 && bytes[2] == 0xff && bytes[3] == 0xdb;
+    const int baseline420 = jpeg->is_baseline && (jpeg->saw_JFIF_marker || startsWithDqt) && !jpeg->saw_Adobe_marker
 	&& !jpeg->marker_list && components[0].h_samp_factor == 2 && components[0].v_samp_factor == 2;
     // Compiled Adobe YCbCr textures can carry EXIF and ICC markers. With
     // full-resolution chroma the IJG color conversion still affects rounding.

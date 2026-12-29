@@ -85,14 +85,21 @@ TEST_CASE ("compiled JPEG mips match native top-down RGBA", "[texture][jpeg]") {
     const auto& native = TextureJpegFixture::nativeRgba;
     static_assert (sizeof (native) == width * height * 4);
 
+    std::string payload (reinterpret_cast<const char*> (jpeg), sizeof (jpeg));
+    SECTION ("with JFIF header") {}
+    SECTION ("compiled mip without JFIF header") {
+        // Remove APP0, leaving the same 4:2:0 coefficients and quantization tables.
+        payload.erase (2, 18);
+    }
+
     std::string bytes ("TEXV0005", 9);
     bytes.append ("TEXI0001", 9);
     for (uint32_t value : { uint32_t (TextureFormat_ARGB8888), uint32_t (TextureFlags_ClampUVs),
 			   width, height, width, height, 0u }) appendValue (bytes, value);
     bytes.append ("TEXB0003", 9);
     for (uint32_t value : { 1u, uint32_t (FIF_JPEG), 1u, width, height, 0u,
-			   uint32_t (sizeof (jpeg)), uint32_t (sizeof (jpeg)) }) appendValue (bytes, value);
-    bytes.append (reinterpret_cast<const char*> (jpeg), sizeof (jpeg));
+			   uint32_t (payload.size ()), uint32_t (payload.size ()) }) appendValue (bytes, value);
+    bytes.append (payload);
     const auto parseTexture = [&] {
 	return TextureParser::parse (BinaryReader (std::make_shared<std::istringstream> (bytes, std::ios::binary)));
     };
