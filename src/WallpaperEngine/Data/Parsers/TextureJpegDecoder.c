@@ -37,9 +37,10 @@ static int decode (struct Decoder* decoder, const unsigned char* bytes, int size
 	&& !jpeg->marker_list && components[0].h_samp_factor == 2 && components[0].v_samp_factor == 2;
     // Compiled Adobe YCbCr textures can carry EXIF and ICC markers. With
     // full-resolution chroma the IJG color conversion still affects rounding.
-    const int progressive444 = jpeg->progressive_mode && jpeg->saw_Adobe_marker && jpeg->Adobe_transform == 1
+    const int adobe444 = (jpeg->is_baseline || jpeg->progressive_mode)
+	&& jpeg->saw_Adobe_marker && jpeg->Adobe_transform == 1
 	&& components[0].h_samp_factor == 1 && components[0].v_samp_factor == 1;
-    if ((!baseline420 && !progressive444)
+    if ((!baseline420 && !adobe444)
 	|| components[1].h_samp_factor != 1 || components[1].v_samp_factor != 1
 	|| components[2].h_samp_factor != 1 || components[2].v_samp_factor != 1) return 0;
 
