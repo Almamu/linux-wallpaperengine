@@ -321,6 +321,35 @@ TEST_CASE ("particle size bounds distinguish omissions from authored values", "[
     }
 }
 
+TEST_CASE ("scalar particle rotation bounds apply only to Z", "[particle][rotationrandom][parser]") {
+    using namespace WallpaperEngine::Data::Model;
+    Project project {};
+    const auto object = WallpaperEngine::Data::Parsers::ObjectParser::parse (
+        WallpaperEngine::Data::JSON::JSON::parse (R"({"id":28,"particle":{"initializer":[
+            {"name":"rotationrandom","min":-0.4,"max":-0.3},
+            {"name":"rotationrandom","min":"-1 -2 -3","max":"4 5 6"},
+            {"name":"rotationrandom"}
+        ]}})"), project
+    );
+    const auto* particle = object->as<Particle> ();
+    REQUIRE (particle != nullptr);
+    const struct { glm::vec3 min, max; } bounds[] = {
+        {{0, 0, -0.4f}, {0, 0, -0.3f}},
+        {{-1, -2, -3}, {4, 5, 6}},
+        {{0, 0, 0}, {0, 0, glm::two_pi<float> ()}}
+    };
+    REQUIRE (particle->initializers.size () == std::size (bounds));
+    for (size_t i = 0; i < std::size (bounds); ++i) {
+        CAPTURE (i);
+        const auto* initializer = particle->initializers[i]->as<RotationRandomInitializer> ();
+        REQUIRE (initializer != nullptr);
+        REQUIRE (initializer->min != nullptr);
+        REQUIRE (initializer->max != nullptr);
+        CHECK (initializer->min->value->getVec3 () == bounds[i].min);
+        CHECK (initializer->max->value->getVec3 () == bounds[i].max);
+    }
+}
+
 TEST_CASE ("particle start time retains signed fractional seconds", "[particle][starttime]") {
     WallpaperEngine::Data::Model::Project project {};
     for (const auto& [authored, expected] : std::initializer_list<std::pair<const char*, float>> {

@@ -1249,10 +1249,15 @@ ParticleInitializerUniquePtr ObjectParser::parseParticleInitializer (const JSON&
 	    it.user ("min", properties, 0.1f), it.user ("max", properties, 0.2f), it.optional ("controlpoint", 0)
 	);
     } else if (name == "rotationrandom") {
-	return std::make_unique<RotationRandomInitializer> (
-	    it.user ("min", properties, glm::vec3 (0.0f)),
-	    it.user ("max", properties, glm::vec3 (0.0f, 0.0f, glm::two_pi<float> ()))
-	);
+	// Legacy scalar angles rotate in the sprite plane. A vector can also tilt it.
+	const auto angle = [&] (const char* key, float fallback) {
+	    const auto value = it.optional (key);
+	    if (value && value->is_number ()) {
+		return Builders::UserSettingBuilder::fromValue (glm::vec3 (0.0f, 0.0f, value->get<float> ()));
+	    }
+	    return it.user (key, properties, glm::vec3 (0.0f, 0.0f, fallback));
+	};
+	return std::make_unique<RotationRandomInitializer> (angle ("min", 0.0f), angle ("max", glm::two_pi<float> ()));
     } else if (name == "angularvelocityrandom") {
 	return std::make_unique<AngularVelocityRandomInitializer> (
 	    it.user ("min", properties, glm::vec3 (0.0f, 0.0f, -5.0f)),
