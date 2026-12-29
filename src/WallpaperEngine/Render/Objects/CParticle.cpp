@@ -759,11 +759,12 @@ void CParticle::rebaseRenderTime (double offset) {
 }
 
 void CParticle::prepareWorldBirths () {
-    // Native samples the emitter before scripts move the parent. Socket poses
-    // and particle-system children are resolved by their own update paths.
-    if ((m_particle.flags & 1) != 0 && m_particle.parent && !m_particle.attachment) {
-        m_parentedBirthMatrix = resolveWorldMatrix ();
+    if ((m_particle.flags & 1) == 0 || !m_particle.parent) return;
+    if (m_particle.attachment) {
+        const auto* image = dynamic_cast<const CImage*> (getScene ().getObject (*m_particle.parent));
+        if (!image || !image->preparesSockets ()) return;
     }
+    m_parentedBirthMatrix = resolveWorldMatrix ();
 }
 
 bool CParticle::updateForRender () {

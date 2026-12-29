@@ -926,9 +926,12 @@ glm::mat4 stepSpring (
     }
     // Native caps the tip's travel at 900 units per second.
     const float drag = std::min (glm::length (tip - lagging), 900.0f * dt);
-    const glm::quat follow = glm::rotation (
-	directionOr (tip, glm::vec3 (1.0f, 0.0f, 0.0f)), directionOr (lagging, glm::vec3 (1.0f, 0.0f, 0.0f))
-    );
+    // The spring solver scales both vectors by a single reciprocal length.
+    const auto followDirection = [] (const glm::vec3& vector) {
+	const float length = glm::length (vector);
+	return length > 1e-6f ? vector * (1.0f / length) : glm::vec3 (1.0f, 0.0f, 0.0f);
+    };
+    const glm::quat follow = glm::rotation (followDirection (tip), followDirection (lagging));
 
     if (spring.rotation) {
 	const float degree = glm::radians (1.0f);
@@ -1039,7 +1042,6 @@ MdlPose MdlAnimationEvaluator::evaluate (
     pose.dependencyWeights = sampleDependencies (animationData, activeAnimations, physics);
     if (!ropes && physics && physics->ropeFallbackModel) physics->model = *physics->ropeFallbackModel;
     const bool ownerTraversal = ropes && !ropes->legacyWholeSkeleton;
-    const bool springAfterDependencies = ownerTraversal || animationData.dependencyCount != 0;
     glm::mat4 toLocal (1.0f);
     if (ropes) {
         toLocal = glm::inverse (physics->model);
@@ -1110,23 +1112,17 @@ MdlPose MdlAnimationEvaluator::evaluate (
 
 	const auto parent = animationData.bones[bone].parent;
 	const glm::mat4 parentWorld = parent >= 0 ? pose.worldBones[parent] : glm::mat4 (1.0f);
-	glm::mat4 localMatrix = poseMatrix (
+	const glm::mat4 localMatrix = poseMatrix (
 	    local ? *local : matrixPose (skeletonBone.referenceLocal.value_or (skeletonBone.bindLocal))
 	);
-	if (simulate && skeletonBone.spring && !springAfterDependencies) {
-	    localMatrix *= stepSpring (
-		*skeletonBone.spring, *physics, physics->state.bones[bone], physics->state.previousWorld[bone],
-		parentWorld * localMatrix
-	    );
-	}
 	if (!locals.empty ()) locals[bone] = localMatrix;
 	pose.worldBones[bone] = boneProduct (parentWorld, localMatrix);
         for (const auto& dependency : skeletonBone.dependencies) {
             pose.worldBones[bone] = blendDependency (pose.worldBones[bone], pose.worldBones[dependency.source],
                 pose.dependencyWeights[dependency.weight]);
         }
-        // The ordinary owner walk applies dependencies before spring inertia and publication.
-        if (springAfterDependencies && simulate && skeletonBone.spring) {
+        // Spring inertia acts on the assembled bone, after parent and dependency transforms.
+        if (simulate && skeletonBone.spring) {
             const auto spring = stepSpring (
                 *skeletonBone.spring, *physics, physics->state.bones[bone], physics->state.previousWorld[bone],
                 pose.worldBones[bone]

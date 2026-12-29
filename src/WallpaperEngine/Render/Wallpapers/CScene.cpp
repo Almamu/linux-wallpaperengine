@@ -1088,6 +1088,14 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	}
     }
 
+    // Model visibility and particle births read the current pose before draw time.
+    const auto prepareSockets = [this] {
+	for (auto* object : m_objectsByRenderOrder) {
+	    if (auto* image = dynamic_cast<Objects::CImage*> (object)) image->preparePuppetPose ();
+	}
+    };
+    const auto objectCount = m_objects.size ();
+    prepareSockets ();
     for (auto* object : m_objectsByRenderOrder) {
 	if (auto* particle = dynamic_cast<Objects::CParticle*> (object)) particle->prepareWorldBirths ();
     }
@@ -1154,6 +1162,7 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 
     // Material init hooks can append or reorder layers; destruction waits for the next frame.
     // Prepare this frame's existing models once. Init-created models join the next preparation.
+    if (objectCount != m_objects.size ()) prepareSockets ();
     const auto modelsToPrepare = this->m_objectsByRenderOrder;
     for (const auto& object : modelsToPrepare) {
 	if (auto* model = dynamic_cast<Objects::CModel*> (object)) model->prepareRender ();

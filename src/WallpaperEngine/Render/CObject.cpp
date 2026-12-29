@@ -1,4 +1,5 @@
 #include "CObject.h"
+#include "Objects/CImage.h"
 #include "Utils/Rotation.h"
 
 #include <algorithm>
@@ -229,6 +230,12 @@ glm::mat4 CObject::resolveWorldMatrix () const {
 
     for (int i = count - 1; i >= 0; --i) {
 	world = world * localMatrix (*chain[i], time);
+	if (i == count - 1 && i > 0 && m_scene.getSceneFrame () <= 2) {
+	    const auto* child = dynamic_cast<const Objects::CImage*> (m_scene.getObject (chain[i - 1]->id));
+	    if (child) {
+		if (const auto origin = child->initialPuppetParentOrigin ()) world[3] = glm::vec4 (*origin, 1.0f);
+	    }
+	}
 
 	// Attachments live on the parent and are inserted between that parent's local
 	// transform and the attached child's local transform.

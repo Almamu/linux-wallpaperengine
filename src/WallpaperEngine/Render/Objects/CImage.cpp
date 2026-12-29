@@ -199,6 +199,10 @@ CImage::ResolvedTransform CImage::resolveTransform (const Object& object) const 
     };
 
     ResolvedTransform resolved = localTransform (*chain[count - 1], time);
+    if (count > 1 && getScene ().getSceneFrame () <= 2) {
+        const auto* child = dynamic_cast<const CImage*> (getScene ().getObject (chain[count - 2]->id));
+        if (child) resolved.origin = child->initialPuppetParentOrigin ().value_or (resolved.origin);
+    }
     for (int i = count - 2; i >= 0; --i) {
 	const Object& child = *chain[i];
 	if (child.attachment.has_value () && child.parent.has_value ()) {
@@ -681,8 +685,8 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	    this->m_puppetAnimation = MdlAnimationParser::load (
 		this->getScene ().getScene ().project, *this->getImage ().model->puppet
 	    );
-	    const auto bindPose = MdlAnimationEvaluator::evaluate (this->m_puppetAnimation, {});
-	    this->m_puppetWorldBones = bindPose.worldBones;
+	    if (!preparesSockets ())
+		m_puppetWorldBones = MdlAnimationEvaluator::evaluate (m_puppetAnimation, {}).worldBones;
 	    this->m_puppetPublishedSceneBones.clear ();
 	    sLog.out (
 		"Loaded puppet animation data ", *this->getImage ().model->puppet,
@@ -700,6 +704,14 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	this->m_puppetDrawRanges = { MdlDrawRange { .indexCount = static_cast<uint32_t> (indices.size ()) } };
 	this->loadPuppetOverlay (mesh, size);
 	this->updatePuppetPositionBuffer (size);
+	// Geometry setup does not publish attachment bones or seed live spring
+	// history. A child can already be prewarming before the first scene tick.
+	if (preparesSockets ()) {
+	    m_puppetWorldBones.clear ();
+	    m_puppetPublishedSceneBones.clear ();
+	    m_puppetPhysics = {};
+	    m_puppetPhysicsTime = 0.0;
+	}
 
 	glGenBuffers (1, &this->m_puppetTexCoord);
 	glBindBuffer (GL_ARRAY_BUFFER, this->m_puppetTexCoord);
@@ -975,19 +987,60 @@ void CImage::selectPuppetAnimations (const double sceneTime) {
     }
 }
 
-void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTransform* transform) {
-    const bool stepRope = transform != nullptr;
-    if (this->m_puppetRawPositions.empty ()) {
-	return;
-    }
+bool CImage::preparesSockets () const {
+    // IK ropes publish a separate world-space buffer and keep their draw-time path.
+    return !m_puppetAnimation.attachments.empty () && m_puppetAnimation.ikGroups.empty ();
+}
 
+void CImage::preparePuppetPose () {
+    if (!m_initialized || !m_hasPuppetMesh || !preparesSockets ()) return;
+    const auto frame = getScene ().getSceneFrame ();
+    if (m_preparedPuppet && m_preparedPuppet->frame == frame) return;
+
+    // Publish one pose before scripts, attachments and model preparation.
+    if (!m_preparedPuppet) m_preparedPuppet = std::make_unique<PreparedPuppet> ();
+    auto& prepared = *m_preparedPuppet;
+    const auto parallax = m_image.model->fullscreen ? glm::vec2 (0.0f) : resolveParallaxOffset ();
+    prepared.sample = evaluatePuppet (m_size, parallax, true);
+    prepared.frame = frame;
+
+    // On the first tick a parent drawn before its child can refresh its world
+    // stamp to the child's existing stamp. The inherited translation stays
+    // at the value sampled by physics for that draw and its sockets.
+    if (frame != 1 || !m_image.parent || m_image.attachment || m_image.model->fullscreen
+        || getScene ().getScene ().camera.projection.isPerspective) return;
+    const auto* parent = dynamic_cast<const CImage*> (getScene ().getObject (*m_image.parent));
+    if (!parent || parent->getImage ().parent) return;
+    prepared.parentId = *m_image.parent;
+    prepared.initialParent = localTransform (parent->getImage (), getScene ().getElapsedTime ());
+    prepared.initialLocal = localTransform (m_image, getScene ().getElapsedTime ());
+}
+
+std::optional<glm::vec3> CImage::initialPuppetParentOrigin () const {
+    if (!m_preparedPuppet || !m_preparedPuppet->initialParent || m_image.attachment
+        || m_image.parent != m_preparedPuppet->parentId) return std::nullopt;
+    const auto* parent = dynamic_cast<const CImage*> (getScene ().getObject (m_preparedPuppet->parentId));
+    if (!parent || parent->getObject ().parent || !parent->m_drewFirstGeometry) return std::nullopt;
+    const auto& initial = *m_preparedPuppet->initialParent;
+    const auto& original = m_preparedPuppet->initialLocal;
+    const auto current = localTransform (parent->getObject (), getScene ().getElapsedTime ());
+    const auto child = localTransform (m_image, getScene ().getElapsedTime ());
+    // The equal stamp survives until the next change, including the following
+    // tick's spring and emission phase before scripts update the parent.
+    if (getScene ().getSceneFrame () == 2 && m_preparedPuppet->firstDrawParent != current.origin)
+        return std::nullopt;
+    if (initial.scale != current.scale || initial.angles != current.angles
+        || original.origin != child.origin || original.scale != child.scale || original.angles != child.angles)
+        return std::nullopt;
+    return initial.origin;
+}
+
+CImage::PuppetSample CImage::evaluatePuppet (const glm::vec2& size, const glm::vec2& parallax, bool stepRope) {
     const double sceneTime = this->getScene ().getElapsedTime ();
     this->selectPuppetAnimations (sceneTime);
 
-    // Spring bones react to the layer's scene motion (scripted origin, parallax). Native steps
-    // them in y-up scene space, so flip the fork's y-down quad back to keep rotation handedness.
-    // ponytail: layer rotation is left out of this matrix; add it when a rotated spring puppet shows up.
-    const glm::vec2 parallax = this->getImage ().model->fullscreen ? glm::vec2 (0.0f) : this->resolveParallaxOffset ();
+    // Keep the quad-based spring fallback for draw-time puppets. Prepared
+    // sockets use the authored layer matrix, including its absolute origin.
     const glm::vec2 center = glm::vec2 (this->m_pos.x + this->m_pos.z, this->m_pos.y + this->m_pos.w) * 0.5f + parallax;
     MdlPhysicsStep physics {
 	.state = this->m_puppetPhysics,
@@ -1005,10 +1058,10 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTr
     );
     if (stepRope || (hasSpringBones && !this->m_puppetAnimation.ikGroups.empty ())) {
         physics.previewRope = !stepRope;
-        if (hasSpringBones) physics.ropeFallbackModel = physics.model;
+        if (hasSpringBones && !preparesSockets ()) physics.ropeFallbackModel = physics.model;
         // Native predicts authored scene-space points through the aligned layer Model.
         // Camera projection, fullscreen geometry and parallax only affect drawing.
-        physics.model = this->resolveLayerModelMatrix ();
+        physics.model = resolveLayerModelMatrix ();
 	physics.rope = MdlRopeStep {
 	    .gravity = scene.physics.gravityDirection->evaluateVec3 (sceneTime)
 		* scene.physics.gravityStrength->evaluateFloat (sceneTime),
@@ -1049,6 +1102,22 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTr
     for (auto& bone : this->m_puppetPublishedSceneBones) bone = physics.model * bone;
     this->m_puppetSkinBones = std::move (pose.skinBones);
 
+    return { std::move (pose), physics.model };
+}
+
+void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTransform* transform) {
+    const bool stepRope = transform != nullptr;
+    if (this->m_puppetRawPositions.empty ()) {
+	return;
+    }
+
+    const glm::vec2 parallax = this->getImage ().model->fullscreen ? glm::vec2 (0.0f) : this->resolveParallaxOffset ();
+    const bool prepared = stepRope && m_preparedPuppet && m_preparedPuppet->frame == getScene ().getSceneFrame ();
+    PuppetSample immediate;
+    if (!prepared) immediate = evaluatePuppet (size, parallax, stepRope);
+    const auto& sample = prepared ? m_preparedPuppet->sample : immediate;
+    const auto& pose = sample.pose;
+    const auto& scene = getScene ().getScene ();
     const auto& mesh = *this->getImage ().model->puppetMesh;
     if (updatePuppetDrawOrder (mesh, this->m_puppetAnimation.defaultDepths, pose.depths, this->m_puppetRangeOrder)) {
 	const auto plan = buildPuppetClippingPlan (mesh, 0, &this->m_puppetRangeOrder);
@@ -1109,7 +1178,7 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTr
         }
         // The ordinary quad bakes a flattened parent transform into its vertices.
         // Compensate in its existing draw basis to retain the full affine puppet pose.
-        puppetToDraw = glm::inverse (this->m_sceneModelMatrix) * sceneBasis * physics.model;
+        puppetToDraw = glm::inverse (this->m_sceneModelMatrix) * sceneBasis * sample.model;
     }
 
     const bool morphColor = !body.morphTargets.empty () && (body.flags & 0x1000) != 0
@@ -2920,6 +2989,13 @@ void CImage::render () {
     // Always update screen transform (handles rotation + parallax dynamically);
     // fullscreen/autosize/locked layers are excluded from parallax inside
     const auto transform = this->updateGeometryBuffers ();
+    if (scene.getSceneFrame () == 1) {
+        m_drewFirstGeometry = true;
+        if (initialPuppetParentOrigin ()) {
+            const auto& parent = scene.getObject (m_preparedPuppet->parentId)->getObject ();
+            m_preparedPuppet->firstDrawParent = localTransform (parent, scene.getElapsedTime ()).origin;
+        }
+    }
     this->updateScreenSpacePosition (transform);
     this->updateEffectSceneMatrix (transform);
 

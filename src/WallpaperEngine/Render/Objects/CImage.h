@@ -54,6 +54,8 @@ public:
     void render () override;
     [[nodiscard]] bool isVolumetricBarrier () const override;
     void prepareRenderEffects ();
+    void preparePuppetPose ();
+    [[nodiscard]] bool preparesSockets () const;
 
     [[nodiscard]] const Image& getImage () const;
     [[nodiscard]] bool isCompositionLayer () const;
@@ -173,6 +175,20 @@ private:
     void renderPuppetAlbedo ();
     [[nodiscard]] const WallpaperEngine::Data::Model::MdlAnimationClip* findPuppetAnimationClip (uint32_t id) const;
     void selectPuppetAnimations (double sceneTime);
+    struct PuppetSample {
+        Data::Model::MdlPose pose;
+        glm::mat4 model;
+    };
+    struct PreparedPuppet {
+        PuppetSample sample;
+        uint32_t frame = 0;
+        std::optional<glm::vec3> firstDrawParent;
+        std::optional<ResolvedTransform> initialParent;
+        ResolvedTransform initialLocal;
+        int parentId = 0;
+    };
+    [[nodiscard]] PuppetSample evaluatePuppet (const glm::vec2& size, const glm::vec2& parallax, bool stepRope);
+    [[nodiscard]] std::optional<glm::vec3> initialPuppetParentOrigin () const;
     void updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTransform* transform = nullptr);
     void updatePuppetClippingCommands (const PuppetClippingPlan& plan);
     [[nodiscard]] std::optional<ResolvedTransform> puppetAttachmentTransform (const std::string& name) const;
@@ -242,6 +258,7 @@ private:
     WallpaperEngine::Data::Model::MdlAnimationData m_puppetAnimation = {};
     WallpaperEngine::Data::Model::MdlPhysicsState m_puppetPhysics = {};
     double m_puppetPhysicsTime = 0.0;
+    std::unique_ptr<PreparedPuppet> m_preparedPuppet;
     std::vector<glm::mat4> m_puppetWorldBones = {};
     /** Sampled scene-space API snapshots before each owner's own group solve. */
     std::vector<glm::mat4> m_puppetPublishedSceneBones;
@@ -361,6 +378,7 @@ private:
     std::array<GLfloat, 12> m_cachedTexcoordScene = {};
     bool m_geometryBufferCacheValid = false;
 
+    bool m_drewFirstGeometry = false;
     bool m_initialized = false;
     struct FinalPassRouting {
 	Effects::CPass* pass;
