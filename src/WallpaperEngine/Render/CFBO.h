@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -93,6 +94,7 @@ private:
     GLuint m_texture = GL_NONE;
     uint32_t m_samples = 1;
     uint32_t m_mipMapCount = 1;
+    mutable std::optional<GLuint> m_reflectionFilter;
     size_t m_approximateGpuBytes = 0;
     /** The main texture is a sampleable depth-comparison attachment, not RGBA color. */
     bool m_depthTexture = false;

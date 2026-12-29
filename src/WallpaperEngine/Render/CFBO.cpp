@@ -434,6 +434,7 @@ void CFBO::clearTextureStorage (const glm::vec4& color) const {
 }
 
 CFBO::~CFBO () {
+    if (m_reflectionFilter.value_or (GL_NONE)) glDeleteProgram (*m_reflectionFilter);
     // free opengl texture and framebuffer
     glDeleteTextures (1, &this->m_texture);
     glDeleteFramebuffers (1, &this->m_framebuffer);
@@ -606,14 +607,170 @@ bool CFBO::hasMipmaps () const {
 
 bool CFBO::targetUsesMipmaps (const std::string_view name) { return name == "_rt_MipMappedFrameBuffer"; }
 
+namespace {
+GLuint createReflectionFilter () {
+    // Six levels fit in a 64-pixel tile. The last group includes the tail.
+    // Store rounded bytes separately: the half-float values written to the
+    // visible texture round differently from the inputs to the next level.
+    static const char* source = R"GLSL(#version 430 core
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(rgba8, binding = 0) writeonly uniform image2D dst[6];
+layout(location = 0) uniform sampler2D scene;
+layout(location = 1) uniform int count;
+layout(location = 2) uniform int base;
+shared uint tile[4096 + 1024];
+
+precise vec4 fp16(vec4 v) {
+    return vec4(unpackHalf2x16(packHalf2x16(v.xy)), unpackHalf2x16(packHalf2x16(v.zw)));
+}
+vec4 rawByte(int i) {
+    return vec4(uvec4(tile[i]) >> uvec4(0,8,16,24) & 255u);
+}
+precise vec4 loadByte(int i) {
+    return fp16(rawByte(i) * fp16(vec4(1.0 / 255.0)));
+}
+uint encode(vec4 c) {
+    uvec4 bytes = uvec4(roundEven(fp16(c * 255.0)));
+    return bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
+}
+vec4 lerp16(vec4 a, vec4 b, float w) {
+    return fp16(fma(fp16(b-a), vec4(w), a));
+}
+
+precise vec4 blendRow(vec4 left, int right, float w) {
+    // Fuse the right sample conversion with subtraction before rounding to half.
+    vec4 delta = fp16(fma(rawByte(right), fp16(vec4(1.0 / 255.0)), -left));
+    return fp16(fma(delta, vec4(w), left));
+}
+void main() {
+    ivec2 size = textureSize(scene, base);
+    ivec2 group = ivec2(gl_WorkGroupID.xy);
+    bvec2 edge = equal(group+1, ivec2(gl_NumWorkGroups.xy));
+    int reductions = 0;
+    for (int k = 0; k < count; ++k) {
+        ivec2 outSize = size >> 1;
+        int side = 32 >> k;
+        ivec2 origin = group * side;
+        ivec2 span = ivec2(edge.x ? outSize.x-origin.x : side, edge.y ? outSize.y-origin.y : side);
+        // The reference runs at most two even 2x2 reductions between filtered levels.
+        bool reduce = k > 0 && reductions < 2 && size == 2*outSize;
+        reductions = reduce ? reductions+1 : 0;
+        // Ping-pong packed bytes between the 64x64 and 32x32 regions.
+        int target = (k & 1) * 4096;
+        int source = 4096-target;
+        for (int n = int(gl_LocalInvocationIndex); n < span.x * span.y; n += 256) {
+            ivec2 p = ivec2(n % span.x,n / span.x);
+            precise vec4 c;
+            if (k == 0 && base == 0) {
+                c = fp16(textureLod(scene,(vec2(origin+p)+0.5)/vec2(outSize),float(base)));
+            } else if (k == 0) {
+                // Restart from the visible sixth level, using global coordinates.
+                vec2 coord = vec2(origin+p) / vec2(outSize) * vec2(size) + 0.5;
+                ivec2 q = ivec2(coord);
+                vec2 w = unpackHalf2x16(packHalf2x16(fract(coord)));
+                vec4 a = fp16(texelFetch(scene, q, base));
+                vec4 b = fp16(texelFetchOffset(scene, q, base, ivec2(1,0)));
+                vec4 d = fp16(texelFetchOffset(scene, q, base, ivec2(0,1)));
+                vec4 e = fp16(texelFetchOffset(scene, q, base, ivec2(1,1)));
+                c = lerp16(lerp16(a,b,w.x),lerp16(d,e,w.x),w.y);
+            } else {
+                vec2 coord = vec2(p) / vec2(outSize) * vec2(size) + 0.5;
+                ivec2 q = ivec2(coord);
+                int stride = side * 4;
+                int i = source + q.y * stride + q.x;
+                vec4 a = loadByte(i);
+                vec4 b = loadByte(i+1);
+                vec4 d = loadByte(i+stride);
+                vec4 e = loadByte(i+stride+1);
+                if (reduce)
+                    c = fp16(fp16(a+b) + fp16(d+e)) * 0.25;
+                else {
+                    vec2 w = unpackHalf2x16(packHalf2x16(fract(coord)));
+                    c = lerp16(blendRow(a,i+1,w.x),blendRow(d,i+stride+1,w.x),w.y);
+                }
+            }
+            imageStore(dst[k],origin+p,c);
+            tile[target+p.y*(side*2)+p.x] = encode(c);
+        }
+        barrier();
+        size = outSize;
+    }
+}
+)GLSL";
+    const GLuint program = glCreateShaderProgramv (GL_COMPUTE_SHADER, 1, &source);
+    GLint linked = GL_FALSE;
+    glGetProgramiv (program, GL_LINK_STATUS, &linked);
+    if (linked) return program;
+    char error[512] {};
+    glGetProgramInfoLog (program, sizeof (error), nullptr, error);
+    sLog.error ("Reflection filter unavailable: ", error);
+    glDeleteProgram (program);
+    return GL_NONE;
+}
+
+void filterReflection (GLuint program, GLuint texture, uint32_t levels, uint32_t width, uint32_t height) {
+    GLint previousProgram, unit, sampler;
+    glGetIntegerv (GL_CURRENT_PROGRAM, &previousProgram);
+    glGetIntegerv (GL_ACTIVE_TEXTURE, &unit);
+    unit -= GL_TEXTURE0;
+    glGetIntegeri_v (GL_SAMPLER_BINDING, unit, &sampler);
+    if (sampler) glBindSampler (unit, 0);
+    struct Image {
+        GLint name, level, layered, layer, access, format;
+    } previous[6] {};
+    const uint32_t bindings = std::min (levels - 1, 6u);
+    for (uint32_t i = 0; i < bindings; ++i) {
+        auto& image = previous[i];
+        glGetIntegeri_v (GL_IMAGE_BINDING_NAME, i, &image.name);
+        if (!image.name) continue;
+        glGetIntegeri_v (GL_IMAGE_BINDING_LEVEL, i, &image.level);
+        glGetIntegeri_v (GL_IMAGE_BINDING_LAYERED, i, &image.layered);
+        glGetIntegeri_v (GL_IMAGE_BINDING_LAYER, i, &image.layer);
+        glGetIntegeri_v (GL_IMAGE_BINDING_ACCESS, i, &image.access);
+        glGetIntegeri_v (GL_IMAGE_BINDING_FORMAT, i, &image.format);
+    }
+    glUseProgram (program);
+    glUniform1i (0, unit);
+    for (uint32_t base = 0; base + 1 < levels; base += 6) {
+        const uint32_t count = std::min (levels - 1 - base, 6u);
+        glUniform1i (1, count);
+        glUniform1i (2, base);
+        for (uint32_t i = 0; i < count; ++i)
+            glBindImageTexture (i, texture, base + i + 1, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8);
+        glDispatchCompute (std::max (width >> (base + 6), 1u), std::max (height >> (base + 6), 1u), 1);
+        glMemoryBarrier (GL_TEXTURE_FETCH_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+    }
+    glUseProgram (previousProgram);
+    if (sampler) glBindSampler (unit, sampler);
+    for (uint32_t i = 0; i < bindings; ++i) {
+        const auto& image = previous[i];
+        if (image.name)
+            glBindImageTexture (i, image.name, image.level, image.layered, image.layer, image.access, image.format);
+        else glBindImageTexture (i, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_R8);
+    }
+}
+}
+
 void CFBO::generateMipmaps () const {
     if (!this->hasMipmaps ()) {
 	return;
     }
 
-    glBindTexture (GL_TEXTURE_2D, this->m_texture);
-    glGenerateMipmap (GL_TEXTURE_2D);
-    glBindTexture (GL_TEXTURE_2D, 0);
+    GLint previousTexture;
+    glGetIntegerv (GL_TEXTURE_BINDING_2D, &previousTexture);
+    glBindTexture (GL_TEXTURE_2D, m_texture);
+    // The desktop driver can expose compute through extensions on the 3.3 context.
+    if (m_mipMapCount > 1 && m_format == TextureFormat_ARGB8888 && !m_reflectionFilter
+        && (GLEW_VERSION_4_3 || (GLEW_ARB_compute_shader && GLEW_ARB_shader_image_load_store
+            && GLEW_ARB_separate_shader_objects && GLEW_ARB_explicit_uniform_location))) {
+        m_reflectionFilter = createReflectionFilter ();
+    }
+    if (m_reflectionFilter.value_or (GL_NONE)) {
+        filterReflection (*m_reflectionFilter, m_texture, m_mipMapCount, m_resolution.x, m_resolution.y);
+    } else {
+        glGenerateMipmap (GL_TEXTURE_2D);
+    }
+    glBindTexture (GL_TEXTURE_2D, previousTexture);
 }
 
 const std::string& CFBO::getName () const { return this->m_name; }

@@ -183,6 +183,17 @@ void ShaderUnit::preprocess () {
     if (this->m_type == GLSLContext::UnitType_Fragment
 	&& (this->m_file == "generic4" || this->m_file == "generic4.frag")
 	&& shaderSourceHash (this->m_content) == 0xf8cc40571b3dae05ULL) {
+	// The orthographic reflection offset uses the native 4000-unit depth
+	// span. Leave the actual depth buffer and perspective path alone.
+	if (m_combos.contains ("LWE_REFLECTED_AMBIENT_Y") && m_combos.at ("LWE_REFLECTED_AMBIENT_Y") == 1) {
+	    constexpr std::string_view project = "normal = normalize(mul(normal, CAST3X3(g_ViewProjectionMatrix)));";
+	    if (const auto pos = m_preprocessed.find (project); pos != std::string::npos) {
+		m_preprocessed.replace (pos, project.size (),
+		    "mat3 reflectionProjection = CAST3X3(g_ViewProjectionMatrix);\n"
+		    "if (g_ViewProjectionMatrix[3][3] == 1.0) reflectionProjection[2][2] = 1.0 / 4000.0;\n"
+		    "normal = normalize(mul(normal, reflectionProjection));");
+	    }
+	}
 	constexpr std::string_view discard = "if (gl_FragColor.a < 0.5) discard;";
 	if (const auto pos = this->m_preprocessed.find (discard); pos != std::string::npos) {
 	    this->m_preprocessed.replace (pos, discard.size (),
