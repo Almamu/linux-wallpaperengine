@@ -686,7 +686,12 @@ void CText::setupEffectChain () {
         -1.0f, 1.0f, 0.0f, 1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 0.0f,
         -1.0f, 1.0f, 0.0f, -1.0f, -1.0f, 0.0f, 1.0f, -1.0f, 0.0f,
     };
-    constexpr GLfloat passTexcoord[] = { 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+    // A standalone color blend samples the padded glyph surface 0.15 texel
+    // inside each edge. Intermediate passes need the full surface.
+    const bool colorBlend = m_colorBlendMode > 0 && m_colorBlendMode != 31;
+    const glm::vec2 inset = colorBlend && m_text.effects.empty () ? 0.15f / surface : glm::vec2 (0.0f);
+    const float u0 = inset.x, v0 = inset.y, u1 = 1.0f - u0, v1 = 1.0f - v0;
+    const GLfloat passTexcoord[] = { u0,v1, u1,v0, u1,v1, u0,v1, u0,v0, u1,v0 };
 
     glGenBuffers (1, &m_ndcPosition);
     glBindBuffer (GL_ARRAY_BUFFER, m_ndcPosition);
@@ -828,7 +833,7 @@ void CText::setupEffectChain () {
     glBindBuffer (GL_ARRAY_BUFFER, m_compositeVbo);
     glBufferData (GL_ARRAY_BUFFER, sizeof (quad), quad, GL_STATIC_DRAW);
 
-    if (m_colorBlendMode > 0 && m_colorBlendMode != 31) {
+    if (colorBlend) {
 	m_colorBlendProvider = std::make_shared<FBOProvider> (&getScene ());
 	// All text draws are sequential. Share one scene snapshot instead of keeping
 	// a full-resolution copy for every clock/date/media label.
