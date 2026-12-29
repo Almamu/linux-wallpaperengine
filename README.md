@@ -193,6 +193,7 @@ If you're one of those developers, feel free to open an issue to get your projec
 | `--disable-parallax` | Disable parallax effect on backgrounds that support it |
 | `--no-fullscreen-pause` | Prevent pausing while fullscreen apps are running |
 | `--fullscreen-pause-only-active` | Wayland only: pause only when a fullscreen window is active |
+| `--fullscreen-pause-any-window` | Wayland only: pause while a window is active (focused), not just fullscreen ones — for tiling compositors (Hyprland, niri) where the workspace's window covers the wallpaper; an empty workspace has no active window so the wallpaper resumes |
 | `--fullscreen-pause-ignore-appid <val>` | Wayland only: ignore fullscreen windows whose app_id contains `<val>` (repeatable) |
 
 ---

@@ -861,6 +861,7 @@ void WallpaperApplication::render () {
 	if (this->m_fullScreenDetector->anythingFullscreen () && this->m_context.state.general.keepRunning) {
 	    return;
 	}
+	sLog.out ("Resumed: no window covers the screen");
 	m_renderContext->setPause (false);
 
 	// account for paused duration in playlist timers
@@ -927,11 +928,15 @@ void WallpaperApplication::render () {
 	    }
 	}
 #endif /* DEMOMODE */
+	// let the one-shot screenshot finish first: a paused output renders no frames, and shells
+	// generate their static fallback with --screenshot while windows are already open
+	const bool screenshotPending = this->m_context.settings.screenshot.take && !this->m_screenShotTaken;
 	// check for fullscreen windows and wait until there's none fullscreen
-	if (this->m_fullScreenDetector->anythingFullscreen () && this->m_context.state.general.keepRunning) {
+	if (!screenshotPending && this->m_fullScreenDetector->anythingFullscreen () && this->m_context.state.general.keepRunning) {
 	    this->m_isPaused = true;
 	    this->m_pauseStart = std::chrono::steady_clock::now ();
 
+	    sLog.out ("Paused: a window covers the screen");
 	    m_renderContext->setPause (true);
 	    return;
 	}

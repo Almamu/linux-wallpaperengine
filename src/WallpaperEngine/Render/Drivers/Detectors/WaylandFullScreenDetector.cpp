@@ -48,6 +48,12 @@ namespace {
 	bool current = false;
 	bool pendingActivated = false;
 	bool currentActivated = false;
+	bool pendingMinimized = false;
+	bool currentMinimized = false;
+	/** True when this toplevel is currently contributing to the fullscreen count. Stored as a
+	 * committed decision (not recomputed from mutable appId/current state) so an app_id change
+	 * that makes a previously counted window ignored still produces the matching decrement */
+	bool countedRelevant = false;
 	std::string appId {};
 	WallpaperEngine::Render::Drivers::Detectors::WaylandFullscreenDetectorCallbackData* const data;
     };
@@ -74,6 +80,7 @@ namespace {
 
 	toplevel->pending = false;
 	toplevel->pendingActivated = false;
+	toplevel->pendingMinimized = false;
 
 	for (auto it = begin; it < begin + state->size / sizeof (uint32_t); ++it) {
 	    if (*it == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_FULLSCREEN) {
@@ -82,18 +89,28 @@ namespace {
 	    if (*it == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED) {
 		toplevel->pendingActivated = true;
 	    }
+	    if (*it == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED) {
+		toplevel->pendingMinimized = true;
+	    }
 	}
     }
 
     bool isRelevant (
 	const WallpaperEngine::Application::ApplicationContext& ctx, const bool fullscreen, const bool activated,
-	const std::string& appId
+	const bool minimized, const std::string& appId
     ) {
-	if (!fullscreen) {
+	// --fullscreen-pause-any-window: an activated (focused) toplevel is enough to pause, tiling
+	// compositors (Hyprland, niri) usually have it maximized or filling the workspace. Activation
+	// follows workspace visibility: switching to an empty workspace deactivates the window, so
+	// the wallpaper resumes; counting every mapped toplevel instead left it paused behind hidden
+	// workspaces, as compositors do not report workspace changes any other way
+	if (ctx.settings.render.pauseOnAnyWindow) {
+	    if (!activated || minimized) {
+		return false;
+	    }
+	} else if (!fullscreen) {
 	    return false;
-	}
-
-	if (ctx.settings.render.pauseOnFullscreenOnlyWhenActive && !activated) {
+	} else if (ctx.settings.render.pauseOnFullscreenOnlyWhenActive && !activated) {
 	    return false;
 	}
 
@@ -113,26 +130,20 @@ namespace {
 
     bool isFullscreenRelevant (const FullscreenState& toplevel) {
 	const auto& ctx = toplevel.data->detector->getApplicationContext ();
-	return isRelevant (ctx, toplevel.pending, toplevel.pendingActivated, toplevel.appId);
-    }
-
-    bool isCurrentlyRelevant (const FullscreenState& toplevel) {
-	const auto& ctx = toplevel.data->detector->getApplicationContext ();
-	return isRelevant (ctx, toplevel.current, toplevel.currentActivated, toplevel.appId);
+	return isRelevant (ctx, toplevel.pending, toplevel.pendingActivated, toplevel.pendingMinimized, toplevel.appId);
     }
 
     void toplevelHandleDone (void* data, struct zwlr_foreign_toplevel_handle_v1* handle) {
 	const auto toplevel = static_cast<FullscreenState*> (data);
 
 	const bool pendingRelevant = isFullscreenRelevant (*toplevel);
-	const bool currentRelevant = isCurrentlyRelevant (*toplevel);
 
-	if (currentRelevant != pendingRelevant) {
+	if (toplevel->countedRelevant != pendingRelevant) {
 	    if (pendingRelevant) {
 		++(*toplevel->data->fullscreenCount);
 	    } else {
 		if (*toplevel->data->fullscreenCount == 0) {
-		    sLog.error ("Fullscreen count underflow!!!");
+		    sLog.error ("Fullscreen count underflow on ", toplevel->appId, "!!!");
 		} else {
 		    --(*toplevel->data->fullscreenCount);
 		}
@@ -141,17 +152,17 @@ namespace {
 
 	toplevel->current = toplevel->pending;
 	toplevel->currentActivated = toplevel->pendingActivated;
+	toplevel->currentMinimized = toplevel->pendingMinimized;
+	toplevel->countedRelevant = pendingRelevant;
     }
 
     void toplevelHandleClosed (void* data, struct zwlr_foreign_toplevel_handle_v1* handle) {
 	const auto toplevel = static_cast<FullscreenState*> (data);
 
 	// If it was counted as relevant fullscreen, remove it.
-	const bool currentRelevant = isCurrentlyRelevant (*toplevel);
-
-	if (currentRelevant) {
+	if (toplevel->countedRelevant) {
 	    if (*toplevel->data->fullscreenCount == 0) {
-		sLog.error ("Fullscreen count underflow!!!");
+		sLog.error ("Fullscreen count underflow on close of ", toplevel->appId, "!!!");
 	    } else {
 		--(*toplevel->data->fullscreenCount);
 	    }
@@ -182,6 +193,9 @@ namespace {
 	    .current = false,
 	    .pendingActivated = false,
 	    .currentActivated = false,
+	    .pendingMinimized = false,
+	    .currentMinimized = false,
+	    .countedRelevant = false,
 	    .appId = {},
 	    .data = cb,
 	};
@@ -249,7 +263,17 @@ bool WaylandFullScreenDetector::anythingFullscreen () const {
     if (!m_toplevelManager) {
 	return false;
     }
-    wl_display_roundtrip (m_display);
+    // the state changes at human speed (windows opening and closing), but this is checked every
+    // rendered frame, so a roundtrip per call is wasted compositor I/O on the render thread;
+    // refresh at the same cadence the pause poll uses (250ms)
+    constexpr auto REFRESH_INTERVAL = std::chrono::milliseconds (250);
+    const auto now = std::chrono::steady_clock::now ();
+
+    if (now - m_lastRefresh >= REFRESH_INTERVAL) {
+	wl_display_roundtrip (m_display);
+	m_lastRefresh = now;
+    }
+
     return m_fullscreenCount > 0;
 }
 
