@@ -2173,7 +2173,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         }
         if (fragment.find ("v_TexCoordRipple") != std::string::npos) {
             preserveRippleArithmetic (driverFragment,
-                fragment.find ("// Legacy arithmetic effects/waterripple\n") != std::string::npos);
+                fragment.find ("// Processed shader effects/waterripple\n") != std::string::npos);
         }
         if (lensFlare) {
             preserveFlareArithmetic (driverFragment);

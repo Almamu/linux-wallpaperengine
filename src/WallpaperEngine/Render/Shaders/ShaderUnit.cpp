@@ -2876,13 +2876,6 @@ const std::string& ShaderUnit::compile () {
                  && (shaderSourceHash (m_content) == 0x4d09e108d021cb27ULL
                      || shaderSourceHash (m_content) == 0x6a1657864799ba20ULL
                      || shaderSourceHash (m_content) == 0xdf6f65247b5650ecULL))
-             || (m_file == "effects/waterripple"
-                 && (shaderSourceHash (m_content) == 0x122eeac400270174ULL
-                     || shaderSourceHash (m_content) == 0xeeca18996ac33888ULL
-                     || shaderSourceHash (m_content) == 0x53342d61b331d3d8ULL
-                     || shaderSourceHash (m_content) == 0xcd53e75b9820eb93ULL
-                     || shaderSourceHash (m_content) == 0x285961b6f346bbfaULL
-                     || shaderSourceHash (m_content) == 0x7fc57b68a808511aULL))
              || (m_file == "effects/foliagesway" && shaderSourceHash (m_content) == 0xa0e0edfad609d44bULL
                  && m_link && shaderSourceHash (m_link->m_content) == 0xafbe314004e39aeaULL)
              || (m_file == "neongrid" && shaderSourceHash (m_content) == 0x622ee96e00297296ULL

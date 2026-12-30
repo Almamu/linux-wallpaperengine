@@ -578,7 +578,7 @@ void main() {
     }
 }
 
-TEST_CASE ("legacy ripples round displacement before masking in either sampler layout", "[shader][legacy-ripple]") {
+TEST_CASE ("stock ripples round displacement before masking in either sampler layout", "[shader][legacy-ripple]") {
     for (const auto& [mask, local] : { std::pair { 1, false }, std::pair { 2, false }, std::pair { 1, true } }) {
         const std::string coords = local ? "rippleCoords" : "v_TexCoordRipple";
         const std::string copy = local ? "vec4 rippleCoords = v_TexCoordRipple;" : "";
@@ -602,15 +602,15 @@ void main() {
     gl_FragColor = texSample2D(g_Texture0, texCoord);
 }
 )", {});
-        for (bool legacy : { false, true }) {
-            CAPTURE (mask, local, legacy);
+        for (bool stock : { false, true }) {
+            CAPTURE (mask, local, stock);
             auto fragment = shaders.second;
-            if (legacy) fragment.insert (fragment.find ('\n') + 1, "// Legacy arithmetic effects/waterripple\n");
+            if (stock) fragment.insert (fragment.find ('\n') + 1, "// Processed shader effects/waterripple\n");
             const auto driver = GLSLContext::get ().toGlsl (shaders.first, fragment);
             const auto active = driver.second.substr (0, driver.second.find ("#if 0"));
             CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("mask = texture(" + opacity + ", v_TexCoord.zw).x"));
-            CHECK ((active.find ("fma(texture(" + waves + ", v_TexCoordRipple.zw)") != std::string::npos) == legacy);
-            CHECK ((active.find ("fma(normal.xy * (g_Strength * g_Strength), vec2(mask), texCoord)") != std::string::npos) == legacy);
+            CHECK ((active.find ("fma(texture(" + waves + ", v_TexCoordRipple.zw)") != std::string::npos) == stock);
+            CHECK ((active.find ("fma(normal.xy * (g_Strength * g_Strength), vec2(mask), texCoord)") != std::string::npos) == stock);
         }
     }
 }
