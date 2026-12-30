@@ -215,7 +215,7 @@ void preserveImagePointLighting (std::string& source) {
 // The stock lighting shader uses MAD for both GGX denominators, then squares
 // the distribution denominator before multiplying by pi. SPIRV-Cross lowers
 // fma to two operations for GLSL 330, so restore it in the driver source.
-void preserveGgxArithmetic (std::string& source, bool model, bool perspectiveImage = false) {
+void preserveGgxArithmetic (std::string& source, bool model, bool perspectiveLighting = false) {
     constexpr std::string_view distribution =
 	"float denominator = ((NH * NH) * (rSqr2 - 1.0)) + 1.0;\n"
 	"    return rSqr2 / ((3.1415927410125732421875 * denominator) * denominator);";
@@ -237,16 +237,16 @@ void preserveGgxArithmetic (std::string& source, bool model, bool perspectiveIma
             "#else\n    " + std::string (direct) + "\n#endif");
     }
 
-    // Image lighting rounds the squared denominator before multiplying by pi.
+    // Perspective lighting rounds the squared denominator before multiplying by pi.
     // As in legacy point lighting, abs keeps this positive product grouped.
-    // Avoid propagating precise into the view vector of perspective images.
-    const std::string precision = perspectiveImage ? "" : "precise ";
+    // Avoid propagating precise into the view vector and half-vector calculations.
+    const std::string precision = perspectiveLighting ? "" : "precise ";
     source.replace (g, geometry.size (),
         "\n#ifdef GL_ARB_gpu_shader5\n    " + precision +
         "float divisor = fma(NV, 1.0 - roughnessScaled, roughnessScaled);\n"
         "    return NV / divisor;\n"
         "#else\n    " + std::string (geometry) + "\n#endif");
-    const std::string result = perspectiveImage
+    const std::string result = perspectiveLighting
         ? "    return rSqr2 / abs((denominator * denominator) * 3.1415927410125732421875);\n"
         : "    precise float squared = denominator * denominator;\n"
           "    return rSqr2 / (3.1415927410125732421875 * squared);\n";
@@ -829,12 +829,12 @@ R"(    $uv.w *= @scale;
 R"(    precise float lweScaledW = $uv.w * @scale;
     $uv.w = fma(g_Time, @rate, lweScaledW);)");
     // Model reflections project the normal in X,Y,Z order and scale the
-    // vertical offset by aspect before applying the common strength. The
-    // helper normalizes its view direction separately from the inline path.
+    // vertical offset by aspect before applying the common strength. Some
+    // shaders leave this in ApplyReflection instead of inlining it in main.
     if (fragment.find ("v_ScreenPos") != std::string::npos) {
         constexpr std::string_view reflection = "vec3 ApplyReflection(";
-        if (vertex.find ("lwe_ModelRows(") != std::string::npos && fragment.find (reflection) != std::string::npos
-            && rewriteArithmetic (fragment,
+        const auto entry = fragment.find (reflection) != std::string::npos ? reflection : "void main()";
+        if (vertex.find ("lwe_ModelRows(") != std::string::npos && rewriteArithmetic (fragment,
 R"(    $n = normalize(mat3($matrix[0].xyz, $matrix[1].xyz, $matrix[2].xyz) * $n);
     $n.y = -$n.y;
     vec3 $tmp = $n;
@@ -851,7 +851,7 @@ R"(    vec3 lweProjected = $matrix[0].xyz * $n.x;
     precise vec2 $scaled = ($tmp.xy * vec2(1.0, $screen.z)) * @gain;
     $n.xy = $scaled;
     precise vec2 lweDisplaced = fma($n.xy * (($fresnel * $fresnel) * ($fresnel * $fresnel)), vec2(@amount), $uv);
-    $uv = lweDisplaced;)", reflection)) {
+    $uv = lweDisplaced;)", entry)) {
             // The edge fade uses a MAD with the precomputed scale and bias.
             // Keep the Fresnel subtraction rounded before multiplying the sample.
             rewriteArithmetic (fragment,
@@ -860,10 +860,10 @@ R"(    const vec4 lweEdge = vec4(@upper, -@lower, @upper, -@lower);
     const vec4 lweScale = 1.0 / (vec4(1.0, 0.0, 1.0, 0.0) - lweEdge);
     vec4 lweFade = clamp(fma($uv.xxyy, lweScale, -lweEdge * lweScale), 0.0, 1.0);
     lweFade = (lweFade * lweFade) * fma(vec4(-2.0), lweFade, vec4(3.0));
-    float $clip = lweFade.x * lweFade.y * lweFade.z * lweFade.w;)", reflection);
+    float $clip = lweFade.x * lweFade.y * lweFade.z * lweFade.w;)", entry);
             rewriteArithmetic (fragment,
 R"(    $color = ($color * (1.0 - $fresnel)) * $reflectivity;)",
-R"(    $color = ($color * min(1.0 - $fresnel, 1.0)) * $reflectivity;)", reflection);
+R"(    $color = ($color * min(1.0 - $fresnel, 1.0)) * $reflectivity;)", entry);
         } else {
             rewriteArithmetic (fragment,
 R"(    $uv += (($normal.xy * pow($fresnel, 4.0)) * @amount);)",
@@ -2297,7 +2297,16 @@ R"(    $color = ($color * min(1.0 - $fresnel, 1.0)) * $reflectivity;)");
         if (fragment.find ("// Legacy arithmetic genericimage2\n") != std::string::npos)
             preserveImagePointLighting (driverFragment);
         if (fragment.find ("// begin of include from file common_pbr_2.h") != std::string::npos) {
-            preserveGgxArithmetic (driverFragment, vertex.find ("lwe_MulRows(") != std::string::npos);
+            const bool inlineReflection = vertex.find ("lwe_ModelRows(") != std::string::npos
+                && driverFragment.find ("vec3 ApplyReflection(") == std::string::npos
+                && driverFragment.find ("float clipReflection =") != std::string::npos;
+            preserveGgxArithmetic (driverFragment, vertex.find ("lwe_MulRows(") != std::string::npos, inlineReflection);
+            if (inlineReflection)
+                rewriteArithmetic (driverFragment,
+R"(    return $base + ((vec3(1.0) - $base) * pow(max(1.0 - $theta, @floor), 5.0));)",
+R"(    float lweFalloff = max(1.0 - $theta, @floor);
+    float lweSquared = lweFalloff * lweFalloff;
+    return fma(vec3(1.0) - $base, vec3((lweSquared * lweSquared) * lweFalloff), $base);)", "vec3 FresnelSchlick(");
         }
         if (fragment.find ("v_TexCoordRipple") != std::string::npos) {
             preserveRippleArithmetic (driverFragment,

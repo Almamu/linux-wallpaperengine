@@ -3083,7 +3083,7 @@ void main() {
     }
 }
 
-TEST_CASE ("stock model reflection preserves the Fresnel offset inside the helper", "[.][shader][planar-highlight]") {
+TEST_CASE ("stock model reflection matches both helper and inline lighting", "[.][shader][planar-highlight]") {
     const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
     if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
     auto container = std::make_unique<Container> ();
@@ -3098,12 +3098,21 @@ TEST_CASE ("stock model reflection preserves the Fresnel offset inside the helpe
     CHECK (GLSLContext::get ().toGlsl (flat.vertex (), flat.fragment ()).second.find ("lweProjected") == std::string::npos);
     combos[WallpaperEngine::Render::Shaders::AuthoredModelClip] = 1;
     combos["SCENE_ORTHO"] = 0;
+    Shader model (assets, "generic4", combos, overrides, textures, textures, constants);
+    const auto direct = GLSLContext::get ().toGlsl (model.vertex (), model.fragment ()).second;
+    REQUIRE (direct.find ("vec3 ApplyReflection(") == std::string::npos);
+    CHECK (direct.find ("lweDisplaced = fma(normal.xy") != std::string::npos);
+    CHECK (direct.find ("fma(screenUV.xxyy, lweScale") != std::string::npos);
+    CHECK (direct.find ("(lweSquared * lweSquared) * lweFalloff") != std::string::npos);
+    CHECK (direct.find ("rSqr2 / abs((denominator * denominator)") != std::string::npos);
+
     Shader shader (assets, "chroma4", combos, overrides, textures, textures, constants);
     const auto driver = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;
     const auto helper = driver.find ("vec3 ApplyReflection(");
     const auto main = driver.find ("void main()");
     REQUIRE (main != std::string::npos);
     REQUIRE (helper < main);
+    CHECK (driver.find ("lweFalloff") == std::string::npos);
     CHECK (driver.find ("lweProjected = fma(g_ViewProjectionMatrix[2].xyz", helper) < main);
     CHECK (driver.find ("lweDisplaced = fma(normal.xy * ((fresnelTerm * fresnelTerm)", helper) < main);
     CHECK (driver.find ("fma(screenUV.xxyy, lweScale", helper) < main);
