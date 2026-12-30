@@ -3040,8 +3040,39 @@ void main() {
     for (int custom : { 0, 1 }) {
         const auto [v, f] = translateArithmetic (vertex, fragment, { { "CUSTOM", custom } });
         CHECK ((f.find ("fma(u_Color, vec3(2.0), vec3(-1.0))") != std::string::npos) == !custom);
-        CHECK ((f.find ("(3.5 * radius) * lweFacing") != std::string::npos) == !custom);
+        CHECK ((f.find ("float radius = sqrt(lweView2);") != std::string::npos) == !custom);
+        CHECK ((f.find ("v_ViewDir.xyz * inversesqrt(lweView2)") != std::string::npos) == !custom);
+        CHECK ((f.find ("abs(3.5 * radius) * lweFacing") != std::string::npos) == !custom);
         CHECK ((f.find ("fma(v_ViewDir.z, v_ViewDir.z") != std::string::npos) == !custom);
+    }
+}
+
+TEST_CASE ("projected reflection fuses the final Fresnel offset", "[shader][arithmetic][planar-highlight]") {
+    const std::string vertex = R"(
+attribute vec4 a_Input;
+varying vec3 v_ScreenPos;
+void main() {
+    gl_Position = a_Input;
+    v_ScreenPos = a_Input.xyz;
+}
+)";
+    const std::string fragment = R"(
+uniform float u_Angle;
+uniform vec3 u_Normal;
+varying vec3 v_ScreenPos;
+void main() {
+    vec2 projected = v_ScreenPos.xy / v_ScreenPos.z;
+#if CUSTOM
+    projected += u_Normal.xy * pow(u_Angle, 3.0) * 6.5;
+#else
+    projected += u_Normal.xy * pow(u_Angle, 4.0) * 6.5;
+#endif
+    gl_FragColor = vec4(projected, 0.0, 1.0);
+}
+)";
+    for (int custom : { 0, 1 }) {
+        const auto [v, f] = translateArithmetic (vertex, fragment, { { "CUSTOM", custom } });
+        CHECK ((f.find ("fma(u_Normal.xy * ((u_Angle * u_Angle) * (u_Angle * u_Angle)), vec2(6.5), projected)") != std::string::npos) == !custom);
     }
 }
 

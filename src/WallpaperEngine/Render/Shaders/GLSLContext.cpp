@@ -767,6 +767,9 @@ R"(vec3 $fn(int $mode, vec3 $a, vec3 $b, float $opacity)
 void preserveModelArithmetic (std::string& vertex, std::string& fragment) {
     // The pigment sine scales its phase by view distance. Match the native
     // X-first DP3s and the single MAD that reflects each noise component.
+    // Keep sqrt independent of the inverse length. A precise phase can turn
+    // sqrt into a reciprocal of the inverse root. abs keeps the scale grouped
+    // without changing the magnitude of the final sine.
     if (fragment.find ("g_TintPigmentation") != std::string::npos
         && rewriteArithmetic (fragment,
 R"(    float $factor = abs(sin((@rate * $dist) * dot(reflect(($noise * vec3(2.0)) - vec3(1.0), $view), $normal)));)",
@@ -774,14 +777,15 @@ R"(    precise vec3 lweInk = fma($noise, vec3(2.0), vec3(-1.0));
     precise float lweProjection = fma(lweInk.z, $view.z, fma(lweInk.y, $view.y, lweInk.x * $view.x));
     precise vec3 lweReflected = fma($view, vec3(-(lweProjection + lweProjection)), lweInk);
     precise float lweFacing = fma(lweReflected.z, $normal.z, fma(lweReflected.y, $normal.y, lweReflected.x * $normal.x));
-    precise float lwePhase = (@rate * $dist) * lweFacing;
+    float lwePhase = abs(@rate * $dist) * lweFacing;
     float $factor = abs(sin(lwePhase));)")) {
         rewriteArithmetic (fragment,
 R"(    float $dist = length(v_ViewDir.xyz);
     vec3 $view = v_ViewDir.xyz / vec3($dist);
     vec3 $normal = normalize(v_WorldNormal);)",
-R"(    precise float $dist = sqrt(fma(v_ViewDir.z, v_ViewDir.z, fma(v_ViewDir.y, v_ViewDir.y, v_ViewDir.x * v_ViewDir.x)));
-    precise vec3 $view = v_ViewDir.xyz / vec3($dist);
+R"(    precise float lweView2 = fma(v_ViewDir.z, v_ViewDir.z, fma(v_ViewDir.y, v_ViewDir.y, v_ViewDir.x * v_ViewDir.x));
+    float $dist = sqrt(lweView2);
+    precise vec3 $view = v_ViewDir.xyz * inversesqrt(lweView2);
     precise float lweNorm2 = fma(v_WorldNormal.z, v_WorldNormal.z, fma(v_WorldNormal.y, v_WorldNormal.y, v_WorldNormal.x * v_WorldNormal.x));
     precise vec3 $normal = v_WorldNormal * inversesqrt(lweNorm2);)");
     }
@@ -817,6 +821,11 @@ R"(    $uv.w *= @scale;
     $uv.w += (g_Time * @rate);)",
 R"(    precise float lweScaledW = $uv.w * @scale;
     $uv.w = fma(g_Time, @rate, lweScaledW);)");
+    // Native squares the Fresnel factor twice before the final displacement MAD.
+    if (fragment.find ("v_ScreenPos") != std::string::npos)
+        rewriteArithmetic (fragment,
+R"(    $uv += (($normal.xy * pow($fresnel, 4.0)) * @amount);)",
+R"(    $uv = fma($normal.xy * (($fresnel * $fresnel) * ($fresnel * $fresnel)), vec2(@amount), $uv);)");
     // Projected planar lookups apply the bump offset after remapping the
     // projected coordinates, with a separate MAD at each step.
     if (fragment.find ("v_ScreenPos") != std::string::npos && fragment.find ("v_HalfDir") != std::string::npos) {
