@@ -576,7 +576,7 @@ bool readBlendTracks (
 
 /**
  * The early per-bone scalar block stores opacity; MDLA0006 repeats this layout
- * after its morph tracks and bounds for depth. Only the latter is retained.
+ * after its morph tracks and bounds for depth.
  */
 bool readBoneScalarTracks (
     const std::vector<char>& data, size_t& offset, const size_t sectionEnd, const MdlAnimationClip& animation,
@@ -686,6 +686,7 @@ std::optional<size_t> readAnimationEvents (
 		animation.dependencyTracks = crop (source.dependencyTracks);
 		animation.dependencyFlags = source.dependencyFlags;
 		animation.blendTracks = crop (source.blendTracks);
+		animation.opacityTracks = crop (source.opacityTracks);
 		animation.depthTracks = crop (source.depthTracks);
 		animation.morphTracks = source.morphTracks;
 		for (auto& submesh : animation.morphTracks) {
@@ -833,7 +834,7 @@ void parseAnimations (
 	}
 	readBlendTracks (data, offset, sectionEnd, animation);
 	if (version != "MDLA0001") {
-	    readBoneScalarTracks (data, offset, sectionEnd, animation);
+	    readBoneScalarTracks (data, offset, sectionEnd, animation, &animation.opacityTracks);
 	}
 
 	size_t recordEnd = sectionEnd;

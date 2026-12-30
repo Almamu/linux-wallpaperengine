@@ -992,6 +992,11 @@ void CPass::setupShaders () {
 
     m_authoredModelClip = m_runtimeCombos.contains (Shaders::AuthoredModelClip);
 
+    if (m_pass.shader == "genericimage4" && m_renderable.is<CImage> ()) {
+	const auto& alignment = static_cast<const CImage&> (m_renderable).getImage ().alignment;
+	if (alignment == "left" || alignment == "right") m_combos.insert_or_assign ("LWE_ALIGNED_IMAGE", 1);
+    }
+
     if (usesPuppetMorphAlpha (this->m_renderable, this->m_pass))
 	this->m_combos.insert_or_assign (this->m_pass.shader == "clippingmaskimage4" ? "PUPPET_MORPH_ALPHA" : "VERTEXCOLOR", 1);
 

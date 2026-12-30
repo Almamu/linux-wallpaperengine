@@ -397,6 +397,7 @@ private:
     bool m_puppetFinalPassConfigured = false;
     /** Current routing of the implicit final pass; visibility may change after setup. */
     bool m_finalPassDrawsToScene = false;
+    bool m_alignedPlanarProjection = false;
 
     struct {
 	struct {

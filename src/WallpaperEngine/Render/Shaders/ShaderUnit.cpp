@@ -273,14 +273,17 @@ void ShaderUnit::preprocess () {
             || ((m_file == "effects/waterflow" || m_file == "effects/opacity")
                 && shaderSourceHash (m_content) == 0x24caa8c0d0f6ab03ULL)
             || (m_file == "effects/waterripple" && shaderSourceHash (m_content) == 0xef5fcf0575faf9bcULL));
-    if (projectedParticle || perspectiveImage || projectedEffect) {
+    const bool alignedImage = m_type == GLSLContext::UnitType_Vertex && m_file == "genericimage4"
+        && m_combos.contains ("LWE_ALIGNED_IMAGE") && shaderSourceHash (m_content) == 0xb6d5039b27f99448ULL;
+    if (projectedParticle || perspectiveImage || projectedEffect || alignedImage) {
         // Native DP4 accumulates X before Y. A column sum can move a rotated
         // effect quad or an expanded particle corner across a subpixel boundary.
-        const std::string position = projectedParticle ? "position" : "a_Position";
-        const std::string clip = "gl_Position = mul(vec4(" + position + ", 1.0), g_ModelViewProjectionMatrix);";
+        const std::string position = alignedImage ? "localPos" : projectedParticle ? "position" : "a_Position";
+        const std::string matrix = alignedImage ? "M_MVP" : "g_ModelViewProjectionMatrix";
+        const std::string clip = "gl_Position = mul(vec4(" + position + ", 1.0), " + matrix + ");";
         if (const auto pos = m_preprocessed.find (clip); pos != std::string::npos)
             m_preprocessed.replace (pos, clip.size (),
-                "mat4 rows = transpose(g_ModelViewProjectionMatrix);\n"
+                "mat4 rows = transpose(" + matrix + ");\n"
                 "vec4 corner = vec4(" + position + ", 1.0);\n"
                 "gl_Position = vec4(dot(rows[0], corner), dot(rows[1], corner), "
                 "dot(rows[2], corner), dot(rows[3], corner));");

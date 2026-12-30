@@ -1212,8 +1212,12 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTr
 
     const bool morphColor = !body.morphTargets.empty () && (body.flags & 0x1000) != 0
 	&& (body.vertexTag & 0x10001) == 0x10000;
+    // Reserve the color attribute during setup even if the clip starts hidden.
+    const bool vertexColor = morphColor || (hasSkinWeights && std::ranges::any_of (
+	m_puppetAnimation.animations, [] (const auto& clip) { return !clip.opacityTracks.empty (); }
+    ));
     this->m_puppetColors.clear ();
-    if (morphColor) this->m_puppetColors.reserve (this->m_puppetRawPositions.size () / 3);
+    if (vertexColor) this->m_puppetColors.reserve (this->m_puppetRawPositions.size () / 3);
     this->m_puppetPositions.clear ();
     this->m_puppetPositions.reserve (this->m_puppetRawPositions.size ());
     for (size_t index = 0; index + 2 < this->m_puppetRawPositions.size (); index += 3) {
@@ -1242,7 +1246,18 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTr
 	    vertexAlpha = morph.w;
 	}
 
-	if (morphColor) this->m_puppetColors.push_back ({ glm::vec4 (1, 1, 1, vertexAlpha), maskAlpha });
+	if (hasSkinWeights && !pose.boneOpacities.empty ()) {
+	    // The native vertex shader blends opacity using the same four influences as the pose.
+	    float opacity = 0.0f;
+	    for (const int influence : { 1, 0, 2, 3 }) {
+		const size_t slot = index / 3 * 4 + influence;
+		const uint32_t bone = m_puppetBlendIndices[slot];
+		if (bone < pose.boneOpacities.size ())
+		    opacity = std::fma (pose.boneOpacities[bone], m_puppetBlendWeights[slot], opacity);
+	    }
+	    vertexAlpha *= opacity;
+	}
+	if (vertexColor) this->m_puppetColors.push_back ({ glm::vec4 (1, 1, 1, vertexAlpha), maskAlpha });
 	if (hasSkinWeights && !this->m_puppetSkinBones.empty ()) {
 	    const size_t vertex = index / 3;
             if (localPuppet) {
@@ -1309,7 +1324,7 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTr
         this->m_puppetPositions.push_back (position.z);
     }
 
-    if (morphColor) {
+    if (vertexColor) {
 	if (this->m_puppetVertexColor == GL_NONE) glGenBuffers (1, &this->m_puppetVertexColor);
 	glBindBuffer (GL_ARRAY_BUFFER, this->m_puppetVertexColor);
 	const size_t bytes = this->m_puppetColors.size () * sizeof (PuppetVertexColor);
@@ -1596,11 +1611,14 @@ void CImage::setupPuppetRangeGeometryCallback (
 		glVertexAttribPointer (texCoord, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
 	    }
 	},
-	[this, ranges, dynamicRanges] () {
-	    // the Y-flip into scene space inverts triangle winding, so materials with
-	    // cullmode "normal" would cull the whole mesh (e.g. the eye layer in 3558034522)
-	    const GLboolean cullFaceEnabled = glIsEnabled (GL_CULL_FACE);
-	    glDisable (GL_CULL_FACE);
+	[this, ranges, dynamicRanges, samplesSourceTexture, skin] () {
+	    const bool cull = glIsEnabled (GL_CULL_FACE);
+	    // A direct planar puppet reflects local Y. Keep the authored front faces
+	    // and reject triangles folded backwards by the pose.
+	    const bool reflect = cull && samplesSourceTexture && !skin && usesCanvasProjection ()
+		&& glm::mat3 (m_sceneModelMatrix) == glm::mat3 (1.0f);
+	    if (reflect) glFrontFace (GL_CW);
+	    else if (cull) glDisable (GL_CULL_FACE);
 	    glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, this->m_puppetIndices);
 	    for (const auto& range : dynamicRanges ? *dynamicRanges : ranges) {
 		if (range.submeshIndex != 0 || range.indexCount == 0) {
@@ -1612,9 +1630,8 @@ void CImage::setupPuppetRangeGeometryCallback (
 		    reinterpret_cast<const void*> (byteOffset)
 		);
 	    }
-	    if (cullFaceEnabled) {
-		glEnable (GL_CULL_FACE);
-	    }
+	    if (reflect) glFrontFace (GL_CCW);
+	    else if (cull) glEnable (GL_CULL_FACE);
 	},
 	[pass, skin] () {
 	    if (skin) {
@@ -2884,7 +2901,8 @@ void CImage::updateFinalPassVisibility (const bool force) {
         && route.sceneTexcoord == m_texcoordScene && usesCanvasProjection ()
         && ((m_texture->getFlags () & TextureFlags_NoInterpolation) || parallaxImage)
         && !m_texture->isAnimated () && pass->getPass ().shader == "genericimage4" && pass->getPass ().combos.empty ();
-    if ((!route.samplesSourceTexture || localImage) && !m_hasPuppetMesh && !model.passthrough) {
+    if ((!route.samplesSourceTexture || localImage || m_alignedPlanarProjection)
+        && !m_hasPuppetMesh && !model.passthrough) {
 	// Vertex effects also deform local image coordinates before layer scale/rotation.
 	pass->setPosition (this->m_effectSpacePosition);
 	pass->setModelMatrix (&this->m_effectSceneModel);
@@ -3576,9 +3594,21 @@ void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
         && transform.angles.x == 0.0f && transform.angles.y == 0.0f;
     const bool canvasQuad = !m_hasPuppetMesh && usesCanvasProjection ()
         && (rotated || glm::mat3 (m_sceneModelMatrix) == glm::mat3 (1.0f));
+    const auto* source = m_finalPassRouting && m_finalPassRouting->samplesSourceTexture
+        && m_texcoordScene != GL_NONE && m_finalPassRouting->sceneTexcoord == m_texcoordScene
+        ? &m_finalPassRouting->pass->getPass () : nullptr;
+    const bool unlitImage = source && source->shader == "genericimage4"
+        && (source->combos.empty () || (source->combos.size () == 1
+            && source->combos.contains ("LIGHTING") && source->combos.at ("LIGHTING") == 0));
+    const bool alignedPlanar = rotated && unlitImage && !m_hasPuppetMesh && !m_image.parent
+        && !m_image.attachment && !m_image.model->fullscreen && !m_image.model->passthrough
+        && m_image.effects.empty () && m_image.colorBlendMode->value->getInt () == 0
+        && !m_image.perspective->value->getBool () && !m_texture->isAnimated ()
+        && !getScene ().getScene ().camera.projection.isPerspective && !getScene ().isRenderingToComposition ()
+        && (m_image.alignment == "left" || m_image.alignment == "right");
     // A child inherits its resolved scale before its corners are baked. Recovering
     // the scale from rounded edge positions can change the rasterized coverage.
-    const glm::vec2 scale = canvasQuad ? glm::vec2 (transform.scale.x, -transform.scale.y)
+    const glm::vec2 scale = canvasQuad || alignedPlanar ? glm::vec2 (transform.scale.x, -transform.scale.y)
         : glm::vec2 (m_pos.z - m_pos.x, m_pos.w - m_pos.y) / m_size;
     m_effectSceneModel = glm::scale (glm::translate (m_sceneModelMatrix, m_sceneCenter), glm::vec3 (scale, 1.0f));
     m_effectSceneProjection = m_sceneViewProjectionMatrix * m_effectSceneModel;
@@ -3599,6 +3629,18 @@ void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
         m_effectSceneProjection[3] = projectEffectOrigin (
             screen, { getScene ().getWidth (), getScene ().getHeight () }, transform.origin
         );
+    }
+    if (alignedPlanar) {
+        // Project the canvas offset separately from the origin and rotated alignment.
+        const auto& scene = getScene ();
+        const auto screen = glm::translate (m_sceneViewProjectionMatrix,
+            glm::vec3 (resolveParallaxOffset (), transform.origin.z));
+        const auto canvas = glm::translate (screen,
+            glm::vec3 (-scene.getWidth () * 0.5f, scene.getHeight () * 0.5f, 0.0f));
+        const glm::vec4 origin (transform.origin.x, -transform.origin.y, 0.0f, 0.0f);
+        const float alignment = m_size.x * (m_image.alignment == "left" ? 0.5f : -0.5f);
+        m_effectSceneProjection[3] = canvas[3] + (m_sceneViewProjectionMatrix * origin
+            + m_effectSceneProjection[0] * alignment);
     }
     if (m_image.model->passthrough && isCompositionLayer () && !m_compositionFBO
         && m_retainedEffectPresentation && usesCanvasProjection ()) {
@@ -3630,6 +3672,10 @@ void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
         m_modelViewProjectionScreenInverse = m_modelViewProjectionCopyInverse;
     }
     this->m_effectSceneProjectionInverse = glm::inverse (this->m_effectSceneProjection);
+    if (m_alignedPlanarProjection != alignedPlanar) {
+        m_alignedPlanarProjection = alignedPlanar;
+        updateFinalPassVisibility (true);
+    }
     this->m_framebufferReadProjection = glm::scale (
 	this->m_effectSceneProjection, glm::vec3 (this->m_size * glm::vec2 (0.5f, -0.5f), 1.0f)
     );

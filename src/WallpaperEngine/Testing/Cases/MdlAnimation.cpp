@@ -178,6 +178,18 @@ TEST_CASE ("MDL animation parser shares legacy skeleton attachments and event-on
     CHECK (animationData.animations[1].boneFrames.empty ());
 }
 
+TEST_CASE ("Puppet opacity interpolates early bone tracks and blends from opaque", "[mdl][animation][puppet-opacity]") {
+    const auto data = MdlAnimationParser::parse (makeAnimatedModelSections (), "opacity.mdl");
+    const auto& clip = data.animations.at (0);
+    CHECK (clip.opacityTracks == std::vector<std::vector<float>> { { 1, 1 }, { 1, 0.5f } });
+    CHECK (clip.depthTracks.empty ());
+
+    MdlActiveAnimation layer { .animation = &clip, .time = 0.5f, .additive = true };
+    CHECK (MdlAnimationEvaluator::evaluate (data, { layer }).boneOpacities == std::vector<float> { 1, 0.75f });
+    layer.weight = 0.25f;
+    CHECK (MdlAnimationEvaluator::evaluate (data, { layer }).boneOpacities == std::vector<float> { 1, 0.9375f });
+}
+
 TEST_CASE ("MDLA bone keys round trigonometry before float quaternion products", "[mdl][animation][bone-key]") {
     // Two adjacent keys distinguish single-precision sin from rounding all four
     // quaternion components only after double-precision multiplication.
@@ -453,6 +465,7 @@ TEST_CASE ("MDLA events follow versioned tracks and cropped clip metadata", "[md
 	REQUIRE (clip.morphTracks[submesh][0].frames.size () == 61);
 	CHECK (clip.morphTracks[submesh][0].frames.back () == Catch::Approx (1));
     }
+    CHECK (clip.opacityTracks.empty ());
     REQUIRE (clip.depthTracks.size () == 2);
     REQUIRE (clip.depthTracks[0].size () == 61);
     REQUIRE (clip.depthTracks[1].size () == 61);

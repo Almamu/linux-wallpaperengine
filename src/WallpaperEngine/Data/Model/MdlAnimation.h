@@ -160,6 +160,8 @@ struct MdlAnimationClip {
     std::vector<std::vector<float>> blendTracks = {};
     /** MDLA0004+ sparse target weights, grouped by MDLV submesh in file order. */
     std::vector<std::vector<MdlMorphTrack>> morphTracks;
+    /** MDLA0002+ early scalar stream, interpolated on the bone playhead. */
+    std::vector<std::vector<float>> opacityTracks;
     /** MDLA0006 late per-bone depth stream, sampled without frame interpolation. */
     std::vector<std::vector<float>> depthTracks;
 };
@@ -208,6 +210,8 @@ struct MdlPose {
     /** Native puppet runtime evaluates the first submesh, with a 64-target mask. */
     std::vector<float> puppetMorphWeights;
     uint64_t puppetMorphMask = 0;
+    /** Empty when no layer drives per-bone opacity. */
+    std::vector<float> boneOpacities;
     /** Empty when no active depth track changed the native ordering state. */
     std::vector<float> depths;
 };

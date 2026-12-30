@@ -1213,6 +1213,18 @@ MdlPose MdlAnimationEvaluator::evaluate (
 	pose.blendWeights[row] = value;
     }
 
+    for (const auto& layer : activeAnimations) {
+	if (!layer.animation || layer.weight <= 0.0f || layer.animation->opacityTracks.empty ()) continue;
+	const auto& clip = *layer.animation;
+	if (pose.boneOpacities.empty ()) pose.boneOpacities.assign (animationData.bones.size (), 1.0f);
+	for (size_t bone = 0; bone < pose.boneOpacities.size () && bone < clip.opacityTracks.size (); ++bone) {
+	    if (clip.opacityTracks[bone].empty () || (bone < clip.boneFlags.size () && (clip.boneFlags[bone] & 1))) continue;
+	    const float sample = sampleScalarTrack (layer, clip.opacityTracks[bone]);
+	    auto& value = pose.boneOpacities[bone];
+	    value = glm::mix (value, sample, std::min (layer.weight, 1.0f));
+	}
+    }
+
     // Native 1401fdf90 resets to the MDLS defaults and floor-samples the late
     // MDLA depth stream. An untouched result keeps the previous draw order.
     for (const auto& layer : activeAnimations) {
