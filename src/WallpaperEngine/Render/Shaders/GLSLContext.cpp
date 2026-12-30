@@ -2242,6 +2242,12 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
             rewriteArithmetic (driverFragment,
 R"(    vec3 $n = vec3($xy, sqrt(clamp((1.0 - ($xy.x * $xy.x)) - ($xy.y * $xy.y), 0.0, 1.0)));)",
 R"(    vec3 $n = vec3($xy, sqrt(clamp(fma(-$xy.y, $xy.y, fma(-$xy.x, $xy.x, 1.0)), 0.0, 1.0)));)");
+            // The stock reflection rounds the Fresnel subtraction before multiplying.
+            // The factor is nonnegative, so the upper bound keeps that rounding
+            // without propagating precise into the normal and UV calculations.
+            rewriteArithmetic (driverFragment,
+R"(    $color = ($color * (1.0 - $fresnel)) * $reflectivity;)",
+R"(    $color = ($color * min(1.0 - $fresnel, 1.0)) * $reflectivity;)");
         }
         if (fragment.find ("// Legacy arithmetic genericimage2\n") != std::string::npos)
             preserveImagePointLighting (driverFragment);

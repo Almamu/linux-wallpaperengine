@@ -362,6 +362,7 @@ TEST_CASE ("normal-mapped image lighting fuses the perspective half vector", "[.
         REQUIRE_FALSE (driver.empty ());
         CHECK ((driver.find ("normalize(fma(v_ViewDir.xyz, vec3(inversesqrt(") != std::string::npos) == !ortho);
         CHECK ((driver.find ("fma(-compressedNormal.y, compressedNormal.y") != std::string::npos) == !ortho);
+        CHECK ((driver.find ("min(1.0 - fresnelTerm, 1.0)") != std::string::npos) == !ortho);
     }
 }
 
