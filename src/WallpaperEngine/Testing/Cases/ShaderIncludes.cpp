@@ -996,6 +996,15 @@ TEST_CASE ("stock generic4 selects its coverage fallback at draw time", "[.][sha
             CAPTURE (fallback);
             CHECK ((fragment.find (fallback) != std::string::npos) == (coverage == 1));
         }
+        const ComboMap combos { { "ALPHATOCOVERAGE", coverage } }, overrides;
+        const TextureMap textures;
+        const ShaderConstantMap constants;
+        Shader shader (assets, "generic4", combos, overrides, textures, textures, constants);
+        const auto driver = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;
+        REQUIRE_FALSE (driver.empty ());
+        CHECK ((driver.find ("lweCoverageWidth(out_FragColor.w)") != std::string::npos) == (coverage == 1));
+        CHECK ((driver.find ("#define lweCoverageWidth fwidthCoarse") != std::string::npos) == (coverage == 1));
+        CHECK ((driver.find ("#define lweCoverageWidth fwidth\n") != std::string::npos) == (coverage == 1));
         CHECK_THAT (fragment, !Catch::Matchers::ContainsSubstring ("if(out_FragColor.a<0.5)discard;"));
     }
 }
