@@ -256,6 +256,7 @@ void ShaderUnit::preprocess () {
         && shaderSourceHash (m_includes) == 0x6fb3caddca32ba29ULL;
     const bool projectedEffect = m_type == GLSLContext::UnitType_Vertex
         && (m_file == "effects/waterwaves"
+            || (m_file == "effects/foliagesway" && m_combos.contains ("SCENE_ORTHO") && m_combos.at ("SCENE_ORTHO") == 0)
             || ((m_file == "effects/waterflow" || m_file == "effects/opacity")
                 && shaderSourceHash (m_content) == 0x24caa8c0d0f6ab03ULL)
             || (m_file == "effects/waterripple" && shaderSourceHash (m_content) == 0xef5fcf0575faf9bcULL));
