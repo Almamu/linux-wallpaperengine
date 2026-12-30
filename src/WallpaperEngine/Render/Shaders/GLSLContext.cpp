@@ -871,9 +871,9 @@ void preserveArithmetic (std::string& vertex, std::string& fragment) {
     preserveScalarCaustics (fragment);
     if (preserveNoiseOctaves (vertex)) preserveSoftLight (fragment);
     preserveScrollingCoordinates (vertex);
-    // Rotating coordinates around a pivot rounds the sine products before
-    // adding the cosine terms. Fusing the other operand shifts masked edges.
-    if (vertex.find ("g_SpinCenter") != std::string::npos)
+    // Only the direct speed × time rotation rounds the sine products
+    // first. Phase-offset spins use the compiler's original contraction.
+    if (vertex.find ("g_SpinCenter") != std::string::npos && vertex.find (" = g_Speed * g_Time;") != std::string::npos)
         rewriteArithmetic (vertex,
 R"(vec2 $fn(vec2 $v, float $r)
 {

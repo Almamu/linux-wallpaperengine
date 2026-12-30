@@ -2996,10 +2996,12 @@ void main() {
     }
 }
 
-TEST_CASE ("spin rounds the sine products before adding the cosine terms", "[shader][arithmetic][spin-uv]") {
+TEST_CASE ("only direct time-based spin rounds the sine products first", "[shader][arithmetic][spin-uv]") {
     const std::string vertex = R"(
 uniform vec2 g_SpinCenter;
-uniform float angle;
+uniform float g_Speed;
+uniform float g_Time;
+uniform float phase;
 varying vec2 uv;
 vec2 rotate(vec2 point, float theta) {
     vec2 terms = vec2(cos(theta), sin(theta));
@@ -3011,13 +3013,18 @@ vec2 rotate(vec2 point, float theta) {
 }
 void main() {
     gl_Position = vec4(0.0);
-    uv = rotate(g_SpinCenter, angle);
+#if PHASED
+    uv = rotate(g_SpinCenter, g_Speed * g_Time + phase);
+#else
+    uv = rotate(g_SpinCenter, g_Speed * g_Time);
+#endif
 }
 )";
-    for (int custom : { 0, 1 }) {
+    for (int variant : { 0, 1, 2 }) {
         const auto [v, f] = translateArithmetic (
-            vertex, "varying vec2 uv;\nvoid main() { gl_FragColor = vec4(uv, 0.0, 1.0); }", { { "CUSTOM", custom } });
-        CHECK ((v.find ("fma(point, terms.xx, vec2(-point.y, point.x) * terms.yy)") != std::string::npos) == !custom);
+            vertex, "varying vec2 uv;\nvoid main() { gl_FragColor = vec4(uv, 0.0, 1.0); }",
+            { { "CUSTOM", variant == 1 }, { "PHASED", variant == 2 } });
+        CHECK ((v.find ("fma(point, terms.xx, vec2(-point.y, point.x) * terms.yy)") != std::string::npos) == (variant == 0));
     }
 }
 
