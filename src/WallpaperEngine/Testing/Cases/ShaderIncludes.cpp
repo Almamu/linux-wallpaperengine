@@ -3083,6 +3083,33 @@ void main() {
     }
 }
 
+TEST_CASE ("stock model reflection preserves the Fresnel offset inside the helper", "[.][shader][planar-highlight]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const TextureMap textures;
+    const ComboMap overrides;
+    const ShaderConstantMap constants;
+    ComboMap combos { { "LIGHTING", 1 }, { "LIGHTS_POINT", 1 }, { "LIGHTS_DIRECTIONAL", 1 },
+                      { "REFLECTION", 1 }, { "PBRMASKS", 1 }, { "EMISSIVE_MAP", 1 } };
+    Shader flat (assets, "chroma4", combos, overrides, textures, textures, constants);
+    CHECK (GLSLContext::get ().toGlsl (flat.vertex (), flat.fragment ()).second.find ("lweProjected") == std::string::npos);
+    combos[WallpaperEngine::Render::Shaders::AuthoredModelClip] = 1;
+    combos["SCENE_ORTHO"] = 0;
+    Shader shader (assets, "chroma4", combos, overrides, textures, textures, constants);
+    const auto driver = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;
+    const auto helper = driver.find ("vec3 ApplyReflection(");
+    const auto main = driver.find ("void main()");
+    REQUIRE (main != std::string::npos);
+    REQUIRE (helper < main);
+    CHECK (driver.find ("lweProjected = fma(g_ViewProjectionMatrix[2].xyz", helper) < main);
+    CHECK (driver.find ("lweDisplaced = fma(normal.xy * ((fresnelTerm * fresnelTerm)", helper) < main);
+    CHECK (driver.find ("fma(screenUV.xxyy, lweScale", helper) < main);
+    CHECK (driver.find ("min(1.0 - fresnelTerm, 1.0)", helper) < main);
+}
+
 TEST_CASE ("projected reflection fuses the final Fresnel offset", "[shader][arithmetic][planar-highlight]") {
     const std::string vertex = R"(
 attribute vec4 a_Input;

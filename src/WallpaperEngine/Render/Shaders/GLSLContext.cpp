@@ -462,7 +462,8 @@ void replaceShader5Block (std::string& source, size_t start, size_t size, const 
 // Match complete statements in SPIRV-Cross's canonical GLSL. $names bind
 // identifiers and @names bind decimal literals. A repeated operand must
 // refer to the same value. Keep every authored operand in the lowering.
-bool rewriteArithmetic (std::string& source, std::string_view pattern, std::string_view replacement) {
+bool rewriteArithmetic (std::string& source, std::string_view pattern, std::string_view replacement,
+                        std::string_view entry = "void main()") {
     constexpr std::string_view letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
     constexpr std::string_view identifiers = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789";
     std::unordered_map<std::string_view, std::string_view> operands;
@@ -503,7 +504,7 @@ bool rewriteArithmetic (std::string& source, std::string_view pattern, std::stri
         return size - input.size ();
     };
 
-    const auto start = pattern.starts_with ("    ") ? source.find ("void main()") : 0;
+    const auto start = pattern.starts_with ("    ") ? source.find (entry) : 0;
     for (size_t pos = source.find ('\n', start); pos != std::string::npos; pos = source.find ('\n', pos + 1)) {
         const size_t size = match (std::string_view (source).substr (pos + 1));
         if (!size) continue;
@@ -827,11 +828,48 @@ R"(    $uv.w *= @scale;
     $uv.w += (g_Time * @rate);)",
 R"(    precise float lweScaledW = $uv.w * @scale;
     $uv.w = fma(g_Time, @rate, lweScaledW);)");
-    // Native squares the Fresnel factor twice before the final displacement MAD.
-    if (fragment.find ("v_ScreenPos") != std::string::npos)
-        rewriteArithmetic (fragment,
+    // Model reflections project the normal in X,Y,Z order and scale the
+    // vertical offset by aspect before applying the common strength. The
+    // helper normalizes its view direction separately from the inline path.
+    if (fragment.find ("v_ScreenPos") != std::string::npos) {
+        constexpr std::string_view reflection = "vec3 ApplyReflection(";
+        if (vertex.find ("lwe_ModelRows(") != std::string::npos && fragment.find (reflection) != std::string::npos
+            && rewriteArithmetic (fragment,
+R"(    $n = normalize(mat3($matrix[0].xyz, $matrix[1].xyz, $matrix[2].xyz) * $n);
+    $n.y = -$n.y;
+    vec3 $tmp = $n;
+    vec2 $scaled = $tmp.xy * vec2(@gain, @gain * $screen.z);
+    $n.x = $scaled.x;
+    $n.y = $scaled.y;
+    $uv += (($n.xy * pow($fresnel, 4.0)) * @amount);)",
+R"(    vec3 lweProjected = $matrix[0].xyz * $n.x;
+    lweProjected = fma($matrix[1].xyz, vec3($n.y), lweProjected);
+    lweProjected = fma($matrix[2].xyz, vec3($n.z), lweProjected);
+    $n = normalize(lweProjected);
+    $n.y = -$n.y;
+    vec3 $tmp = $n;
+    precise vec2 $scaled = ($tmp.xy * vec2(1.0, $screen.z)) * @gain;
+    $n.xy = $scaled;
+    precise vec2 lweDisplaced = fma($n.xy * (($fresnel * $fresnel) * ($fresnel * $fresnel)), vec2(@amount), $uv);
+    $uv = lweDisplaced;)", reflection)) {
+            // The edge fade uses a MAD with the precomputed scale and bias.
+            // Keep the Fresnel subtraction rounded before multiplying the sample.
+            rewriteArithmetic (fragment,
+R"(    float $clip = ((smoothstep(@upper, 1.0, $uv.x) * smoothstep(-@lower, 0.0, $uv.x)) * smoothstep(@upper, 1.0, $uv.y)) * smoothstep(-@lower, 0.0, $uv.y);)",
+R"(    const vec4 lweEdge = vec4(@upper, -@lower, @upper, -@lower);
+    const vec4 lweScale = 1.0 / (vec4(1.0, 0.0, 1.0, 0.0) - lweEdge);
+    vec4 lweFade = clamp(fma($uv.xxyy, lweScale, -lweEdge * lweScale), 0.0, 1.0);
+    lweFade = (lweFade * lweFade) * fma(vec4(-2.0), lweFade, vec4(3.0));
+    float $clip = lweFade.x * lweFade.y * lweFade.z * lweFade.w;)", reflection);
+            rewriteArithmetic (fragment,
+R"(    $color = ($color * (1.0 - $fresnel)) * $reflectivity;)",
+R"(    $color = ($color * min(1.0 - $fresnel, 1.0)) * $reflectivity;)", reflection);
+        } else {
+            rewriteArithmetic (fragment,
 R"(    $uv += (($normal.xy * pow($fresnel, 4.0)) * @amount);)",
 R"(    $uv = fma($normal.xy * (($fresnel * $fresnel) * ($fresnel * $fresnel)), vec2(@amount), $uv);)");
+        }
+    }
     // Projected planar lookups apply the bump offset after remapping the
     // projected coordinates, with a separate MAD at each step.
     if (fragment.find ("v_ScreenPos") != std::string::npos && fragment.find ("v_HalfDir") != std::string::npos) {
