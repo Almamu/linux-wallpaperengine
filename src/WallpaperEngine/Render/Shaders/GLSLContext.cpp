@@ -253,15 +253,19 @@ void preserveGgxArithmetic (std::string& source, bool model) {
 
 // Stock shake squares amplitude before scaling and uses MAD for phase,
 // wave remapping and the final texture offset. Keep GLSL 330 as the fallback.
-void preserveShakeArithmetic (std::string& source, bool legacy) {
-    const std::string_view displacement = legacy
-        ? "vec2 texCoord = (flowMask * ((offset * g_Amp) * g_Amp)) + v_TexCoord.xy;"
-        : "vec2 texCoordOffset = flowMask * ((offset * g_Amp) * g_Amp);";
+void preserveShakeArithmetic (std::string& source) {
+    constexpr std::string_view direct = "vec2 texCoord = (flowMask * ((offset * g_Amp) * g_Amp)) + v_TexCoord.xy;";
+    constexpr std::string_view viaOffset = "vec2 texCoordOffset = flowMask * ((offset * g_Amp) * g_Amp);";
+    const bool legacy = source.find (direct) != std::string::npos;
+    const auto displacement = legacy ? direct : viaOffset;
     const std::string_view sample = legacy
         ? "texture(g_Texture0, texCoord)"
         : "texture(g_Texture0, texCoordOffset + v_TexCoord.xy)";
     const auto at = source.find (displacement);
     if (at == std::string::npos) return;
+    // For direct coordinates, leave any custom operation before the fetch intact.
+    if (legacy && !std::string_view (source).substr (at + direct.size ()).starts_with (
+        "\n    out_FragColor = texture(g_Texture0, texCoord);\n}")) return;
     const auto read = source.find (sample, at);
     const auto entry = source.rfind ("void main()", at);
     if (read == std::string::npos || entry == std::string::npos) return;
@@ -867,6 +871,21 @@ void preserveArithmetic (std::string& vertex, std::string& fragment) {
     preserveScalarCaustics (fragment);
     if (preserveNoiseOctaves (vertex)) preserveSoftLight (fragment);
     preserveScrollingCoordinates (vertex);
+    // Rotating coordinates around a pivot rounds the sine products before
+    // adding the cosine terms. Fusing the other operand shifts masked edges.
+    if (vertex.find ("g_SpinCenter") != std::string::npos)
+        rewriteArithmetic (vertex,
+R"(vec2 $fn(vec2 $v, float $r)
+{
+    vec2 $cs = vec2(cos($r), sin($r));
+    return vec2(($v.x * $cs.x) - ($v.y * $cs.y), ($v.x * $cs.y) + ($v.y * $cs.x));
+})",
+R"(vec2 $fn(vec2 $v, float $r)
+{
+    vec2 $cs = vec2(cos($r), sin($r));
+    precise vec2 lweSpin = fma($v, $cs.xx, vec2(-$v.y, $v.x) * $cs.yy);
+    return lweSpin;
+})");
     preserveModelArithmetic (vertex, fragment);
     preservePowers (vertex, fragment);
     preserveRamps (fragment);
@@ -2145,8 +2164,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
             preserveFoliageArithmetic (driverFragment);
         }
         if (fragment.find ("flowPhase") != std::string::npos) {
-            preserveShakeArithmetic (driverFragment,
-                fragment.find ("// Legacy arithmetic effects/shake\n") != std::string::npos);
+            preserveShakeArithmetic (driverFragment);
         }
         if (fragment.find ("// Legacy arithmetic genericimage2\n") != std::string::npos)
             preserveImagePointLighting (driverFragment);

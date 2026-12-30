@@ -2883,7 +2883,6 @@ const std::string& ShaderUnit::compile () {
                      || shaderSourceHash (m_content) == 0xcd53e75b9820eb93ULL
                      || shaderSourceHash (m_content) == 0x285961b6f346bbfaULL
                      || shaderSourceHash (m_content) == 0x7fc57b68a808511aULL))
-             || (m_file == "effects/shake" && shaderSourceHash (m_content) == 0xfdc74314feb0998bULL)
              || (m_file == "effects/foliagesway" && shaderSourceHash (m_content) == 0xa0e0edfad609d44bULL
                  && m_link && shaderSourceHash (m_link->m_content) == 0xafbe314004e39aeaULL)
              || (m_file == "neongrid" && shaderSourceHash (m_content) == 0x622ee96e00297296ULL

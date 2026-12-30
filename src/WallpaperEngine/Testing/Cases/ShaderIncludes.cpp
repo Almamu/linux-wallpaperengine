@@ -832,8 +832,8 @@ void main() {
     CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("((offset * g_Amp) * g_Amp)"));
 }
 
-TEST_CASE ("legacy shake fuses the direct UV only on the measured revision", "[shader][shake-uv]") {
-    const auto sources = compileLinked ("void main() { gl_Position = vec4(0.0); }", R"(
+TEST_CASE ("direct shake fuses the final sample without bypassing custom UV edits", "[shader][shake-uv]") {
+    const std::string fragment = R"(
 varying vec4 v_TexCoord;
 uniform sampler2D g_Texture0;
 uniform float g_Amp;
@@ -845,17 +845,19 @@ void main() {
     float time = g_Speed * g_Time + flowPhase;
     float offset = sin(time);
     vec2 texCoord = offset * g_Amp * g_Amp * flowMask + v_TexCoord.xy;
+#if CUSTOM
+    texCoord.x += 0.125;
+#endif
     gl_FragColor = texSample2D(g_Texture0, texCoord);
 }
-)", {});
-    for (bool legacy : { false, true }) {
-        auto fragment = sources.second;
-        if (legacy) fragment.insert (fragment.find ('\n') + 1, "// Legacy arithmetic effects/shake\n");
-        const auto driver = GLSLContext::get ().toGlsl (sources.first, fragment).second;
+)";
+    for (int custom : { 0, 1 }) {
+        const auto sources = compileLinked ("void main() { gl_Position = vec4(0.0); }", fragment, { { "CUSTOM", custom } });
+        const auto driver = GLSLContext::get ().toGlsl (sources.first, sources.second).second;
         const auto active = driver.substr (0, driver.find ("#if 0"));
-        CHECK ((active.find ("texture(g_Texture0, lwe_ShakeUV)") != std::string::npos) == legacy);
-        CHECK ((active.find ("fma(g_Speed, g_Time, flowPhase)") != std::string::npos) == legacy);
-        if (legacy) CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("vec2 lwe_ShakeUV = texCoord;"));
+        CHECK ((active.find ("texture(g_Texture0, lwe_ShakeUV)") != std::string::npos) == !custom);
+        CHECK ((active.find ("fma(g_Speed, g_Time, flowPhase)") != std::string::npos) == !custom);
+        if (!custom) CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("vec2 lwe_ShakeUV = texCoord;"));
     }
 }
 
@@ -2991,5 +2993,30 @@ void main() {
             vertex, "varying vec4 coords;\nvoid main() { gl_FragColor = coords; }", { { "CUSTOM", custom } });
         CHECK ((v.find ("fma(g_Time, 0.125, lweScaledW)") != std::string::npos) == !custom);
         CHECK_THAT (v, Catch::Matchers::ContainsSubstring ("0.25"));
+    }
+}
+
+TEST_CASE ("spin rounds the sine products before adding the cosine terms", "[shader][arithmetic][spin-uv]") {
+    const std::string vertex = R"(
+uniform vec2 g_SpinCenter;
+uniform float angle;
+varying vec2 uv;
+vec2 rotate(vec2 point, float theta) {
+    vec2 terms = vec2(cos(theta), sin(theta));
+#if CUSTOM
+    return vec2(point.x * terms.x + point.y * terms.y, point.x * terms.y + point.y * terms.x);
+#else
+    return vec2(point.x * terms.x - point.y * terms.y, point.x * terms.y + point.y * terms.x);
+#endif
+}
+void main() {
+    gl_Position = vec4(0.0);
+    uv = rotate(g_SpinCenter, angle);
+}
+)";
+    for (int custom : { 0, 1 }) {
+        const auto [v, f] = translateArithmetic (
+            vertex, "varying vec2 uv;\nvoid main() { gl_FragColor = vec4(uv, 0.0, 1.0); }", { { "CUSTOM", custom } });
+        CHECK ((v.find ("fma(point, terms.xx, vec2(-point.y, point.x) * terms.yy)") != std::string::npos) == !custom);
     }
 }
