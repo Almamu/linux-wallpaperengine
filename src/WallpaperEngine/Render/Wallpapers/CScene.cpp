@@ -854,6 +854,12 @@ void CScene::addObjectToRenderOrder (const Object& object) {
 	auto depIt = std::ranges::find_if (this->getScene ().objects, [&dep] (const auto& o) { return o->id == dep; });
 
 	if (depIt != this->getScene ().objects.end ()) {
+	    // Model materials bind image composites during construction. In authored draw order
+	    // a later image still holds its previous frame when the model samples it.
+	    if (object.is<Model3D> () && (*depIt)->is<Image> ()
+		&& !this->getScene ().transparentSorting && !this->getScene ().customSortOrder) {
+		continue;
+	    }
 	    this->addObjectToRenderOrder (**depIt);
 	} else {
 	    sLog.error ("Cannot find dependency ", dep, " for object ", object.id);
