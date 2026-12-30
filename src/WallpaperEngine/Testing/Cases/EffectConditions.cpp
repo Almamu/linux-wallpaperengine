@@ -141,9 +141,9 @@ TEST_CASE ("effect fit distinguishes omission from an authored zero", "[effect][
 }
 
 TEST_CASE ("only normalized cursor ripple targets receive float feedback", "[effect][cursor-ripple]") {
-    for (const bool customized : { false, true }) {
+    for (const auto& [customized, fps] : { std::pair { true, 60 }, { false, 0 }, { false, 15 }, { false, 30 }, { false, 31 }, { false, 60 } }) {
         for (const std::string shader : { "effects/cursorripple_apply_force", "effects/cursorripple_simulate_force" }) {
-            CAPTURE (customized, shader);
+            CAPTURE (customized, shader, fps);
             auto filesystem = std::make_unique<WallpaperEngine::FileSystem::Container> ();
             filesystem->getVFS ().add ("materials/ripple.json", JSON {
                 { "passes", JSON::array ({ { { "shader", shader } } }) }
@@ -162,10 +162,12 @@ TEST_CASE ("only normalized cursor ripple targets receive float feedback", "[eff
                         {"name":"explicit","format":"rg1616f"}]
             })");
             Project project {};
-            project.assetLocator = std::make_unique<WallpaperEngine::Assets::AssetLocator> (std::move (filesystem));
+            project.assetLocator = std::make_unique<WallpaperEngine::Assets::AssetLocator> (
+                std::move (filesystem), std::vector<std::filesystem::path> {}, fps
+            );
             const auto effect = WallpaperEngine::Data::Parsers::EffectParser::load (project, "effects/ripple.json");
             REQUIRE (effect->fbos.size () == 3);
-            CHECK (effect->fbos[0]->format == (customized ? "rgba8888" : "rgba16161616f"));
+            CHECK (effect->fbos[0]->format == (customized || (fps > 0 && fps <= 30) ? "rgba8888" : "rgba16161616f"));
             CHECK (effect->fbos[1]->format == "rgba8888");
             CHECK (effect->fbos[2]->format == "rg1616f");
         }

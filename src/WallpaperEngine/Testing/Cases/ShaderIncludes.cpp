@@ -2802,3 +2802,138 @@ void main() {
         CHECK ((f.find (" + u_BlendBias") != std::string::npos) == bool (customBlend));
     }
 }
+
+TEST_CASE ("ripple scroll retains the second frequency and custom phase edits", "[shader][ripple-scroll]") {
+    for (int edit : { 0, 1, 2, 3 }) {
+        CAPTURE (edit);
+        const auto shaders = compileLinked (R"(
+uniform float direction;
+uniform float rate;
+uniform float speed;
+uniform float elapsed;
+attribute vec2 a_TexCoord;
+varying vec4 ripple;
+vec2 rotateVec2(vec2 v, float r) {
+    vec2 cs = vec2(cos(r), sin(r));
+#if EDIT == 2
+    cs *= 0.5;
+#endif
+    return vec2(v.x * cs.x - v.y * cs.y, v.x * cs.y + v.y * cs.x);
+}
+void main() {
+    gl_Position = vec4(a_TexCoord, 0.0, 1.0);
+    vec4 uv = a_TexCoord.xyxy;
+    vec2 start = uv.xy;
+    vec2 other = uv.xy * 1.75;
+    vec2 drift = rotateVec2(vec2(0.0, 1.0), direction) * rate * rate * elapsed;
+#if EDIT == 3
+    ripple.xy = start + elapsed * speed * speed + drift;
+    ripple.zw = other - elapsed * speed * speed + drift;
+#else
+    ripple.xy = start + speed * speed * elapsed + drift;
+#if EDIT == 1
+    other.x += 0.125;
+#endif
+    ripple.zw = other - speed * speed * elapsed + drift;
+#endif
+    ripple *= 2.125;
+    ripple.xy += other + drift;
+}
+)", "varying vec4 ripple;\nvoid main() { gl_FragColor = ripple; }", { { "EDIT", edit } });
+        const auto driver = GLSLContext::get ().toGlsl (shaders.first, shaders.second).first;
+        const auto active = driver.substr (0, driver.find ("#if 0"));
+        CHECK ((active.find ("fma(start, vec2(1.75)") != std::string::npos) == (edit == 0 || edit == 3));
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("2.125"));
+        CHECK_THAT (active, Catch::Matchers::ContainsSubstring ("other + drift"));
+    }
+}
+
+TEST_CASE ("four-tap flow fuses both pairs of texture coordinates", "[shader][arithmetic][four-tap-flow]") {
+    const std::string vertex = R"(
+attribute vec4 a_Coords;
+varying vec4 v_DistortionUV;
+void main() {
+    v_DistortionUV = a_Coords;
+    gl_Position = vec4(a_Coords.xy, 0.0, 1.0);
+}
+)";
+    const std::string fragment = R"(
+varying vec4 v_DistortionUV;
+uniform sampler2D u_PhaseMap;
+uniform sampler2D u_Vectors;
+uniform sampler2D u_Paint;
+uniform float u_Frequency;
+uniform float u_Clock;
+uniform float u_Rate;
+uniform float u_Depth;
+uniform vec2 u_TapBias;
+void main() {
+    float phase = texture(u_PhaseMap, v_DistortionUV.xy * u_Frequency).x;
+    vec2 encoded = texture(u_Vectors, v_DistortionUV.zw).xy;
+    vec2 displacement = (encoded - vec2(0.4375)) * 2.0;
+    float strength = length(displacement);
+    vec4 lattice = vec4(fract(u_Clock * u_Rate), fract(u_Clock * u_Rate + 0.5),
+        fract(0.25 + u_Clock * u_Rate), fract(0.25 + u_Clock * u_Rate + 0.5));
+    float leadingWeight = 2.0 * abs(lattice.x - 0.5);
+    float trailingWeight = 2.0 * abs(lattice.z - 0.5);
+    lattice -= vec4(0.5);
+    vec4 leading = displacement.xyxy * u_Depth * 0.125 * lattice.xxyy;
+    vec4 trailing = displacement.xyxy * u_Depth * 0.125 * lattice.zzww;
+    vec4 original = texture(u_Paint, v_DistortionUV.xy);
+    vec4 firstPair = mix(texture(u_Paint, v_DistortionUV.xy + leading.xy),
+        texture(u_Paint, v_DistortionUV.xy + leading.zw), vec4(leadingWeight));
+    vec4 secondPair = mix(texture(u_Paint, v_DistortionUV.xy + trailing.xy),
+        texture(u_Paint, v_DistortionUV.xy + trailing.zw
+#if EXTRA_TAP
+            + u_TapBias
+#endif
+        ), vec4(trailingWeight));
+    firstPair = mix(firstPair, secondPair, vec4(smoothstep(0.25, 0.75, phase)));
+    gl_FragColor = mix(original, firstPair, vec4(strength));
+}
+)";
+    for (int extraTap : { 0, 1 }) {
+        CAPTURE (extraTap);
+        const auto [v, f] = translateArithmetic (vertex, fragment, { { "EXTRA_TAP", extraTap } });
+        CHECK ((f.find ("fma(lweScale, lattice.xxyy, v_DistortionUV.xyxy)") != std::string::npos) == !extraTap);
+        CHECK ((f.find ("fma(lweScale, lattice.zzww, v_DistortionUV.xyxy)") != std::string::npos) == !extraTap);
+        if (extraTap) {
+            CHECK_THAT (f, Catch::Matchers::ContainsSubstring (" + u_TapBias"));
+        } else {
+            CHECK_THAT (f, Catch::Matchers::ContainsSubstring ("texture(u_Paint, lweFirst.xy)"));
+            CHECK_THAT (f, Catch::Matchers::ContainsSubstring ("texture(u_Paint, lweSecond.zw)"));
+        }
+    }
+}
+
+TEST_CASE ("iris motion keeps the authored phase and custom offsets", "[shader][arithmetic][iris-motion]") {
+    const std::string vertex = R"(
+uniform float elapsed, rate, phase, roughness, noise;
+uniform vec2 scale;
+varying vec2 result;
+void main() {
+    gl_Position = vec4(0.0);
+    float t = elapsed * rate + phase;
+    float k = floor(t);
+    vec2 x = sin((vec2(k) + vec2(0.0, 1.0)) * 1.75);
+    vec4 y = sin((vec4(k) + vec4(0.0, 0.0, 1.0, 1.0)) * 2.25 + vec4(1.0, 2.0, 1.0, 2.0));
+    vec2 start = x.xx + y.xy;
+    vec2 end = x.yy + y.zw;
+    vec2 shift = mix(start, end, smoothstep(1.0 - roughness, 1.0, cos(fract(t) * 3.0) * -0.5 + 0.5));
+    shift.x += sin(t) * noise;
+#if CUSTOM
+    shift.x += 0.25;
+#endif
+    shift.y += cos(t) * noise;
+    shift *= scale * 0.002;
+    result = shift;
+}
+)";
+    for (int custom : { 0, 1 }) {
+        const auto [v, f] = translateArithmetic (vertex,
+            "varying vec2 result;\nvoid main() { gl_FragColor = vec4(result, 0.0, 1.0); }", { { "CUSTOM", custom } });
+        CHECK ((v.find ("fma(vec2(lweBlend), end - start, start)") != std::string::npos) == !custom);
+        CHECK ((v.find ("shift.x += 0.25") != std::string::npos) == bool (custom));
+        CHECK_THAT (v, Catch::Matchers::ContainsSubstring ("1.75"));
+    }
+}

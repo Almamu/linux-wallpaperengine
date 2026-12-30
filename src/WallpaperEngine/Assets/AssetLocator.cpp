@@ -40,8 +40,10 @@ bool normalizeCursorRipple (const std::filesystem::path& filename, std::string& 
 }
 }
 
-AssetLocator::AssetLocator (ContainerUniquePtr filesystem, std::vector<std::filesystem::path> textureFallbackRoots) :
-    m_filesystem (std::move (filesystem)), m_textureFallbackRoots (std::move (textureFallbackRoots)) { }
+AssetLocator::AssetLocator (ContainerUniquePtr filesystem, std::vector<std::filesystem::path> textureFallbackRoots,
+                            int maximumFPS) :
+    m_filesystem (std::move (filesystem)), m_normalizeCursorRipple (maximumFPS <= 0 || maximumFPS > 30),
+    m_textureFallbackRoots (std::move (textureFallbackRoots)) { }
 
 const std::string& AssetLocator::identity () const { return this->m_filesystem->fingerprint (); }
 
@@ -83,7 +85,10 @@ std::string AssetLocator::fragmentShader (const std::filesystem::path& filename,
     final.replace_extension ("frag");
 
     auto source = this->shader (final);
-    const bool normalized = normalizeCursorRipple (final, source);
+    // At or below the reference rate, use the authored equations and byte feedback.
+    // Normalizing the short initial frame amplifies the first cursor delta into a wave.
+    // At or below the authored 30 Hz rate, keep the original byte feedback and decay.
+    const bool normalized = m_normalizeCursorRipple && normalizeCursorRipple (final, source);
     if (floatFeedback != nullptr) {
 	*floatFeedback = normalized;
     }

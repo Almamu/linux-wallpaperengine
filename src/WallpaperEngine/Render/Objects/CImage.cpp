@@ -2409,11 +2409,16 @@ void CImage::setup () {
                           terminal->getPass ().shader == "effects/shine_combine" || terminal->getPass ().shader == oscilloscopeShader);
     // Extract an animated frame at image resolution before the static mesh minifies it.
     // The local frame has one mip and uses the mesh's authored UVs on presentation.
+    const auto sceneTarget = getScene ().getFBO ();
+    const bool writesSceneTarget = dynamicEffects && std::ranges::any_of (m_passes, [&] (const auto* pass) {
+	const auto target = pass->getTarget ();
+	return target && pass->getFBOProvider ()->find (target->get ()) == sceneTarget;
+    });
     const bool separatePresentation = finalFog || selfDependency || (isCompositionLayer () && !directComposition)
 	|| (m_hasPuppetMesh && m_passes.size () > 1) || this->usesAnimatedMeshComposite ()
-	|| (dynamicEffects && !directComposition && (model.fullscreen || model.passthrough || model.solidlayer
-	    || m_prelightingPass != nullptr || !m_swapCommands.empty ()
-	    || std::ranges::any_of (m_passes, [] (const auto* pass) { return pass->getTarget ().has_value (); })));
+	|| (dynamicEffects && !directComposition && (model.fullscreen || model.solidlayer
+	    || (model.passthrough && !model.autosize) || m_prelightingPass != nullptr || writesSceneTarget
+	    || !m_swapCommands.empty () || !m_copyPasses.empty () || terminal->getTarget ().has_value ()));
     // On an ordinary image the last active effect uses the scene quad directly.
     // Keep a separate draw available if a consumer needs its uncomposited texture.
     const bool retainedPresentation = (dynamicEffects || directComposition) && !separatePresentation;
@@ -2607,15 +2612,27 @@ void CImage::updateEffectVisibility () {
     };
     // A visibility toggle must never promote a different effect or the background
     // copy to the scene just because the terminal tint was eligible at setup.
-    const bool retainedPresentation = m_retainedEffectPresentation != nullptr
-	&& (getScene ().isRenderTargetRetained (m_mainFBO) || getScene ().isRenderTargetRetained (m_subFBO)
-	    || (isCompositionLayer () && !m_compositionFBO && !m_passVisibility.empty ()
-		&& (getScene ().isRenderingToComposition () || !effectEnabled (m_passes[m_passes.size () - 2]))));
-    const bool localChain = m_compositionFBO && m_retainedEffectPresentation && m_localCompositionCapture
-	&& !retainedPresentation;
+    const auto needsPresentation = [&] {
+	if (m_retainedEffectPresentation == nullptr) return false;
+	const auto& scene = getScene ();
+	if (scene.isRenderTargetRetained (m_mainFBO) || scene.isRenderTargetRetained (m_subFBO)) return true;
+	if (isCompositionLayer ()) {
+	    return !m_compositionFBO && !m_passVisibility.empty ()
+		&& (scene.isRenderingToComposition () || !effectEnabled (m_passes[m_passes.size () - 2]));
+	}
+	const auto tail = std::find_if (m_passes.rbegin () + 1, m_passes.rend (),
+	    [&] (auto* pass) { return effectEnabled (pass); });
+	// A named destination cannot present to the scene. The bare passthrough
+	// source also needs a copy before writing back to the framebuffer it reads.
+	return tail != m_passes.rend () && ((*tail)->getTarget ().has_value ()
+	    || (*tail == m_passes.front () && m_image.model->passthrough)
+	    || (*tail)->samplesRenderTarget (*scene.getFBO ()));
+    };
+    bool retainedPresentation = needsPresentation ();
     const auto enabled = [&] (Effects::CPass* pass) {
 	if (m_compositionFBO && m_retainedEffectPresentation
-	    && (pass == m_passes.front () || pass == m_retainedEffectPresentation)) return !localChain;
+	    && (pass == m_passes.front () || pass == m_retainedEffectPresentation))
+	    return !m_localCompositionCapture || retainedPresentation;
 	if (pass == m_retainedEffectPresentation) return retainedPresentation;
 	return effectEnabled (pass);
     };
@@ -2631,10 +2648,9 @@ void CImage::updateEffectVisibility () {
     // On first activation, prepare the whole effect before routing any of its
     // passes. If compilation fails, bypass that entire effect without retry spam.
     for (auto* pass : m_passes) {
-	if (!enabled (pass)) continue;
+	if (pass == m_retainedEffectPresentation || !enabled (pass)) continue;
 	try {
 	    pass->initialize ();
-	    if (pass == m_retainedEffectPresentation) pass->addUniform ("g_Color4", &neutralCompositeColor);
 	    this->getScene ().loadingCheckpoint ();
 	} catch (const std::exception& error) {
 	    const auto entry = m_passVisibility.find (pass);
@@ -2642,6 +2658,13 @@ void CImage::updateEffectVisibility () {
 	    m_failedEffects.insert (entry->second);
 	    sLog.error ("Disabling effect on object ", getId (), " after shader setup failed: ", error.what ());
 	}
+    }
+    // A newly initialized or failed effect can change which pass can present.
+    retainedPresentation = needsPresentation ();
+    if (m_retainedEffectPresentation && enabled (m_retainedEffectPresentation)) {
+	m_retainedEffectPresentation->initialize ();
+	m_retainedEffectPresentation->addUniform ("g_Color4", &neutralCompositeColor);
+	this->getScene ().loadingCheckpoint ();
     }
     m_activePasses.clear ();
     for (auto* pass : m_passes) {
@@ -2777,7 +2800,10 @@ void CImage::setupPasses () {
 	    const bool pointSprite = samplesSourceTexture && m_texcoordScene != GL_NONE && m_image.model->nopadding
 		&& usesCanvasProjection () && m_texture->isAnimated () && (m_texture->getFlags () & TextureFlags_NoInterpolation)
 		&& pass->getPass ().shader == "genericimage4";
-	    if (pointSprite || (!samplesSourceTexture && m_image.model->solidlayer && !m_image.model->passthrough
+	    const bool autosizedPassthrough = m_retainedEffectPresentation && pass != m_retainedEffectPresentation
+		&& m_image.model->passthrough && m_image.model->autosize && !samplesSourceTexture;
+	    if (pointSprite || autosizedPassthrough
+		|| (!samplesSourceTexture && m_image.model->solidlayer && !m_image.model->passthrough
 		&& !m_hasPuppetMesh && !m_image.model->fullscreen)) {
 		ensureTargetQuad ();
 		sceneTexcoord = m_texcoordTarget;
@@ -3120,10 +3146,6 @@ void CImage::render () {
 
     glColorMask (true, true, true, true);
 
-    // Compose animated channel-map quads into the base albedo before any effect
-    // pass or puppet deformation consumes it.
-    this->renderPuppetAlbedo ();
-
     // Always update screen transform (handles rotation + parallax dynamically);
     // fullscreen/autosize/locked layers are excluded from parallax inside
     const auto transform = this->updateGeometryBuffers ();
@@ -3136,6 +3158,9 @@ void CImage::render () {
     }
     this->updateScreenSpacePosition (transform);
     this->updateEffectSceneMatrix (transform);
+
+    // The geometry update supplies this frame's channel weights for the albedo.
+    this->renderPuppetAlbedo ();
 
 #if !NDEBUG
     std::string str = "Image ";
@@ -3567,8 +3592,10 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
         m_cachedEffectSpacePosition);
     const bool localWater = composition && !m_compositionFBO && m_retainedEffectPresentation && usesCanvasProjection ();
     const auto& scenePositions = localWater ? effectSpacePosition : sceneSpacePosition;
+    const bool passthroughQuad = unitQuad && m_image.model->passthrough && m_image.model->autosize;
     uploadIfChanged (m_sceneSpacePosition,
-        (sceneQuad || composition) ? sceneQuadTriangles (scenePositions) : scenePositions, m_cachedSceneSpacePosition);
+	(sceneQuad || composition || passthroughQuad) ? sceneQuadTriangles (scenePositions) : scenePositions,
+	m_cachedSceneSpacePosition);
     // Scroll samples the cropped source via a separate copy. Use the scene
     // diagonal there too, or filtering a padded texture can change a texel.
     const bool scrollCopy = sceneQuad && !m_finalPassRouting->samplesSourceTexture

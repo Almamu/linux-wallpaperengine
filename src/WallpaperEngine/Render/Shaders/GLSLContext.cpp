@@ -689,6 +689,77 @@ R"(    float lweBase = (texture($tex, $uv.xy).w * texture($tex, $uv.zw).w) * @ga
     vec3 $color = (lweTint * fma(lweBase, lweBase, $detail)) * $mask;)");
 }
 
+// The scalar caustics pass rounds the time terms before adding the UV
+// products, and applies distortion before the small noise scale.
+void preserveScalarCaustics (std::string& fragment) {
+    if (fragment.find (" = smoothstep(") == std::string::npos || fragment.find ("(32, ") == std::string::npos
+        || !rewriteArithmetic (fragment,
+R"(    vec2 $first = $uv;
+    vec2 $second = $uv;
+    vec2 $blend = $uv;
+    vec2 $shift = $uv;
+    $first *= vec2(@a);
+    $second *= vec2(@b);
+    $blend *= vec2(@c);
+    $shift *= vec2(@d);
+    float $time = ($clock * $speed) + $offset;
+    $first.x += ($time * @x);
+    $second.y += ($time * @y);
+    $blend += vec2($time * @z);
+    $shift += vec2($time * @w);
+    vec4 $flow = (texture($map, $shift) * 2.0) - vec4(1.0);
+    vec4 $one = (texture($noise, $first) * 2.0) - vec4(1.0);
+    vec4 $two = (texture($noise, $second) * 2.0) - vec4(1.0);
+    $uv += (($one.xy * @scale) * $distortion);
+    $uv += (($two.xy * @scale) * $distortion);
+    $uv += ($flow.xy * $distortion);
+    vec2 $left = $uv;
+    vec2 $right = $uv;
+    $left.x -= (@step * $chroma);
+    $right.x += (@step * $chroma);
+    float $r = texture($tex, $left).x;
+    float $g = texture($tex, $uv).x;
+    float $b = texture($tex, $right).x;)",
+R"(    precise float $time = fma($clock, $speed, $offset);
+    precise vec2 $first = vec2(fma($uv.x, @a, $time * @x), $uv.y * @a);
+    precise vec2 $second = vec2($uv.x * @b, fma($uv.y, @b, $time * @y));
+    precise vec2 $blend = fma($uv, vec2(@c), vec2($time * @z));
+    precise vec2 $shift = fma($uv, vec2(@d), vec2($time * @w));
+    vec4 $flow = fma(texture($map, $shift), vec4(2.0), vec4(-1.0));
+    vec4 $one = fma(texture($noise, $first), vec4(2.0), vec4(-1.0));
+    vec4 $two = fma(texture($noise, $second), vec4(2.0), vec4(-1.0));
+    precise vec2 lweWarp = fma($one.xy * $distortion, vec2(@scale), $uv);
+    lweWarp = fma($two.xy * $distortion, vec2(@scale), lweWarp);
+    lweWarp = fma($flow.xy, vec2($distortion), lweWarp);
+    $uv = lweWarp;
+    precise vec2 $left = vec2(fma(-$chroma, @step, $uv.x), $uv.y);
+    precise vec2 $right = vec2(fma($chroma, @step, $uv.x), $uv.y);
+    float $r = texture($tex, $left).x;
+    float $g = texture($tex, $uv).x;
+    float $b = texture($tex, $right).x;)")) return;
+
+    rewriteArithmetic (fragment,
+R"(    float $sample = (($r + $g) + $b) * @weight;
+    $sample = smoothstep($blend.x * @lower, 1.0 - ($blend.y * @upper), $sample + ($glow * $gain));
+    vec3 $color = mix($a, $bcolor, vec3($blend.x)) * $brightness;)",
+R"(    precise float lweLight = fma(($r + $g) + $b, @weight, $glow * $gain);
+    precise float lweWidth = fma(-$blend.x, @lower, fma(-$blend.y, @upper, 1.0));
+    precise float lweRamp = clamp(fma(-$blend.x, @lower, lweLight) * (1.0 / lweWidth), 0.0, 1.0);
+    precise float $sample = (lweRamp * lweRamp) * fma(lweRamp, -2.0, 3.0);
+    precise vec3 $color = fma(vec3($blend.x), $bcolor - $a, $a) * $brightness;)");
+
+    rewriteArithmetic (fragment,
+R"(vec3 $fn(int $mode, vec3 $a, vec3 $b, float $opacity)
+{
+    return mix($a, $a + ($a * $b), vec3($opacity));
+})",
+R"(vec3 $fn(int $mode, vec3 $a, vec3 $b, float $opacity)
+{
+    precise vec3 lweResult = fma($a * $b, vec3($opacity), $a);
+    return lweResult;
+})");
+}
+
 void preserveModelArithmetic (std::string& vertex, std::string& fragment) {
     // A rotating model multiplies both sine terms first and fuses the cosines.
     if (vertex.find ("vec2(cos(") != std::string::npos && vertex.find ("lwe_ModelRows(") != std::string::npos)
@@ -778,6 +849,7 @@ R"(    out_FragColor = vec4(fma($rgb, vec3($bump.x), vec3($specular)), $alpha);)
 }
 
 void preserveArithmetic (std::string& vertex, std::string& fragment) {
+    preserveScalarCaustics (fragment);
     if (preserveNoiseOctaves (vertex)) preserveSoftLight (fragment);
     preserveScrollingCoordinates (vertex);
     preserveModelArithmetic (vertex, fragment);
@@ -906,6 +978,50 @@ void preserveLayeredFlow (std::string& source) {
 #else
     )" + source.substr (start, end - start) + "\n#endif\n    ");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
+// Keep both pairs of centered flow taps fused with the base UV.
+// Use the measured fused interpolation in the centered flow passes.
+void preserveFourTapFlow (std::string& source) {
+    if (source.find (".zzww;") == std::string::npos) return;
+    rewriteArithmetic (source,
+R"(    float $phase = texture($noise, $uv.xy * $frequency).x;
+    vec2 $colors = texture($map, $uv.zw).xy;
+    vec2 $mask = ($colors - vec2(@center)) * 2.0;
+    float $amount = length($mask);
+    vec4 $cycles = vec4(fract($time * $speed), fract(($time * $speed) + 0.5), fract(0.25 + ($time * $speed)), fract((0.25 + ($time * $speed)) + 0.5));
+    float $blend = 2.0 * abs($cycles.x - 0.5);
+    float $other = 2.0 * abs($cycles.z - 0.5);
+    $cycles -= vec4(0.5);
+    vec4 $offset = (($mask.xyxy * $amplitude) * @scale) * $cycles.xxyy;
+    vec4 $reverse = (($mask.xyxy * $amplitude) * @scale) * $cycles.zzww;
+    vec4 $base = texture($tex, $uv.xy);
+    vec4 $a = mix(texture($tex, $uv.xy + $offset.xy), texture($tex, $uv.xy + $offset.zw), vec4($blend));
+    vec4 $b = mix(texture($tex, $uv.xy + $reverse.xy), texture($tex, $uv.xy + $reverse.zw), vec4($other));
+    $a = mix($a, $b, vec4(smoothstep(@lo, @hi, $phase)));
+    $out = mix($base, $a, vec4($amount));)",
+R"(    float $phase = texture($noise, $uv.xy * $frequency).x;
+    vec2 $colors = texture($map, $uv.zw).xy;
+    vec2 $mask = ($colors - vec2(@center)) * 2.0;
+    float $amount = length($mask);
+    precise vec4 $cycles = fract(fma(vec4($time), vec4($speed), vec4(0.0, 0.5, 0.25, 0.75)));
+    float $blend = 2.0 * abs($cycles.x - 0.5);
+    float $other = 2.0 * abs($cycles.z - 0.5);
+    $cycles -= vec4(0.5);
+    precise vec4 lweScale = ($mask.xyxy * $amplitude) * @scale;
+    vec4 $offset = lweScale * $cycles.xxyy;
+    vec4 $reverse = lweScale * $cycles.zzww;
+    precise vec4 lweFirst = fma(lweScale, $cycles.xxyy, $uv.xyxy);
+    precise vec4 lweSecond = fma(lweScale, $cycles.zzww, $uv.xyxy);
+    vec4 $base = texture($tex, $uv.xy);
+    vec4 lweA = texture($tex, lweFirst.xy);
+    vec4 lweB = texture($tex, lweSecond.xy);
+    precise vec4 $a = fma(vec4($blend), texture($tex, lweFirst.zw) - lweA, lweA);
+    precise vec4 $b = fma(vec4($other), texture($tex, lweSecond.zw) - lweB, lweB);
+    precise float lweRamp = clamp(fma($phase, 1.0 / (@hi - @lo), -@lo * (1.0 / (@hi - @lo))), 0.0, 1.0);
+    precise float lweWeight = (lweRamp * lweRamp) * fma(lweRamp, -2.0, 3.0);
+    $a = fma(vec4(lweWeight), $b - $a, $a);
+    $out = mix($base, $a, vec4($amount));)");
 }
 
 // Keep each flow sample's UV addition fused. Rounding the displacement
@@ -1501,22 +1617,75 @@ void preserveFlareArithmetic (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
-// The two phase offsets share a speed square, but only the second rounds the time product first.
+// The iris motion curve uses a rounded lower edge, then fused interpolation
+// and noise. A tiny shift in the resulting UV can change a filtered texel.
+void preserveIrisMotion (std::string& source) {
+    if (source.find ("cos(fract(") == std::string::npos) return;
+    rewriteArithmetic (source,
+R"(    float $time = ($clock * $speed) + $offset;
+    float $tick = floor($time);
+    vec2 $pair = sin((vec2($tick) + vec2(0.0, 1.0)) * @freq);
+    vec4 $quad = sin(((vec4($tick) + vec4(0.0, 0.0, 1.0, 1.0)) * @rate) + vec4(1.0, 2.0, 1.0, 2.0));
+    vec2 $a = $pair.xx + $quad.xy;
+    vec2 $b = $pair.yy + $quad.zw;
+    vec2 $delta = mix($a, $b, vec2(smoothstep(1.0 - $rough, 1.0, (cos(fract($time) * @pi) * (-0.5)) + 0.5)));
+    $delta.x += (sin($time) * $noise);
+    $delta.y += (cos($time) * $noise);
+    $delta *= ($scale * @unit);
+    $out = $delta;)",
+R"(    precise float $time = fma($clock, $speed, $offset);
+    float $tick = floor($time);
+    vec2 $pair = sin((vec2($tick) + vec2(0.0, 1.0)) * @freq);
+    vec4 $quad = sin(fma(vec4($tick) + vec4(0.0, 0.0, 1.0, 1.0), vec4(@rate), vec4(1.0, 2.0, 1.0, 2.0)));
+    vec2 $a = $pair.xx + $quad.xy;
+    vec2 $b = $pair.yy + $quad.zw;
+    precise float lweCurve = fma(cos(fract($time) * @pi), -0.5, 0.5);
+    precise float lweEdge = $rough - 1.0;
+    precise float lwePhase = clamp((lweEdge + lweCurve) * (1.0 / (lweEdge + 1.0)), 0.0, 1.0);
+    precise float lweBlend = (lwePhase * lwePhase) * fma(lwePhase, -2.0, 3.0);
+    precise vec2 $delta = fma(vec2(lweBlend), $b - $a, $a);
+    $delta = fma(vec2(sin($time), cos($time)), vec2($noise), $delta);
+    $delta = ($delta * $scale) * @unit;
+    $out = $delta;)");
+}
+
+// The second phase rounds the time product first. Both phases add the
+// rotated velocity in a final MAD, before the authored scale and aspect.
 void preserveRippleScroll (std::string& source) {
-    const auto at = source.find ("vec2 scroll = ((rotateVec2(param, param_1) * g_ScrollSpeed) * g_ScrollSpeed) * g_Time;");
-    const auto end = source.find ("v_TexCoordRipple *= vec4(g_Scale);", at);
-    if (end == std::string::npos) return;
-    source.replace (at, end - at, R"(
-#ifdef GL_ARB_gpu_shader5
-    precise float speed = g_AnimationSpeed * g_AnimationSpeed;
-    precise vec2 scroll = rotateVec2(param, param_1) * (g_ScrollSpeed * g_ScrollSpeed);
-    precise vec2 first = fma(vec2(speed), vec2(g_Time), v_TexCoord.xy);
-    precise vec2 second = fma(v_TexCoord.xy, vec2(1.333), vec2(-speed * g_Time));
-    precise vec4 phase = fma(scroll.xyxy, vec4(g_Time), vec4(first, second));
-    v_TexCoordRipple = phase;
-#else
-    )" + source.substr (at, end - at) + "\n#endif\n");
-    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+    if (source.find (R"(vec2 rotateVec2(vec2 v, float r)
+{
+    vec2 cs = vec2(cos(r), sin(r));
+    return vec2((v.x * cs.x) - (v.y * cs.y), (v.x * cs.y) + (v.y * cs.x));
+})") == std::string::npos) return;
+    // Native shaders square the speed first for both authored multiplication orders.
+    for (const std::string phase : { "($speed * $speed) * $time", "($time * $speed) * $speed" }) {
+        if (rewriteArithmetic (source,
+R"(    vec2 $base = $uv.xy;
+    vec2 $offset = $uv.xy * @freq;
+    vec2 $axis = vec2(0.0, 1.0);
+    float $angle = $direction;
+    vec2 $scroll = ((rotateVec2($axis, $angle) * $rate) * $rate) * $time;
+    vec2 $first = ($base + vec2()" + phase + R"()) + $scroll;
+    $out.x = $first.x;
+    $out.y = $first.y;
+    vec2 $second = ($offset - vec2()" + phase + R"()) + $scroll;
+    $out.z = $second.x;
+    $out.w = $second.y;)",
+R"(    vec2 $base = $uv.xy;
+    vec2 $offset = $uv.xy * @freq;
+    vec2 $axis = vec2(0.0, 1.0);
+    float $angle = $direction;
+    vec2 lweDirection = rotateVec2($axis, $angle);
+    vec2 $scroll = ((lweDirection * $rate) * $rate) * $time;
+    precise vec2 lweVelocity = lweDirection * ($rate * $rate);
+    precise vec2 lweSpeed = vec2($speed * $speed);
+    precise vec2 $first = fma(lweVelocity, vec2($time), fma(lweSpeed, vec2($time), $base));
+    $out.x = $first.x;
+    $out.y = $first.y;
+    precise vec2 $second = fma(lweVelocity, vec2($time), fma($base, vec2(@freq), -lweSpeed * $time));
+    $out.z = $second.x;
+    $out.w = $second.y;)")) return;
+    }
 }
 
 void preserveRippleArithmetic (std::string& source, bool stockMask) {
@@ -1915,6 +2084,8 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         }
         if (fragment.find ("// Legacy arithmetic effects/waterflow\n") != std::string::npos) {
             preserveWaterFlow (driverFragment);
+        } else {
+            preserveFourTapFlow (driverFragment);
         }
         if (fragment.find ("// Legacy arithmetic workshop/2811235087/effects/lens_distortion\n") != std::string::npos) {
             preserveLensDistortion (driverFragment);
@@ -1995,9 +2166,8 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         if (vertex.find ("// Legacy arithmetic composelayer\n") != std::string::npos) {
             preserveCompositionProjection (driverVertex);
         }
-        if (vertex.find ("// Legacy arithmetic effects/waterripple\n") != std::string::npos) {
-            preserveRippleScroll (driverVertex);
-        }
+        preserveRippleScroll (driverVertex);
+        preserveIrisMotion (driverVertex);
         if (vertex.find ("// Legacy arithmetic effects/shine_cast\n") != std::string::npos) {
             preserveShineDirection (driverVertex);
         }

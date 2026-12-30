@@ -51,6 +51,9 @@ const std::vector<std::string> kFontCandidates = {
 
 const char* kVertexShader = R"glsl(
 #version 330 core
+#ifdef GL_ARB_gpu_shader5
+#extension GL_ARB_gpu_shader5 : enable
+#endif
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aUV;
 uniform mat4 uMVP;
@@ -60,7 +63,14 @@ uniform mat4 uSceneMVP;
 out vec3 vScreenCoord;
 void main() {
     vUV = aUV;
+    // Project the copied background with the same X, Y, translation order as the scene.
+#ifdef GL_ARB_gpu_shader5
+    precise vec3 xy = fma(uSceneMVP[1].xyw, vec3(aPos.y), uSceneMVP[0].xyw * aPos.x);
+    precise vec3 screen = xy + uSceneMVP[3].xyw;
+    vScreenCoord = screen;
+#else
     vScreenCoord = (uSceneMVP * vec4(aPos, 0.0, 1.0)).xyw;
+#endif
     gl_Position = uMVP * vec4(aPos - uGlyphPlacement, 0.0, 1.0);
 }
 )glsl";

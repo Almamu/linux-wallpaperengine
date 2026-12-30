@@ -290,7 +290,9 @@ AssetLocatorUniquePtr WallpaperApplication::setupAssetLocator (const std::string
     );
 
     std::ranges::sort (textureFallbackRoots);
-    return std::make_unique<AssetLocator> (std::move (container), std::move (textureFallbackRoots));
+    return std::make_unique<AssetLocator> (
+        std::move (container), std::move (textureFallbackRoots), this->m_context.settings.render.maximumFPS
+    );
 }
 
 void WallpaperApplication::loadBackgrounds () {

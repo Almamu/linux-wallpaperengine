@@ -7,7 +7,8 @@ using namespace WallpaperEngine::FileSystem;
 using namespace WallpaperEngine::Data::Model;
 class AssetLocator {
 public:
-    explicit AssetLocator (ContainerUniquePtr filesystem, std::vector<std::filesystem::path> textureFallbackRoots = {});
+    explicit AssetLocator (ContainerUniquePtr filesystem, std::vector<std::filesystem::path> textureFallbackRoots = {},
+                           int maximumFPS = 0);
 
     std::string vertexShader (const std::filesystem::path& filename) const;
     /** Reports whether the stock ripple shader needs floating-point feedback targets. */
@@ -28,6 +29,7 @@ private:
     std::string shader (const std::filesystem::path& filename) const;
 
     ContainerUniquePtr m_filesystem;
+    bool m_normalizeCursorRipple;
     /** Texture-only lookup roots; never expose preview scene/project/material JSON. */
     std::vector<std::filesystem::path> m_textureFallbackRoots;
 };
