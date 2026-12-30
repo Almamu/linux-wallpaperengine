@@ -587,6 +587,28 @@ CText::CText (Wallpapers::CScene& scene, const Text& text) :
     }
 }
 
+// The gutter at the right edge can wrap into an earlier glyph. Share both
+// its coverage and the live texture so every layer sees that update.
+struct CText::GrayAtlas : TextGlyphPage {
+    GLuint texture = 0;
+    ~GrayAtlas () {
+        if (texture != 0) glDeleteTextures (1, &texture);
+    }
+};
+
+std::shared_ptr<CText::GrayAtlas> CText::acquireGrayAtlas () const {
+    // Only embedded faces have a stable shared identity. Keep atlases local
+    // to this scene, including while another wallpaper is loading.
+    if (m_fontData) {
+        for (const auto& object : getScene ().getScene ().objects) {
+            const auto* other = dynamic_cast<const CText*> (getScene ().getObject (object->id));
+            if (other && other->m_grayPage && other->m_fontData == m_fontData
+                && other->m_lastFontSize == m_lastFontSize) return other->m_grayPage;
+        }
+    }
+    return std::make_shared<GrayAtlas> ();
+}
+
 CText::~CText () {
     destroyEffectChain ();
     if (m_glyphVbo != 0) glDeleteBuffers (1, &m_glyphVbo);
@@ -600,8 +622,8 @@ CText::~CText () {
     if (m_program != 0) {
 	glDeleteProgram (m_program);
     }
-    if (m_texture != 0) {
-	glDeleteTextures (1, &m_texture);
+    if (m_layerTexture != 0) {
+	glDeleteTextures (1, &m_layerTexture);
     }
     if (m_ftFace != nullptr) {
 	FT_Done_Face (m_ftFace);
@@ -1767,6 +1789,7 @@ void CText::rebuildTextureFrom (const std::string& text) {
         // their quads touch. Only the shared line bitmap needs a gap in layout.
         std::vector<glm::ivec2> pageOrigins;
         useGrayPage = hasInk && maximumSize >= TextGlyphPage::extent && m_lastSpacing == glm::vec2 (0.0f);
+        if (useGrayPage && !m_grayPage) m_grayPage = acquireGrayAtlas ();
         TextGlyphSeparation gaps;
         bool separated = true;
 	for (size_t i = 0; i < lines.size (); i++) {
@@ -1784,10 +1807,10 @@ void CText::rebuildTextureFrom (const std::string& text) {
 		blitTextBitmap (slot->bitmap, { originX, originY }, rasterSize, pixels);
                 const glm::ivec2 bitmapSize (slot->bitmap.width, slot->bitmap.rows);
                 // Even a string requiring the composited fallback can populate
-                // the page used by the next scripted value of the same layer.
+                // the page used by later draws of the same face and size.
                 if (useGrayPage && bitmapSize.x != 0 && bitmapSize.y != 0) {
                     const bool reusable = glyph.face == m_ftFace && x == std::floor (x) && y == std::floor (y);
-                    const auto origin = reusable ? m_grayPage.place (glyph.index, slot->bitmap) : std::nullopt;
+                    const auto origin = reusable ? m_grayPage->place (glyph.index, slot->bitmap) : std::nullopt;
                     if (origin) pageOrigins.push_back (*origin);
                     else useGrayPage = false;
                 }
@@ -1811,10 +1834,11 @@ void CText::rebuildTextureFrom (const std::string& text) {
     }
     FT_Set_Transform (m_ftFace, nullptr, nullptr);
 
-    const bool firstUpload = (m_texture == 0);
-    if (firstUpload) {
-	glGenTextures (1, &m_texture);
-    }
+    // MSDF and flattened bitmaps must never overwrite a shared gray atlas.
+    auto& texture = useGrayPage ? m_grayPage->texture : m_layerTexture;
+    const bool firstUpload = texture == 0;
+    if (firstUpload) glGenTextures (1, &texture);
+    m_texture = texture;
     glBindTexture (GL_TEXTURE_2D, m_texture);
     glPixelStorei (GL_UNPACK_ALIGNMENT, 1);
     if (m_usingMsdf) {
@@ -1844,7 +1868,7 @@ void CText::rebuildTextureFrom (const std::string& text) {
         m_textureSize = { atlasWidth, atlasHeight };
     } else {
         glTexImage2D (GL_TEXTURE_2D, 0, GL_RED, rasterSize.x, rasterSize.y, 0, GL_RED, GL_UNSIGNED_BYTE,
-            useGrayPage ? m_grayPage.pixels () : pixels.data ());
+            useGrayPage ? m_grayPage->pixels () : pixels.data ());
         m_textureSize = rasterSize;
     }
     if (firstUpload) {

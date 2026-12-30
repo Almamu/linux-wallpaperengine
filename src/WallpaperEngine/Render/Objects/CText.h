@@ -236,6 +236,7 @@ private:
     void ensureCompositeVao ();
 
     GLuint m_texture = 0;
+    GLuint m_layerTexture = 0;
     GLuint m_program = 0;
     GLuint m_vao = 0;
     GLuint m_vbo = 0;
@@ -245,7 +246,9 @@ private:
     glm::vec2 m_glyphPlacement { 0.0f };
     bool m_usingMsdf = false;
     bool m_lastMsdfRequest = false;
-    TextGlyphPage m_grayPage;
+    struct GrayAtlas;
+    std::shared_ptr<GrayAtlas> m_grayPage;
+    std::shared_ptr<GrayAtlas> acquireGrayAtlas () const;
     std::map<std::pair<FT_Face, uint32_t>, TextMsdfGlyph> m_msdfGlyphs;
 
     GLint m_uMVP = -1;
