@@ -1045,6 +1045,26 @@ void CModel::AnimationLayer::setBlend (const float value, const double time) {
     else settings->blend->value->update (weight, DynamicValue::UpdateSource::User);
 }
 
+std::optional<float> CModel::AnimationLayer::sampleLoopSeconds (const double time) {
+    // Script-controlled playheads retain their explicit frame, including the closing key.
+    if (timeline.mode != "loop" || !timeline.playing || timeline.timelineParent != nullptr
+        || timeline.anchorTime != 0.0 || timeline.anchorFrame != 0.0 || timeline.rate <= 0.0f
+        || timeline.fps <= 0.0f || timeline.length <= 0.0f || time < 0.0) return std::nullopt;
+
+    // Native rounds and folds seconds on each tick. ScriptEngine may already have
+    // advanced this cursor for an ordinary rate-one timeline.
+    auto& cursor = timeline.curveCursor;
+    if (time < cursor.time) cursor = {};
+    if (time > cursor.time) {
+        const float duration = timeline.length / timeline.fps;
+        const float step = static_cast<float> (time - cursor.time) * timeline.rate;
+        cursor.time = time;
+        cursor.seconds += step;
+        if (cursor.seconds >= duration) cursor.seconds = std::fmod (cursor.seconds, duration);
+    }
+    return cursor.seconds;
+}
+
 void CModel::syncAnimationLayers () const {
     const double time = getScene ().getElapsedTime ();
     for (const auto& layer : m_animationLayers) {
@@ -1190,9 +1210,10 @@ void CModel::updateAnimationPose (const bool stepPhysics) const {
 		if (layer->blendOut) weight *= std::clamp ((duration - elapsed) / layer->blendTime, 0.0f, 1.0f);
 	    }
         }
-	activeAnimations.push_back ({ .animation = layer->clip, .weight = weight,
+	const auto seconds = layer->sampleLoopSeconds (sceneTime);
+	activeAnimations.push_back ({ .animation = layer->clip, .time = seconds.value_or (0.0f), .weight = weight,
 	    .additive = settings != nullptr && settings->additive->value->getBool (),
-	    .frame = layer->timeline.frameAt (sceneTime), .enabled = visible });
+	    .frame = seconds ? *seconds * layer->timeline.fps : layer->timeline.frameAt (sceneTime), .enabled = visible });
     }
 
     m_animationBounds = evaluateMdlAnimationBounds (activeAnimations,

@@ -15,6 +15,41 @@
 using WallpaperEngine::Data::Model::BlendingMode;
 using WallpaperEngine::Render::Objects::CModel;
 
+TEST_CASE ("Model loops fold scaled float seconds once per tick", "[model-animation-blend]") {
+    CModel::AnimationLayer layer {};
+    auto& clock = layer.timeline;
+    clock.fps = 24.0f;
+    clock.length = 79.0f;
+    clock.mode = "loop";
+    for (const auto rate : { 1.0f, 1.25f, 2.0f }) {
+        clock.rate = rate;
+        clock.curveCursor = {};
+        double time = 0.0;
+        for (int tick = 0; tick < 1200; ++tick) {
+            time += tick % 3 == 0 ? 0.034f : 0.033f;
+            clock.advanceCurveClock (time);
+            const auto first = layer.sampleLoopSeconds (time);
+            REQUIRE (first.has_value ());
+            REQUIRE (first == layer.sampleLoopSeconds (time));
+        }
+        // Forty seconds, with each tick rounded before the duration remainder.
+        const auto expected = rate == 1.0f ? 0x3efffe24u : rate == 1.25f ? 0x3f1fffecu : 0x3f7ffff0u;
+        CHECK (std::bit_cast<uint32_t> (*layer.sampleLoopSeconds (time)) == expected);
+    }
+    clock.pause (40.0);
+    CHECK_FALSE (layer.sampleLoopSeconds (41.0).has_value ());
+    clock.setFrame (12.5f, 41.0);
+    clock.play (41.0);
+    CHECK_FALSE (layer.sampleLoopSeconds (41.0).has_value ());
+    CHECK (clock.frameAt (41.0) == 12.5f);
+    clock.setRate (0.5f, 42.0);
+    CHECK_FALSE (layer.sampleLoopSeconds (42.0).has_value ());
+    clock.mode = "single";
+    clock.setFrame (clock.length, 42.0);
+    CHECK_FALSE (layer.sampleLoopSeconds (42.0).has_value ());
+    CHECK (clock.frameAt (42.0) == clock.length);
+}
+
 TEST_CASE ("Model pose weights sample the authored blend timeline", "[model-animation-blend]") {
     using namespace WallpaperEngine::Data;
     using Parsers::UserSettingParser;
