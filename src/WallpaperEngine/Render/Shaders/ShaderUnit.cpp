@@ -2788,6 +2788,7 @@ const std::string& ShaderUnit::compile () {
                          && shaderSourceHash (m_link->m_content) == 0x941ca21320f58181ULL)
                      || (shaderSourceHash (m_content) == 0x86eb8b823fa2766fULL
                          && shaderSourceHash (m_link->m_content) == 0x426f3d9dcbce2666ULL)))
+             || (m_file == "effects/glitter_prepare" && shaderSourceHash (m_content) == 0xa006ce8fbf6f36bbULL)
              || (m_file == "effects/caustics" && shaderSourceHash (m_content) == 0x97e287cc4b557fa4ULL
                  && m_link && shaderSourceHash (m_link->m_content) == 0xbcdb8fde81450a67ULL)
              || (m_file == "effects/shine_cast" && shaderSourceHash (m_content) == 0x56f8c6d3b18667fbULL)))

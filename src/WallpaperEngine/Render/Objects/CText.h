@@ -208,7 +208,7 @@ private:
     void setupEffectChain ();
     void updateEffectVisibility ();
     void destroyEffectChain ();
-    void renderEffectChain (const glm::mat4& mvp, float brightness, float alpha, bool drawToScene);
+    void renderEffectChain (const glm::mat4& mvp, const glm::mat4& sceneMVP, float brightness, float alpha, bool drawToScene);
 
     const Text& m_text;
     std::string m_lastRenderedText;

@@ -301,6 +301,22 @@ void preserveRainGradients (std::string& source) {
     source.append ("\n#endif\n");
 }
 
+// The glitter pass rounds the noise product before the phase multiply-add.
+// A one-ULP change in the phase can cross an R8 threshold on the narrow ramps.
+void preserveGlitterPhase (std::string& source) {
+    const auto begin = source.find ("noise0.x *= ");
+    const auto timer = source.find ("float timer0 = ", begin);
+    const auto end = source.find (';', timer);
+    if (end == std::string::npos) return;
+    source.replace (begin, end + 1 - begin, R"(
+#ifdef GL_ARB_gpu_shader5
+    precise float noiseValue = (1.0 - noise0.y) * noise0.x;
+    precise float timer0 = fract(fma(noiseValue, 100.0, time));
+#else
+    )" + source.substr (begin, end + 1 - begin) + "\n#endif\n");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // Keep the subtract and multiply-add order used before ray opacity is
 // quantized. An alpha rounding difference reaches many later ray samples.
 void preserveRayNoise (std::string& source) {
@@ -1331,6 +1347,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         if (gaussian) preserveGaussianArithmetic (driverFragment);
         if (fragment.find ("// Processed shader effects/depthparallax\n") != std::string::npos) {
             preserveDepthProjection (driverFragment);
+        }
+        if (fragment.find ("// Legacy arithmetic effects/glitter_prepare\n") != std::string::npos) {
+            preserveGlitterPhase (driverFragment);
         }
         if (fragment.find ("// Processed shader effects/godrays_downsample2\n") != std::string::npos) {
             preserveRayNoise (driverFragment);

@@ -825,6 +825,9 @@ void CText::setupEffectChain () {
 	// pos      // uv
 	x0, y0, 0.0f, 0.0f, x1, y0, 1.0f, 0.0f, x1, y1, 1.0f, 1.0f,
 	x0, y0, 0.0f, 0.0f, x1, y1, 1.0f, 1.0f, x0, y1, 0.0f, 1.0f,
+	// The scene copy projects a centered quad over the opposite diagonal.
+	-hx, -hy, 0.0f, 0.0f, -hx, hy, 0.0f, 1.0f, hx, -hy, 1.0f, 0.0f,
+	hx, -hy, 1.0f, 0.0f, -hx, hy, 0.0f, 1.0f, hx, hy, 1.0f, 1.0f,
     };
 
     // VBO only (shared GL object, safe on the async build worker); the VAO is created
@@ -1004,7 +1007,7 @@ void CText::destroyEffectChain () {
     m_effectsEnabled = false;
 }
 
-void CText::renderEffectChain (const glm::mat4& mvp, const float brightness, const float alpha, const bool drawToScene) {
+void CText::renderEffectChain (const glm::mat4& mvp, const glm::mat4& sceneMVP, const float brightness, const float alpha, const bool drawToScene) {
     const ClipDepthScope localDepth (false);
     updateEffectVisibility ();
     const glm::vec4 color = m_text.color->value->getVec4 ();
@@ -1049,16 +1052,16 @@ void CText::renderEffectChain (const glm::mat4& mvp, const float brightness, con
 	const glm::mat4 rasterMVP = glm::ortho (
 	    -m_effectSurface.x * 0.5f, m_effectSurface.x * 0.5f,
 	    -m_effectSurface.y * 0.5f, m_effectSurface.y * 0.5f
-	) * glm::translate (glm::mat4 (1.0f), glm::vec3 (-m_effectCompositeOffset, 0.0f));
+	);
 	glUniformMatrix4fv (m_cuMVP, 1, GL_FALSE, glm::value_ptr (rasterMVP));
-	glUniformMatrix4fv (glGetUniformLocation (m_compositeProgram, "uSceneMVP"), 1, GL_FALSE, glm::value_ptr (mvp));
+	glUniformMatrix4fv (glGetUniformLocation (m_compositeProgram, "uSceneMVP"), 1, GL_FALSE, glm::value_ptr (sceneMVP));
 	glUniform1i (glGetUniformLocation (m_compositeProgram, "uCopyBackground"), 1);
 	glActiveTexture (GL_TEXTURE0);
 	glBindTexture (GL_TEXTURE_2D, getScene ().getFBO ()->getTextureID (0));
 	glUniform1i (m_cuTexture, 0);
 	ensureCompositeVao ();
 	glBindVertexArray (m_compositeVao);
-	glDrawArrays (GL_TRIANGLES, 0, 6);
+	glDrawArrays (GL_TRIANGLES, 6, 6);
 	glBindVertexArray (0);
 	glUniform1i (glGetUniformLocation (m_compositeProgram, "uCopyBackground"), 0);
     }
@@ -2157,7 +2160,7 @@ void CText::render () {
 	const glm::mat4 mvp = getScene ().getCamera ().getRasterProjection () * getScene ().getCamera ().getLookAt () * model;
 
 	if (m_effectsEnabled) {
-	    renderEffectChain (mvp, brightness, alpha, compositeEffects && drawToScene);
+	    renderEffectChain (mvp, glm::translate (mvp, glm::vec3 (m_effectCompositeOffset, 0.0f)), brightness, alpha, compositeEffects && drawToScene);
 	    if (compositeEffects) {
 #if !NDEBUG
 		glPopDebugGroup ();
@@ -2218,7 +2221,10 @@ void CText::render () {
     const glm::mat4 mvp = viewProjection * model;
 
     if (m_effectsEnabled) {
-	renderEffectChain (mvp, brightness, alpha, compositeEffects && drawToScene);
+	const auto screen = glm::translate (viewProjection, parallaxShift);
+	const auto canvas = glm::translate (screen * flipY, corner);
+	const auto copyMVP = canvas * glm::translate (world * flipY, glm::vec3 (m_effectCompositeOffset, 0.0f));
+	renderEffectChain (mvp, copyMVP, brightness, alpha, compositeEffects && drawToScene);
 	if (compositeEffects) {
 #if !NDEBUG
 	    glPopDebugGroup ();
