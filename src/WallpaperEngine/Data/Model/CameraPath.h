@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -71,6 +72,7 @@ struct CameraPath {
     int lengthFrames = 0;
     uint32_t flags = 0;
     bool legacy = false;
+    bool queuedOnLoad = false;
     std::array<CameraPathChannel, 3> center = {};
     std::array<CameraPathChannel, 3> eye = {};
     std::array<CameraPathChannel, 3> up = {};
@@ -86,5 +88,7 @@ struct CameraPathSource {
     std::optional<int> objectId = std::nullopt;
     std::string queueMode = "sequence";
     std::vector<CameraPath> paths = {};
+
+    [[nodiscard]] std::vector<std::size_t> initialRandomPool () const;
 };
 } // namespace WallpaperEngine::Data::Model

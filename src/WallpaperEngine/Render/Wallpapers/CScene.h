@@ -71,7 +71,7 @@ public:
     }
     void setPause (bool newState) override;
     [[nodiscard]] std::chrono::steady_clock::time_point getTimerTime () const;
-    [[nodiscard]] std::mt19937& getParticleRandom () { return m_particleRandom; }
+    [[nodiscard]] std::mt19937& getParticleRandom () { return m_sceneRandom; }
     void prepareFirstFrame ();
     void holdLoading ();
     void finishLoading ();
@@ -435,7 +435,7 @@ private:
     std::function<void (bool)> m_loadingCheckpoint;
     float m_loadingRenderTime = 0.0f;
     std::chrono::steady_clock::time_point m_loadingTimerTime;
-    std::mt19937 m_particleRandom;
+    std::mt19937 m_sceneRandom;
     std::optional<double> m_previousSceneTime = std::nullopt;
     std::optional<double> m_textureAnimationResumeTime;
     float m_sceneDeltaTime = 0.0f;
@@ -461,7 +461,6 @@ private:
     float m_cameraPoseElapsed = 0.0f;
     std::optional<CameraTransform> m_scriptCameraTransform = std::nullopt;
     std::optional<CameraTransform> m_pendingScriptCameraTransform;
-    std::mt19937 m_cameraPathRandom { std::random_device {} () };
     std::shared_ptr<const CFBO> _rt_4FrameBuffer = nullptr;
     std::shared_ptr<const CFBO> _rt_8FrameBuffer = nullptr;
     std::shared_ptr<const CFBO> _rt_Bloom = nullptr;

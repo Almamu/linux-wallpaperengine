@@ -216,6 +216,7 @@ std::vector<CameraPath> CameraPathParser::parse (const WallpaperEngine::Data::JS
 	return result;
     }
 
+    std::size_t queuedOnLoad = 0;
     for (const auto& path : *paths) {
 	if (!path.is_object ()) {
 	    continue;
@@ -233,6 +234,9 @@ std::vector<CameraPath> CameraPathParser::parse (const WallpaperEngine::Data::JS
 	    continue;
 	}
 
+	// Each explicit visibility write synchronizes the paths already
+	// registered, before the current path joins the camera.
+	if (path.find ("visible") != path.end ()) queuedOnLoad = result.size ();
 	if (!path.optional ("visible", true)) {
 	    continue;
 	}
@@ -240,6 +244,9 @@ std::vector<CameraPath> CameraPathParser::parse (const WallpaperEngine::Data::JS
 	if (parsed.duration > 0.0f) {
 	    result.push_back (std::move (parsed));
 	}
+    }
+    for (std::size_t i = 0; i < queuedOnLoad; ++i) {
+	result[i].queuedOnLoad = !result[i].legacy;
     }
     return result;
 }

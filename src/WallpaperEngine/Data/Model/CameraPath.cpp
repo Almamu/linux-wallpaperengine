@@ -167,3 +167,16 @@ CameraTransform CameraPath::evaluate (const float time, const CameraTransform& f
     result.zoom = glm::max (result.zoom, 0.0001f);
     return result;
 }
+
+std::vector<std::size_t> CameraPathSource::initialRandomPool () const {
+    std::vector<std::size_t> pool;
+    if (queueMode != "random") return pool;
+
+    // The loader appends the full set after the visibility callbacks. Only
+    // this opening pool contains duplicates. Refills use the enabled set.
+    for (std::size_t i = 0; i < paths.size (); ++i) {
+	if (paths[i].queuedOnLoad) pool.push_back (i);
+    }
+    for (std::size_t i = 0; i < paths.size (); ++i) pool.push_back (i);
+    return pool;
+}

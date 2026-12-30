@@ -98,7 +98,7 @@ CScene::CScene (
     std::function<void (bool)> loadingCheckpoint
 ) : CWallpaper (wallpaper, context, audioContext, scalingMode, clampMode),
     m_loadingCheckpoint (std::move (loadingCheckpoint)), m_loadingRenderTime (g_Time),
-    m_loadingTimerTime (std::chrono::steady_clock::now ()), m_particleRandom (particleSeed ()) {
+    m_loadingTimerTime (std::chrono::steady_clock::now ()), m_sceneRandom (particleSeed ()) {
     // Optional supersampling is independent from scene MSAA and post-processing quality.
     this->setRenderScale (context.getApp ().getContext ().settings.render.renderScale);
 
@@ -1984,25 +1984,30 @@ void CScene::updateCameraPath (const float deltaTime) {
 
 	auto& state = this->m_cameraPathSourceStates[&candidate];
 	if (!state.index.has_value ()) {
-	    state.index = chooseCameraPathIndex (
-		std::nullopt, candidate.paths.size (), candidate.queueMode, state.remaining,
-		[this] { return this->m_cameraPathRandom (); }
-	    );
+	    state.remaining = candidate.initialRandomPool ();
 	}
-	const size_t poseIndex = *state.index;
-	const float poseElapsed = state.playback.elapsed;
-	state.playback = advanceCameraPath (candidate.paths[*state.index], state.playback, deltaTime);
-	if ((state.playback.state & CameraPathFinished) != 0) {
-	    state.playback = { 0.0f, 0 };
+	const auto selectPath = [&] {
+	    state.playback = {};
 	    state.index = chooseCameraPathIndex (
 		state.index, candidate.paths.size (), candidate.queueMode, state.remaining,
-		[this] { return this->m_cameraPathRandom (); }
+		[this] { return this->m_sceneRandom (); }
 	    );
+	};
+	// Modern paths display their last pose before drawing the next shot from
+	// the shared scene stream on the following update.
+	if (!state.index.has_value () || (state.playback.state & CameraPathFinished) != 0) {
+	    selectPath ();
+	}
+	const size_t poseIndex = *state.index;
+	const auto& path = candidate.paths[poseIndex];
+	const float poseElapsed = state.playback.elapsed;
+	state.playback = advanceCameraPath (path, state.playback, deltaTime);
+	if (path.legacy && (state.playback.state & CameraPathFinished) != 0) {
+	    selectPath ();
 	}
 	if (&candidate == source) {
-	    const bool legacy = candidate.paths[poseIndex].legacy;
-	    this->m_cameraPoseIndex = legacy ? poseIndex : *state.index;
-	    this->m_cameraPoseElapsed = legacy ? poseElapsed : state.playback.elapsed;
+	    this->m_cameraPoseIndex = poseIndex;
+	    this->m_cameraPoseElapsed = path.legacy ? poseElapsed : state.playback.elapsed;
 	}
     }
 

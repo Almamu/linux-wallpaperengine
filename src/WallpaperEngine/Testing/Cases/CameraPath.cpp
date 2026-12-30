@@ -4,6 +4,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <random>
 #include <vector>
 
 using WallpaperEngine::Data::JSON::JSON;
@@ -107,6 +108,46 @@ TEST_CASE ("Legacy camera paths keep their authored duration") {
     REQUIRE (paths.size () == 1);
     CHECK (paths[0].duration == Catch::Approx (2.0f));
     CHECK (paths[0].center[0].keyframes.back ().time == Catch::Approx (4.0f));
+}
+
+TEST_CASE ("Random cameras retain visibility updates only in the opening pool", "[camera][random-queue]") {
+    const auto source = [] (const std::string& flags) {
+	JSON paths = JSON::array ();
+	for (const char flag : flags) {
+	    JSON path = JSON::parse (R"({"options":{"fps":30,"length":15}})");
+	    if (flag != '.') path["visible"] = flag == 'T';
+	    paths.push_back (path);
+	}
+	return CameraPathSource { .queueMode = "random", .paths = CameraPathParser::parse (JSON { { "paths", paths } }) };
+    };
+
+    // The player queues earlier visible paths when a visibility field is
+    // present, even when it hides the final path. Missing fields do no work.
+    CHECK (source ("...").initialRandomPool () == std::vector<std::size_t> { 0, 1, 2 });
+    CHECK (source ("T..").initialRandomPool () == std::vector<std::size_t> { 0, 1, 2 });
+    CHECK (source ("TTF").initialRandomPool () == std::vector<std::size_t> { 0, 1, 0, 1 });
+    CHECK (source ("..T..").initialRandomPool () == std::vector<std::size_t> { 0, 1, 0, 1, 2, 3, 4 });
+    auto camera = source ("TT");
+    auto pool = camera.initialRandomPool ();
+    REQUIRE (pool == std::vector<std::size_t> { 0, 0, 1 });
+    const auto next = [] { return 1U; };
+    CHECK (CScene::chooseCameraPathIndex (std::nullopt, 2, "random", pool, next) == 0);
+    CHECK (CScene::chooseCameraPathIndex (0, 2, "random", pool, next) == 1);
+    CHECK (CScene::chooseCameraPathIndex (1, 2, "random", pool, next) == 0);
+    CHECK (pool.empty ());
+    CHECK (CScene::chooseCameraPathIndex (0, 2, "random", pool, next) == 1);
+    CHECK (pool == std::vector<std::size_t> { 0 });
+    camera.queueMode = "sequential";
+    CHECK (camera.initialRandomPool ().empty ());
+
+    // Measured after 100 particle draws, before the first camera sample.
+    camera = source (std::string (22, 'T'));
+    pool = camera.initialRandomPool ();
+    REQUIRE (pool.size () == 43);
+    std::mt19937 stream (123456789U);
+    stream.discard (100);
+    CHECK (CScene::chooseCameraPathIndex (std::nullopt, camera.paths.size (), "random", pool,
+	[&] { return stream (); }) == 7);
 }
 
 TEST_CASE ("Modern camera curves use frame rate and Bezier handles") {
