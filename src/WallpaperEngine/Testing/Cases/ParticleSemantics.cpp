@@ -63,6 +63,16 @@ TEST_CASE ("sphere births preserve the random stream before initializers", "[par
         CHECK (birth.offset.z == Catch::Approx (0.26197f).margin (0.0004f));
         CHECK (birth.velocity == glm::vec3 (0.0f));
     }
+    SECTION ("world scale changes the direction without changing launch speed") {
+        emitter.speedMin = emitter.speedMax = 8.0f;
+        glm::mat3 basis (1.0f);
+        basis[0].x = 0.5f;
+        basis[1].y = 2.0f;
+        const auto birth = sampleParticleSphere (rng, emitter, glm::mat3 (1.0f), 0.25f, basis);
+        CHECK (glm::length (birth.velocity) == Catch::Approx (2.0f).margin (0.001f));
+        CHECK (glm::dot (glm::normalize (basis * birth.offset), glm::normalize (birth.velocity)) > 0.99999f);
+        CHECK (rng () == 545404204u);
+    }
     SECTION ("point sources use three more draws in XYZ order") {
         emitter.distanceMax = glm::vec3 (0.0f);
         emitter.speedMin = emitter.speedMax = 2.0f;

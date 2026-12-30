@@ -41,7 +41,8 @@ struct ParticleSphereSample {
 };
 
 [[nodiscard]] ParticleSphereSample sampleParticleSphere (
-    std::mt19937& rng, const ParticleEmitter& emitter, const glm::mat3& orientation, float speedScale
+    std::mt19937& rng, const ParticleEmitter& emitter, const glm::mat3& orientation, float speedScale,
+    const glm::mat3& launchBasis = glm::mat3 (1.0f)
 );
 
 [[nodiscard]] glm::vec3 sampleParticleAngularVelocity (

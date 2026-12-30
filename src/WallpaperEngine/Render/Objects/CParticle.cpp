@@ -1998,7 +1998,8 @@ static float particleRadiusFraction (float value) {
 }
 
 ParticleSphereSample WallpaperEngine::Render::Objects::sampleParticleSphere (
-    std::mt19937& rng, const ParticleEmitter& emitter, const glm::mat3& orientation, const float speedScale
+    std::mt19937& rng, const ParticleEmitter& emitter, const glm::mat3& orientation, const float speedScale,
+    const glm::mat3& launchBasis
 ) {
     const auto draw = [&] { return WallpaperEngine::Maths::randomFloat (rng, 0.00001f, 1.0f); };
     const auto squared = [] (const glm::vec3& v) { return (v.x * v.x + v.z * v.z) + v.y * v.y; };
@@ -2026,10 +2027,12 @@ ParticleSphereSample WallpaperEngine::Render::Objects::sampleParticleSphere (
     const glm::vec3 offset = orient (sample * distance);
 
     // Even a stationary point source consumes the fallback and speed words.
-    glm::vec3 direction = offset;
+    // Normalize in simulation space. A scaled emitter stretches the spawn
+    // distribution and changes direction, but keeps the sampled launch speed.
+    glm::vec3 direction = launchBasis * offset;
     if (squared (direction) < 0.0001f) {
         for (int axis = 0; axis < 3; ++axis) direction[axis] = (2.0f * draw () - 1.0f) * emitter.directions[axis];
-        direction = orient (direction);
+        direction = launchBasis * orient (direction);
     }
     const float minimum = emitter.speedMin * speedScale;
     const float speed = minimum + (emitter.speedMax * speedScale - minimum) * draw ();
@@ -2147,12 +2150,17 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& definition) {
             const glm::vec3 pointOffset = hasControlPoint ? m_controlPoints[controlPointIndex].position : glm::vec3 (0.0f);
             const glm::vec3 spawnOrigin = hasControlPoint ? emitterOrigin + pointOffset : emitterOrigin;
             const glm::mat3 worldBasis (m_commonControlPointTransform);
-            // The origin bridge and final birth transform can use different bases.
-            const bool directWorldOrigin = (m_particle.flags & 1) != 0 && !m_initializingManualEmission
-                && transformedEmitterOrigin != glm::vec3 (0.0f) && pointOffset == glm::vec3 (0.0f)
+            const bool world = (m_particle.flags & 1) != 0;
+            const auto launchBasis = !world ? glm::mat3 (1.0f)
+                : m_initializingManualEmission ? glm::mat3 (m_pendingBirthTransform) : worldBasis;
+            // A linked child projects its anchor before adding the rotated
+            // radial offset. Combining them in local space can move a spark.
+            const bool anchored = m_followPosition && controlPointIndex == 0 && pointOffset == *m_followPosition;
+            const bool directWorldOrigin = world && !m_initializingManualEmission
+                && (anchored || (transformedEmitterOrigin != glm::vec3 (0.0f) && pointOffset == glm::vec3 (0.0f)))
                 && worldBasis == glm::mat3 (m_controlPointTransform) && glm::determinant (worldBasis) != 0.0f;
-            const glm::vec3 worldOrigin = directWorldOrigin
-                ? glm::vec3 (m_commonControlPointTransform[3]) + transformedEmitterOrigin : glm::vec3 (0.0f);
+            const glm::vec3 worldOrigin = (anchored ? m_controlPoints[0].simulationPosition
+                : glm::vec3 (m_commonControlPointTransform[3])) + transformedEmitterOrigin;
 	    // Native caches the origin before the birth loop; initializers may mutate it.
 	    for (uint32_t i = 0; i < toEmit && count < particles.size (); i++) {
                 const uint32_t slot = usesNativeParticleSlots () ? acquireRemapSlot () : 0;
@@ -2164,10 +2172,10 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& definition) {
                     && ((m_particle.flags & 1) != 0 || controlPointIndex != 0)
                     ? m_controlPoints[controlPointIndex].orientation : glm::mat3 (1.0f);
                 const float speedScale = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
-                const auto sample = sampleParticleSphere (m_rng, emitter, orientation, speedScale);
+                const auto sample = sampleParticleSphere (m_rng, emitter, orientation, speedScale, launchBasis);
                 const glm::vec3 birthPosition = spawnOrigin + sample.offset;
                 p.position = p.previousPosition = birthPosition;
-                p.velocity = birthVelocity (sample.velocity);
+                p.velocity = sample.velocity;
 
 	    p.acceleration = glm::vec3 (0.0f);
 	    p.rotation = glm::vec3 (0.0f);
