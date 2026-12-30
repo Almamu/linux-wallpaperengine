@@ -160,7 +160,9 @@ CameraTransform CameraPath::evaluate (const float time, const CameraTransform& f
     }
 
     if (glm::dot (result.up, result.up) > 0.000001f) {
-	result.up = glm::normalize (result.up);
+	// The modern camera layer forms and normalizes the cross product
+	// directly from the sampled up vector. Scaling it first changes the basis.
+	if (this->legacy) result.up = glm::normalize (result.up);
     } else {
 	result.up = fallback.up;
     }

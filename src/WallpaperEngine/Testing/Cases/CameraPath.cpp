@@ -213,6 +213,29 @@ TEST_CASE ("Camera path handle search matches sampled poses between whole frames
     CHECK (paths[0].evaluate (0.13610000908f, {}).eye.x == 1.458449364f);
 }
 
+TEST_CASE ("Modern camera paths preserve the sampled up vector before orientation", "[camera][path-pose]") {
+    CameraPath path;
+    path.lengthFrames = 300;
+    auto& keys = path.up[1].keyframes;
+    keys = { { .frame = 0, .value = 1.0f }, { .frame = 300, .value = 1.0f } };
+    keys.front ().outgoing.offset.x = 1.0f;
+    keys.back ().incoming.offset.x = -1.0f;
+
+    // Measured at the second and fourth presentations, before the camera layer builds its view.
+    CHECK (path.evaluate (0.03410000354f, {}).up.y == 0x1.fffffep-1f);
+    CHECK (path.evaluate (0.10210000724f, {}).up.y == 0x1.000002p+0f);
+
+    keys = { { .value = 2.0f } };
+    path.legacy = true;
+    CHECK (path.evaluate (0.0f, {}).up.y == 1.0f);
+
+    keys.front ().value = 0.0f;
+    const CameraTransform fallback { .up = { 0.0f, 3.0f, 0.0f } };
+    CHECK (path.evaluate (0.0f, fallback).up == fallback.up);
+    path.legacy = false;
+    CHECK (path.evaluate (0.0f, fallback).up == fallback.up);
+}
+
 TEST_CASE ("Modern camera paths render through the camera layer axes", "[camera][path-pose]") {
     using namespace WallpaperEngine::Render;
     // Captured path channels and projected basis from the same perspective draw.
