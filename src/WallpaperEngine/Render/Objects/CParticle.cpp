@@ -4823,6 +4823,24 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 	m_orientationForward = cameraToLocal[2];
 	m_viewRight = viewToLocal[0];
 	m_viewUp = viewToLocal[1];
+
+	// For untransformed screen sprites with no camera roll the reference
+	// projects world up into the camera plane before normalizing either
+	// tangent. Inverting the view first moves corners across subpixel edges.
+	if (!reflection && !trail && !m_useRopeRenderer && !m_particleParent && !m_particle.parent
+	    && !m_particle.attachment && m_modelMatrix == flipY && roll == 0.0f
+	    && view[1][0] == 0.0f && view[1][1] > 0.0f
+	    && (m_particle.renderers.empty () || (m_particle.renderers[rendererIndex].name == "sprite"
+		&& m_particle.renderers[rendererIndex].orientation == "screen"))) {
+	    const glm::vec3 forward = glm::transpose (glm::mat3 (view))[2];
+	    const glm::vec3 up = glm::vec3 (0.0f, 1.0f, 0.0f) - forward * forward.y;
+	    const glm::vec3 right = glm::cross (up, forward);
+	    if (glm::dot (right, right) > 1e-12f) {
+		m_orientationRight = glm::mat3 (flipY) * glm::normalize (right);
+		m_orientationUp = glm::mat3 (flipY) * glm::normalize (up);
+		m_orientationForward = glm::mat3 (flipY) * glm::normalize (forward);
+	    }
+	}
     }
 
     if (!m_particle.renderers.empty () && m_particle.renderers[rendererIndex].orientation == "fixed") {

@@ -467,8 +467,10 @@ void preserveCloudGradient (std::string& source) {
     precise float d = sqrt(fma(rel.y, rel.y, rel.x * rel.x));
     float z = max(fma(d, -1.0 / 1.2, 1.0), 0.0);
     float vignette = (z * z) * fma(z, -2.0, 3.0) * 2.0;
-    float pattern = texture(g_Texture1, v_TexCoordPattern).w * 0.1;
-    float v = clamp((d - 0.1) * (1.0 / (0.7 - 0.1)), 0.0, 1.0);
+    // Keep the sampled UNORM scale rounded before multiplying by the radial mask.
+    float pattern = clamp(texture(g_Texture1, v_TexCoordPattern).w * 0.1, 0.0, 1.0);
+    const float patternScale = 1.0 / (0.7 - 0.1);
+    float v = clamp(fma(d, patternScale, -0.1 * patternScale), 0.0, 1.0);
     pattern *= (v * v) * fma(v, -2.0, 3.0);
     vec3 tint = fma(vec3(v_TexCoord.y * v_TexCoord.y), g_Tint2 - g_Tint, g_Tint);
     vec3 albedo = (tint * fma(clouds, clouds, pattern)) * vignette;
