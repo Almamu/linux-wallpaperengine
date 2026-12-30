@@ -108,7 +108,7 @@ TEST_CASE ("Relative point light keys follow live origin writes on partially ani
     // A different layer can set this light's origin even if it has no script of its own.
     origin.value->update (glm::vec3 (100, 40, 123.4f), DynamicValue::UpdateSource::User);
     CHECK (origin.evaluateVec3 (0.0) == glm::vec3 (102, 40, 123.4f));
-    CHECK (origin.evaluateVec3 (0.5) == glm::vec3 (103, 40, 123.4f));
+    CHECK (origin.evaluateVec3 (0.5) == glm::vec3 (102.99849f, 40, 123.4f));
     CHECK (origin.evaluateVec3 (0.28).z == 123.4f);
 }
 

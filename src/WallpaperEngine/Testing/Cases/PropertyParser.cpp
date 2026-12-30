@@ -321,7 +321,7 @@ TEST_CASE ("Linked property curves share their parent's pause, seek and mirror c
     CHECK (child.frameAt (20.0f) == 0.0f);
     CHECK (child.takeEvents (20.0f).empty ());
     parent.play (20.0f);
-    CHECK (child.evaluateFloat (0.0f, 20.5f) == Catch::Approx (0.5f));
+    CHECK (child.evaluateFloat (0.0f, 20.5f) == Catch::Approx (0.499249995f));
     REQUIRE (child.takeEvents (20.5f).size () == 1);
     parent.pause (21.25f);
     CHECK (child.frameAt (99.0f) == Catch::Approx (7.5f));
@@ -427,7 +427,7 @@ TEST_CASE ("Scalar property animations evaluate absolute and relative values") {
 	.mode = "single",
 	.relative = false,
     };
-    CHECK (absolute.evaluateFloat (0.25f, 0.5f) == Catch::Approx (0.5f));
+    CHECK (absolute.evaluateFloat (0.25f, 0.5f) == Catch::Approx (0.50001836f));
     CHECK (absolute.evaluateFloat (0.25f, 2.0f) == Catch::Approx (0.0f));
 
     PropertyAnimation relative {
@@ -437,7 +437,7 @@ TEST_CASE ("Scalar property animations evaluate absolute and relative values") {
 	.mode = "single",
 	.relative = true,
     };
-    CHECK (relative.evaluateFloat (0.25f, 0.5f) == Catch::Approx (0.5f));
+    CHECK (relative.evaluateFloat (0.25f, 0.5f) == Catch::Approx (0.49999082f));
 }
 
 TEST_CASE ("Relative angle animations resolve from the authored transform value") {
@@ -462,6 +462,20 @@ TEST_CASE ("Relative angle animations resolve from the authored transform value"
     CHECK (setting->evaluateVec3 (0.0f).z == Catch::Approx (-25.1327402f));
     CHECK (setting->evaluateVec3 (2249.0f / 30.0f).z == Catch::Approx (-56.548671f));
     CHECK (setting->evaluateVec3 (75.0f).z == Catch::Approx (-25.1327402f));
+}
+
+TEST_CASE ("Disabled handles still use whole-frame curve samples", "[property-animation]") {
+    PropertyAnimation spin {
+	.channels = { { 1, { PropertyKeyframe { 0.0f, 0.0f }, PropertyKeyframe { 29.0f, 6.2860761f } } } },
+	.fps = 0.96666664f,
+	.length = 29.0f,
+	.mode = "loop",
+	.relative = true,
+    };
+    // Measured at the third presentation, after two 34 ms updates.
+    const glm::vec3 base (0.17453f, 0.78540f, 0.0f);
+    CHECK (spin.evaluateVec3 (base, 0.0) == base);
+    CHECK (spin.evaluateVec3 (base, 0.0681).y == Catch::Approx (0.79961699f));
 }
 
 TEST_CASE ("Property animations follow authored Bezier handles") {

@@ -224,12 +224,7 @@ float PropertyAnimation::evaluateFrame (int channel, float frame, float fallback
 
 	const float start = sampleKey (previous);
 	const float end = sampleKey (next);
-	const float amount = (frame - previous.frame) / span;
-	if (!previous.outgoing.enabled && !next.incoming.enabled) {
-	    return start + (end - start) * amount;
-	}
-
-	// Property animations share the native camera-path curve format. Handle X
+	// Disabled handles contribute zero offsets but still use the same numerical bake. Handle X
 	// offsets scale with half this segment's length, independently of playback FPS.
 	const glm::vec2 outgoing = previous.outgoing.enabled ? previous.outgoing.offset : glm::vec2 (0.0f);
 	const glm::vec2 incoming = next.incoming.enabled ? next.incoming.offset : glm::vec2 (0.0f);
