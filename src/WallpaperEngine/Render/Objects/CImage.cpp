@@ -3480,6 +3480,14 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     }
 
     const auto texcoordCopy = imageQuadTexcoords (x, y, width, height);
+    // The source copy projects the top of a static JPEG to V=0. Reflect the
+    // projection as well as the corners so rounding stays on the same edge
+    // when a full-size effect target does not map exactly to clip space.
+    const bool projectedCopy = m_texcoordScene != GL_NONE && !m_texture->isAnimated ()
+        && static_cast<const CTexture&> (*m_texture).getHeader ().freeImageFormat == FIF_JPEG;
+    if (projectedCopy) {
+        std::swap (realY, realHeight);
+    }
     const std::array<GLfloat, 18> copySpacePosition
 	= { realX,     realHeight, 0.0f, realX, realY, 0.0f, realWidth, realHeight, 0.0f,
 	    realWidth, realHeight, 0.0f, realX, realY, 0.0f, realWidth, realY,      0.0f };
@@ -3518,7 +3526,7 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     // The virtual puppet's initial texture copy uses the same UV diagonal as its effects.
     const bool virtualPuppetCopy = m_hasPuppetMesh && !getScene ().getScene ().camera.projection.isPerspective
         && m_image.perspective->value->getBool () && !m_image.model->fullscreen;
-    const bool copyQuad = composition || scrollCopy || virtualPuppetCopy;
+    const bool copyQuad = composition || scrollCopy || virtualPuppetCopy || projectedCopy;
     const auto& copyPositions = localWater ? effectSpacePosition : copySpacePosition;
     uploadIfChanged (m_copySpacePosition, copyQuad ? sceneQuadTriangles (copyPositions) : copyPositions,
         m_cachedCopySpacePosition);
@@ -3542,7 +3550,7 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
 	= glm::vec3 ((this->m_pos.x + this->m_pos.z) / 2.0f, (this->m_pos.y + this->m_pos.w) / 2.0f, 0.0f);
     this->m_modelViewProjectionCopy = this->getImage ().model->passthrough
 	? this->m_modelViewProjectionScreen
-	: glm::ortho<float> (0.0, size.x, 0.0, size.y);
+	: glm::ortho<float> (0.0f, size.x, realY, realHeight);
     this->m_modelViewProjectionCopyInverse = glm::inverse (this->m_modelViewProjectionCopy);
     this->m_modelMatrix = glm::ortho<float> (0.0, size.x, 0.0, size.y);
     if (m_puppetPrelightingPosition != GL_NONE) {

@@ -156,7 +156,7 @@ TEST_CASE ("compiled JFIF 4:2:2 JPEG uses accurate horizontal chroma upsampling"
     CHECK (std::memcmp (pixels.get (), expected, sizeof (expected)) == 0);
 }
 
-TEST_CASE ("compiled Adobe 4:4:4 JPEG uses accurate green rounding", "[texture][jpeg]") {
+TEST_CASE ("compiled Adobe and baseline JFIF 4:4:4 JPEGs use accurate green rounding", "[texture][jpeg]") {
     // One procedural RGB (0, 80, 216) pixel encoded at quality 100, Adobe YCbCr transform 1.
     // IJG 9c and 10 decode green as 81. The stb fallback yields 80.
     static constexpr char jpeg[] =
@@ -187,12 +187,21 @@ TEST_CASE ("compiled Adobe 4:4:4 JPEG uses accurate green rounding", "[texture][
         "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x09\x0a\xff\xc4\x00\x14\x11\x01\x00"
         "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xda\x00\x0c\x03"
         "\x01\x00\x02\x11\x03\x11\x00\x3f\x00\x0f\xd5\x10\x19\xdf\xff\xd9";
+    std::string jfif;
     const char* data = jpeg;
     size_t length = sizeof (jpeg) - 1;
     SECTION ("progressive") {}
     SECTION ("baseline") {
         data = baseline;
         length = sizeof (baseline) - 1;
+    }
+    SECTION ("baseline JFIF") {
+        // Keep the compressed scan and replace Adobe APP14 with JFIF APP0.
+        constexpr char header[] = "\xff\xd8\xff\xe0\x00\x10" "JFIF\0\x01\x01\0\0\x01\0\x01\0\0";
+        jfif.assign (header, sizeof (header) - 1);
+        jfif.append (baseline + 18, sizeof (baseline) - 1 - 18);
+        data = jfif.data ();
+        length = jfif.size ();
     }
     constexpr unsigned char expected[] = { 0, 81, 216, 255 };
     int width = 0, height = 0;

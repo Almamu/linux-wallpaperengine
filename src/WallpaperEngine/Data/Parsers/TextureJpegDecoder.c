@@ -39,9 +39,10 @@ static int decode (struct Decoder* decoder, const unsigned char* bytes, int size
     jpeg_saved_marker_ptr marker = jpeg->marker_list;
     // JFIF-first 4:2:0 textures can carry an additional EXIF segment.
     // Keep EXIF-first and color-profile payloads on their existing paths.
-    const int jfifExif = jpeg->saw_JFIF_marker && size >= 20 && bytes[2] == 0xff && bytes[3] == JPEG_APP0
-	&& (bytes[4] != 0 || bytes[5] >= 16) && memcmp (bytes + 6, "JFIF\0", 5) == 0
-	&& components[0].v_samp_factor == 2 && marker && !marker->next && marker->marker == JPEG_APP0 + 1
+    const int startsWithJfif = jpeg->saw_JFIF_marker && size >= 20 && bytes[2] == 0xff && bytes[3] == JPEG_APP0
+	&& (bytes[4] != 0 || bytes[5] >= 16) && memcmp (bytes + 6, "JFIF\0", 5) == 0;
+    const int jfifExif = startsWithJfif && components[0].v_samp_factor == 2
+	&& marker && !marker->next && marker->marker == JPEG_APP0 + 1
 	&& marker->data_length >= 6 && memcmp (marker->data, "Exif\0\0", 6) == 0;
     const int baseline = jpeg->is_baseline && !jpeg->saw_Adobe_marker && (!marker || jfifExif)
 	&& components[0].h_samp_factor == 2
@@ -52,7 +53,10 @@ static int decode (struct Decoder* decoder, const unsigned char* bytes, int size
     const int adobe444 = (jpeg->is_baseline || jpeg->progressive_mode)
 	&& jpeg->saw_Adobe_marker && jpeg->Adobe_transform == 1
 	&& components[0].h_samp_factor == 1 && components[0].v_samp_factor == 1;
-    if ((!baseline && !adobe444)
+    // Full-resolution baseline JFIF mips can also need IJG's YCbCr rounding.
+    const int jfif444 = jpeg->is_baseline && startsWithJfif && !jpeg->saw_Adobe_marker && !marker
+	&& components[0].h_samp_factor == 1 && components[0].v_samp_factor == 1;
+    if ((!baseline && !adobe444 && !jfif444)
 	|| components[1].h_samp_factor != 1 || components[1].v_samp_factor != 1
 	|| components[2].h_samp_factor != 1 || components[2].v_samp_factor != 1) return 0;
 
