@@ -1,4 +1,6 @@
 #include "WallpaperEngine/Data/Parsers/CameraPathParser.h"
+#include "WallpaperEngine/Render/CameraPathPose.h"
+#include "WallpaperEngine/Render/Depth.h"
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
 
 #include <catch2/catch_approx.hpp>
@@ -209,6 +211,28 @@ TEST_CASE ("Camera path handle search matches sampled poses between whole frames
     CHECK (paths[0].evaluate (0.03410000354f, {}).eye.x == 1.459442854f);
     CHECK (paths[0].evaluate (0.06810000539f, {}).eye.x == 1.459245682f);
     CHECK (paths[0].evaluate (0.13610000908f, {}).eye.x == 1.458449364f);
+}
+
+TEST_CASE ("Modern camera paths render through the camera layer axes", "[camera][path-pose]") {
+    using namespace WallpaperEngine::Render;
+    // Captured path channels and projected basis from the same perspective draw.
+    const CameraTransform sample {
+        .center = { 1.868163705f, 1.172287941f, 1.522680759f },
+        .eye = { 1.459245682f, 0.509240031f, -3.416285992f },
+    };
+    CameraPath path;
+    const auto pose = cameraPathPose (path, 0.0f, sample);
+    const auto projection = reverseCameraPerspective (glm::radians (pose.fov), 640.0f / 360.0f, 0.1f, 10000.0f);
+    const auto vp = projection * glm::lookAt (pose.eye, pose.center, pose.up);
+    CHECK (pose.eye == sample.eye);
+    CHECK (glm::length (pose.center - pose.eye) == Catch::Approx (1.0f));
+    CHECK (vp[1][0] == Catch::Approx (-1.0785028e-7f).margin (1e-11f));
+    CHECK (vp[2][1] == Catch::Approx (-0.28341120f).margin (1e-6f));
+
+    path.legacy = true;
+    const auto legacy = cameraPathPose (path, 0.0f, sample);
+    CHECK (legacy.center == sample.center);
+    CHECK (legacy.up == sample.up);
 }
 
 TEST_CASE ("Authored handles ease the value away from a straight line") {

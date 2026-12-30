@@ -12,6 +12,7 @@
 
 #include "CScene.h"
 #include "WallpaperEngine/Render/CTexture.h"
+#include "WallpaperEngine/Render/CameraPathPose.h"
 #include "WallpaperEngine/Render/CompositionScratch.h"
 #include "WallpaperEngine/Render/Shaders/Shader.h"
 #include "WallpaperEngine/Render/Shaders/GLSLContext.h"
@@ -1150,7 +1151,7 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     if (pathOwnsCamera) {
 	const CameraPath& path = this->m_activeCameraPathSource->paths[this->m_cameraPoseIndex];
 	this->m_camera->setTransform (
-	    path.evaluate (this->m_cameraPoseElapsed, this->m_camera->getDefaultTransform ())
+	    cameraPathPose (path, this->m_cameraPoseElapsed, this->m_camera->getDefaultTransform ())
 	);
     }
 
@@ -2034,7 +2035,7 @@ void CScene::updateCameraPath (const float deltaTime) {
     this->m_cameraPathSourceStates.erase (source);
 
     const CameraPath& path = source->paths[this->m_cameraPoseIndex];
-    const CameraTransform transform = path.evaluate (this->m_cameraPoseElapsed, this->m_camera->getDefaultTransform ());
+    const auto transform = cameraPathPose (path, this->m_cameraPoseElapsed, this->m_camera->getDefaultTransform ());
 
     // Opt-in trace (WPE_CAMERA_TRACE=1) for comparing shot pacing against the
     // reference: authored handles must show up here as a non-constant rate.
