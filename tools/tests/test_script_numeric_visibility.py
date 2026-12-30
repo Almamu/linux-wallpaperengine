@@ -6,6 +6,8 @@ import tempfile
 import unittest
 
 from scene_render import render_scene
+from test_wallpaper_switch_progress import layer, request, running_engine, wait_log
+from test_text_effect_targets import base_scene
 
 
 @unittest.skipUnless(os.environ.get('LWE_TEST_BINARY'), 'Set LWE_TEST_BINARY for graphics tests')
@@ -34,6 +36,37 @@ class ScriptNumericVisibility(unittest.TestCase):
                 values = [json.loads(line.split('LWE_SLIDER ', 1)[1])
                           for line in output.splitlines() if 'LWE_SLIDER ' in line]
                 self.assertEqual(values, [expected], output)
+
+    def test_user_slider_preserves_decimals_in_callbacks_and_engine_properties(self):
+        script = '''
+            export function applyUserProperties(changed) {
+                console.log('LWE_USER_SLIDER ' + JSON.stringify([changed.center, engine.userProperties.center]));
+            }
+            let ticks = 0;
+            export function update(value) {
+                if (++ticks === 3) console.log('LWE_SLIDER_READY');
+                return value;
+            }'''
+        slider = dict(type='slider', value=0.42, min=0, max=1)
+        project = dict(type='scene', file='scene.json', title='User slider',
+                       general=dict(properties=dict(center=slider)))
+        with tempfile.TemporaryDirectory(prefix='lwe-user-slider-') as directory:
+            root = Path(directory)
+            (root / 'project.json').write_text(json.dumps(project))
+            (root / 'scene.json').write_text(json.dumps(base_scene([layer(1, script)])))
+            assets = os.environ.get('LWE_TEST_ASSETS')
+            args = ('--assets-dir', assets) if assets else ()
+            binary = Path(os.environ['LWE_TEST_BINARY']).resolve()
+            with running_engine(root, root, arguments=args, LD_LIBRARY_PATH=str(binary.parent)) as (process, control, log):
+                wait_log(self, process, log, 'LWE_SLIDER_READY')
+                # The first update and the default round to the same renderer float.
+                for value in ('0.420000001', '0.31'):
+                    self.assertEqual(request(control, process.pid, 'prop default center ' + value), 'ok')
+                wait_log(self, process, log, 'LWE_USER_SLIDER ', 3)
+            output = log.read_text()
+            values = [json.loads(line.split('LWE_USER_SLIDER ', 1)[1])
+                      for line in output.splitlines() if 'LWE_USER_SLIDER ' in line]
+            self.assertEqual(values, [[0.42, 0.42], [0.420000001, 0.420000001], [0.31, 0.31]], output)
 
     def test_numeric_updates_preserve_visibility_and_update_numeric_properties(self):
         settings = {'zero': (True, '0'), 'one': (False, '1'), 'half': (True, '0.5'),

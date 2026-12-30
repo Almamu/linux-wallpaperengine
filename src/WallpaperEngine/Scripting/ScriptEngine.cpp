@@ -117,6 +117,9 @@ JSValue ScriptEngine::dynamicToJs (DynamicValue& value, const bool snapshotVecto
 	case DynamicValue::String:
 	    return JS_NewString (this->m_context, value.getString ().c_str ());
 	case DynamicValue::Float:
+	    if (const auto* slider = dynamic_cast<const PropertySlider*> (&value)) {
+		return JS_NewFloat64 (this->m_context, slider->scriptValue (value.getFloat ()));
+	    }
 	    return JS_NewFloat64 (this->m_context, value.getFloat ());
 	case DynamicValue::Int:
 	    return JS_NewInt32 (this->m_context, value.getInt ());
