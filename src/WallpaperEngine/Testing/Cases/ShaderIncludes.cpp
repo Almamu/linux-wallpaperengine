@@ -3105,9 +3105,19 @@ TEST_CASE ("stock model reflection matches both helper and inline lighting", "[.
     CHECK (direct.find ("fma(screenUV.xxyy, lweScale") != std::string::npos);
     CHECK (direct.find ("(lweSquared * lweSquared) * lweFalloff") != std::string::npos);
     CHECK (direct.find ("rSqr2 / abs((denominator * denominator)") != std::string::npos);
-    const auto diffuse = direct.find ("min(vec3(1.0) - F, vec3(1.0)) * (1.0 - metallic)");
+    constexpr auto weight = "min(vec3(1.0) - F, vec3(1.0)) * min(1.0 - metallic, 1.0 + abs(metallic))";
+    const auto diffuse = direct.find (weight);
     REQUIRE (diffuse != std::string::npos);
-    CHECK (direct.find ("min(vec3(1.0) - F, vec3(1.0)) * (1.0 - metallic)", diffuse + 1) != std::string::npos);
+    CHECK (direct.find (weight, diffuse + 1) != std::string::npos);
+
+    combos["RIMLIGHTING"] = 1;
+    Shader rim (assets, "generic4", combos, overrides, textures, textures, constants);
+    const auto lit = GLSLContext::get ().toGlsl (rim.vertex (), rim.fragment ()).second;
+    const auto directional = lit.find ("vec3 ComputePBRLightShadowInfinite(");
+    const auto adjust = lit.find ("metallic -= clamp(rimTerm", directional);
+    REQUIRE (adjust != std::string::npos);
+    CHECK (lit.find (weight, adjust) != std::string::npos);
+    combos.erase ("RIMLIGHTING");
 
     Shader shader (assets, "chroma4", combos, overrides, textures, textures, constants);
     const auto driver = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;

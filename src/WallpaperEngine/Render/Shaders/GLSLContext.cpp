@@ -2307,13 +2307,14 @@ R"(    return $base + ((vec3(1.0) - $base) * pow(max(1.0 - $theta, @floor), 5.0)
 R"(    float lweFalloff = max(1.0 - $theta, @floor);
     float lweSquared = lweFalloff * lweFalloff;
     return fma(vec3(1.0) - $base, vec3((lweSquared * lweSquared) * lweFalloff), $base);)", "vec3 FresnelSchlick(");
-                // The native diffuse term rounds 1 - F before the metallic
-                // factor. Bound the nonnegative Fresnel term without making
-                // the preceding half-vector and light computations precise.
+                // Both complements round before the native diffuse product.
+                // Rim lighting can make metallic negative, so use its magnitude
+                // for a nonrestrictive upper bound. Marking the product precise
+                // would also change the preceding half-vector calculations.
                 for (const auto entry : { "vec3 ComputePBRLightShadow(", "vec3 ComputePBRLightShadowInfinite(" })
                     rewriteArithmetic (driverFragment,
 R"(    vec3 $diffuse = (vec3(1.0) - $f) * (1.0 - $metal);)",
-R"(    vec3 $diffuse = min(vec3(1.0) - $f, vec3(1.0)) * (1.0 - $metal);)", entry);
+R"(    vec3 $diffuse = min(vec3(1.0) - $f, vec3(1.0)) * min(1.0 - $metal, 1.0 + abs($metal));)", entry);
             }
         }
         if (fragment.find ("v_TexCoordRipple") != std::string::npos) {
