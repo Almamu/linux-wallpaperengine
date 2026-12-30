@@ -1923,9 +1923,15 @@ void CText::rebuildTextureFrom (const std::string& text) {
             const float v1 = static_cast<float> (origin.y + glyphHeight) / m_textureSize.y;
             const float left = placement.bounds.x + placementOffset.x, right = placement.bounds.z + placementOffset.x;
             const float top = placement.bounds.y + placementOffset.y, bottom = placement.bounds.w + placementOffset.y;
-            const float quad[] = { left,top,u0,v0, right,top,u1,v0, right,bottom,u1,v1,
-                left,top,u0,v0, right,bottom,u1,v1, left,bottom,u0,v1 };
-            vertices.insert (vertices.end (), std::begin (quad), std::end (quad));
+            // The native perspective glyph mesh shares the bottom-left to top-right edge.
+            // Its diagonal affects perspective-correct atlas sampling on tilted text.
+            if (useGrayPage && getScene ().getScene ().camera.projection.isPerspective) {
+                vertices.insert (vertices.end (), { left,top,u0,v0, right,top,u1,v0, left,bottom,u0,v1,
+                    right,top,u1,v0, right,bottom,u1,v1, left,bottom,u0,v1 });
+            } else {
+                vertices.insert (vertices.end (), { left,top,u0,v0, right,top,u1,v0, right,bottom,u1,v1,
+                    left,top,u0,v0, right,bottom,u1,v1, left,bottom,u0,v1 });
+            }
         }
         if (m_glyphVbo == 0) glGenBuffers (1, &m_glyphVbo);
         glBindBuffer (GL_ARRAY_BUFFER, m_glyphVbo);
