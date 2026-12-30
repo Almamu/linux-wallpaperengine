@@ -514,13 +514,16 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     glBindBuffer (GL_ARRAY_BUFFER, this->m_texcoordPass);
     glBufferData (GL_ARRAY_BUFFER, sizeof (texcoordPass), texcoordPass, GL_STATIC_DRAW);
 
-    // TEXS0003 applies the ordinary scene inset in atlas UVs before its frame
-    // transform. Legacy animation quads retain their own UV convention.
+    // Legacy frames use their own UVs on the atlas, but a resolved frame
+    // is sampled like an ordinary image when an effect presents it.
     const auto* source = dynamic_cast<const CTexture*> (this->m_texture.get ());
     if (!image.model->fullscreen && !image.model->passthrough && !image.model->solidlayer && !this->m_hasPuppetMesh
 	&& source != nullptr
 	&& ((!source->isAnimated () && source->getSpritesheetFrames () == 0)
-	    || source->getHeader ().animatedVersion == Data::Assets::AnimatedVersion_TEXS0003)
+	    || source->getHeader ().animatedVersion == Data::Assets::AnimatedVersion_TEXS0003
+	    || (usesLegacyAnimationUvs (*source)
+		&& (!image.effects.empty () || image.colorBlendMode->value->getInt () > 0
+		    || image.model->material->passes.size () > 1)))
 	&& (source->getFlags () & (TextureFlags_Video | TextureFlags_Volume)) == 0) {
 	const auto& header = source->getHeader ();
 	if (header.textureWidth != 0 && header.textureHeight != 0) {
@@ -2336,14 +2339,21 @@ void CImage::setup () {
             && binds.contains (1) && binds.at (1) == "previous";
     };
     // Precise blur writes its private scratch and then the layer texture.
-    // A following tint samples the latter and its own mask at scene resolution.
-    const bool preciseBlur = m_passes.size () >= 3
-        && m_passes[1]->getPass ().shader == "effects/blur_precise_gaussian" && m_passes[1]->getBinds ().empty ()
+    // A following tint or opacity mask is sampled at scene resolution.
+    const bool blurPair = m_passes.size () >= 3
+        && m_passes[1]->getPass ().shader == "effects/blur_precise_gaussian"
         && m_passes[1]->getTarget () && m_passes[1]->getTarget ()->get () == "_rt_FullCompoBuffer1"
         && m_passes[2]->getPass ().shader == "effects/blur_precise_gaussian" && !m_passes[2]->getTarget ()
-        && usesPrevious (*m_passes[2], "_rt_FullCompoBuffer1")
         && m_passes[1]->getShader () && !fragmentComboEnabled (*m_passes[1], "VERTICAL")
         && m_passes[2]->getShader () && fragmentComboEnabled (*m_passes[2], "VERTICAL");
+    const bool preciseBlur = blurPair && m_passes[1]->getBinds ().empty ()
+        && usesPrevious (*m_passes[2], "_rt_FullCompoBuffer1");
+    // Older blur chains bind "previous" on the horizontal pass and read
+    // only its scratch texture on the vertical pass.
+    const bool blurOpacity = blurPair && m_passes.size () == 4 && terminal->getPass ().shader == "effects/opacity"
+        && terminal->getShader () && terminal->getBinds ().empty ()
+        && m_passes[1]->getBinds () == TextureMap { { 0, "previous" } }
+        && m_passes[2]->getBinds () == TextureMap { { 0, "_rt_FullCompoBuffer1" } };
     const bool blurTint = preciseBlur && m_passes.size () == 4 && terminal->getPass ().shader == "effects/tint"
         && terminal->getShader () && terminal->getBinds ().empty ();
     const bool terminalBlur = preciseBlur && m_passes.size () == 3;
@@ -2353,6 +2363,7 @@ void CImage::setup () {
         if (pass.blending != BlendingMode_Normal || pass.depthtest != DepthtestMode_Disabled
             || pass.depthwrite != DepthwriteMode_Disabled || pass.cullmode != CullingMode_Disable) return false;
         const auto& shader = *terminal->getShader ();
+        if (blurOpacity) return true;
         if (blurTint) return shader.findParameter ("alpha").fragment && shader.findParameter ("color").fragment;
         if (pass.shader == oscilloscopeShader) {
             const auto& textures = shader.getFragment ().getTextures ();
@@ -2385,7 +2396,8 @@ void CImage::setup () {
         if (!target && pass->getBinds ().empty ()) return true;
         const auto& effect = terminal->getPass ().shader;
         const bool shine = effect == "effects/shine_combine";
-        if (!shine && !blurTint && effect != "effects/blur_precise_gaussian" && effect != "effects/caustics") return false;
+        if (!shine && !blurTint && !blurOpacity
+            && effect != "effects/blur_precise_gaussian" && effect != "effects/caustics") return false;
         const auto localBuffer = [shine] (std::string_view name) {
             return shine ? name == "_rt_HalfCompoBuffer1" || name == "_rt_HalfCompoBuffer2" : name == "_rt_FullCompoBuffer1";
         };
@@ -2792,12 +2804,14 @@ void CImage::setupPasses () {
 	    // visible after scripts initialize, or hide while another layer samples it.
 	    const bool samplesSourceTexture = isFirstPass && this->m_puppetAlbedoFBO == nullptr;
 	    // Native honors nopadding on the direct source quad only.
-	    const bool inset = this->m_texcoordScene != GL_NONE
+	    const bool sceneUvs = this->m_texcoordScene != GL_NONE
+		&& (!samplesSourceTexture || !usesLegacyAnimationUvs (*m_texture));
+	    const bool inset = sceneUvs
 		&& (!samplesSourceTexture || !this->m_image.model->nopadding);
 	    // A solid layer samples the full effect texture, with the same
 	    // triangle split as the intermediate targets and no source inset.
 	    GLuint sceneTexcoord = inset ? m_texcoordScene : texcoord;
-	    const bool pointSprite = samplesSourceTexture && m_texcoordScene != GL_NONE && m_image.model->nopadding
+	    const bool pointSprite = samplesSourceTexture && sceneUvs && m_image.model->nopadding
 		&& usesCanvasProjection () && m_texture->isAnimated () && (m_texture->getFlags () & TextureFlags_NoInterpolation)
 		&& pass->getPass ().shader == "genericimage4";
 	    const bool autosizedPassthrough = m_retainedEffectPresentation && pass != m_retainedEffectPresentation

@@ -264,6 +264,55 @@ class ImageQuadUV(unittest.TestCase):
                     difference = ImageChops.difference(actual, expected)
                     self.assertLessEqual(max(high for _, high in difference.getextrema()), 1)
 
+    def test_legacy_composition_blur_applies_opacity_at_scene_resolution(self):
+        with tempfile.TemporaryDirectory(prefix='lwe-compose-blur-opacity-') as directory:
+            root = Path(directory)
+            for folder in ('materials', 'effects'):
+                (root / folder).mkdir()
+            white = bytes([255]) * (4 * 32)
+            black = bytes((0, 0, 0, 255)) * 32
+            pixels = white * 9 + black * 14 + white * 9
+            (root / 'materials/legacy-opacity-mask.tex').write_bytes(
+                b'TEXV0005\0TEXI0001\0' + struct.pack('<7I', 0, 3, 32, 32, 32, 32, 0)
+                + b'TEXB0001\0' + struct.pack('<5I', 1, 1, 32, 32, len(pixels)) + pixels)
+
+            scratch = '_rt_FullCompoBuffer1'
+            (root / 'effects/legacy-blur-opacity.json').write_text(json.dumps({
+                'fbos': [{'name': scratch, 'scale': 1, 'format': 'rgba8888'}],
+                'passes': [
+                    {'material': 'materials/effects/blur_precise_gaussian_x.json',
+                     'target': scratch, 'bind': [{'name': 'previous', 'index': 0}]},
+                    {'material': 'materials/effects/blur_precise_gaussian_y.json',
+                     'bind': [{'name': scratch, 'index': 0}]},
+                    {'material': 'materials/effects/opacity.json'},
+                ],
+            }))
+            objects = [
+                {'id': 1, 'image': 'models/util/solidlayer.json', 'size': '80 180',
+                 'origin': '40 90 0', 'color': '1 0 0'},
+                {'id': 2, 'image': 'models/util/composelayer.json', 'size': '16 16',
+                 'origin': '80 90 0', 'scale': '6 6 1', 'effects': [
+                     {'id': 3, 'file': 'effects/legacy-blur-opacity.json', 'passes': [
+                         {'id': 4, 'constantshadervalues': {'scale': '2 2'}},
+                         {'id': 5, 'constantshadervalues': {'scale': '2 2'}},
+                         {'id': 6, 'textures': [None, 'legacy-opacity-mask']},
+                     ]}]}]
+            scene = {'camera': {'eye': '160 90 100', 'center': '160 90 0', 'up': '0 1 0'},
+                     'general': {'orthogonalprojection': {'width': 320, 'height': 180},
+                                 'clearcolor': '0 0 1', 'clearenabled': True, 'camerafade': False,
+                                 'bloom': False, 'hdr': False},
+                     'objects': objects}
+            frame, _ = render_scene(self, root, scene, extra_args=(
+                '--post-processing', 'disabled', '--msaa', 'off', '--texture-resolution', 'full'))
+
+        # On the blue side of the background, red comes from the blur. The
+        # mask switches at rows 69 and 111, through the middle of blur texels.
+        ys = (68, 69, 90, 110, 111)
+        samples = [frame.getpixel((80, y)) for y in ys]
+        for index in (0, 4):
+            self.assertGreater(samples[index][0], 16, list(zip(ys, samples)))
+        self.assertEqual(samples[1:4], [(0, 0, 255)] * 3, list(zip(ys, samples)))
+
     def test_scene_quad_only_insets_eligible_images(self):
         with tempfile.TemporaryDirectory(prefix='lwe-image-quad-uv-') as directory:
             for name, model_flags, effect, sheet, sample, expected in (
@@ -277,20 +326,31 @@ class ImageQuadUV(unittest.TestCase):
                 ('repeat-sheet', {}, False, 'repeat', (128, 121), (1, 190, 0)),
                 ('atlas-direct', {'nopadding': True}, False, 'atlas', (128, 121), (2, 253)),
                 ('atlas-effect', {'nopadding': True}, True, 'atlas', (128, 121), (7, 244)),
+                # The source quad uses the TEXI crop. The final effect quad uses
+                # unit UVs inset by 0.15 / (8, 4) on both axes.
+                ('legacy-direct', {}, False, 'legacy-atlas', (128, 121), (1, 190, 0)),
+                ('legacy-direct-nopadding', {'nopadding': True}, False, 'legacy-atlas', (128, 121), (1, 190, 0)),
+                ('legacy-effect', {}, True, 'legacy-atlas', (128, 121), (7, 244, 16)),
+                ('legacy-effect-nopadding', {'nopadding': True}, True, 'legacy-atlas', (128, 121), (7, 244, 16)),
             ):
                 with self.subTest(name=name):
                     root = Path(directory) / name
                     for folder in ('models', 'materials', 'shaders', 'effects'):
                         (root / folder).mkdir(parents=True, exist_ok=True)
                     # Six by three authored pixels in an eight by four allocation.
-                    pixels = bytes([255]) * (8 * 4 * 4)
-                    flags = {'repeat': 0, 'atlas': 7}.get(sheet, 2)
+                    # The legacy atlas page deliberately differs from TEXI storage.
+                    page_width, page_height = (16, 12) if sheet == 'legacy-atlas' else (8, 4)
+                    pixels = bytes([255]) * (page_width * page_height * 4)
+                    flags = {'repeat': 0, 'atlas': 7, 'legacy-atlas': 7}.get(sheet, 2)
                     data = (
                         b'TEXV0005\0TEXI0001\0' + struct.pack('<7I', 0, flags, 8, 4, 6, 3, 0)
-                        + b'TEXB0001\0' + struct.pack('<5I', 1, 1, 8, 4, len(pixels)) + pixels)
+                        + b'TEXB0001\0'
+                        + struct.pack('<5I', 1, 1, page_width, page_height, len(pixels)) + pixels)
                     if sheet == 'atlas':
                         data += b'TEXS0003\0' + struct.pack('<3I', 1, 6, 3)
                         data += struct.pack('<If6f', 0, 100, 0, 0, 6, 0, 0, 3)
+                    elif sheet == 'legacy-atlas':
+                        data += b'TEXS0002\0' + struct.pack('<IIf6f', 1, 0, 100, 2, 1, 8, 0, 0, 4)
                     (root / 'materials/source.tex').write_bytes(data)
                     if sheet == 'repeat':
                         (root / 'materials/source.tex-json').write_text(json.dumps({
