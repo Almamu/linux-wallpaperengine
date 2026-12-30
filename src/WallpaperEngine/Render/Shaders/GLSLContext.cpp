@@ -215,7 +215,7 @@ void preserveImagePointLighting (std::string& source) {
 // The stock lighting shader uses MAD for both GGX denominators, then squares
 // the distribution denominator before multiplying by pi. SPIRV-Cross lowers
 // fma to two operations for GLSL 330, so restore it in the driver source.
-void preserveGgxArithmetic (std::string& source, bool model) {
+void preserveGgxArithmetic (std::string& source, bool model, bool perspectiveImage = false) {
     constexpr std::string_view distribution =
 	"float denominator = ((NH * NH) * (rSqr2 - 1.0)) + 1.0;\n"
 	"    return rSqr2 / ((3.1415927410125732421875 * denominator) * denominator);";
@@ -237,17 +237,23 @@ void preserveGgxArithmetic (std::string& source, bool model) {
             "#else\n    " + std::string (direct) + "\n#endif");
     }
 
+    // Image lighting rounds the squared denominator before multiplying by pi.
+    // As in legacy point lighting, abs keeps this positive product grouped.
+    // Avoid propagating precise into the view vector of perspective images.
+    const std::string precision = perspectiveImage ? "" : "precise ";
     source.replace (g, geometry.size (),
-	"\n#ifdef GL_ARB_gpu_shader5\n"
-	"    precise float divisor = fma(NV, 1.0 - roughnessScaled, roughnessScaled);\n"
-	"    return NV / divisor;\n"
-	"#else\n    " + std::string (geometry) + "\n#endif");
+        "\n#ifdef GL_ARB_gpu_shader5\n    " + precision +
+        "float divisor = fma(NV, 1.0 - roughnessScaled, roughnessScaled);\n"
+        "    return NV / divisor;\n"
+        "#else\n    " + std::string (geometry) + "\n#endif");
+    const std::string result = perspectiveImage
+        ? "    return rSqr2 / abs((denominator * denominator) * 3.1415927410125732421875);\n"
+        : "    precise float squared = denominator * denominator;\n"
+          "    return rSqr2 / (3.1415927410125732421875 * squared);\n";
     source.replace (d, distribution.size (),
-	"\n#ifdef GL_ARB_gpu_shader5\n"
-	"    precise float denominator = fma(NH * NH, fma(rSqr, rSqr, -1.0), 1.0);\n"
-	"    precise float squared = denominator * denominator;\n"
-	"    return rSqr2 / (3.1415927410125732421875 * squared);\n"
-	"#else\n    " + std::string (distribution) + "\n#endif");
+        "\n#ifdef GL_ARB_gpu_shader5\n    " + precision +
+        "float denominator = fma(NH * NH, fma(rSqr, rSqr, -1.0), 1.0);\n" + result +
+        "#else\n    " + std::string (distribution) + "\n#endif");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
@@ -2242,6 +2248,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
             rewriteArithmetic (driverFragment,
 R"(    vec3 $n = vec3($xy, sqrt(clamp((1.0 - ($xy.x * $xy.x)) - ($xy.y * $xy.y), 0.0, 1.0)));)",
 R"(    vec3 $n = vec3($xy, sqrt(clamp(fma(-$xy.y, $xy.y, fma(-$xy.x, $xy.x, 1.0)), 0.0, 1.0)));)");
+            preserveGgxArithmetic (driverFragment, false, true);
             // The stock reflection rounds the Fresnel subtraction before multiplying.
             // The factor is nonnegative, so the upper bound keeps that rounding
             // without propagating precise into the normal and UV calculations.
