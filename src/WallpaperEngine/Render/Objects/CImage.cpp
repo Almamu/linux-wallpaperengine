@@ -258,6 +258,16 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->registerProperty ("nointerpolation", *image.noInterpolation);
     this->registerProperty ("perspective", *image.perspective);
 
+    // Base material scripts own their pass constants independently of layer and effect properties.
+    const auto& materialPasses = image.model->material->passes;
+    for (size_t passIndex = 0; passIndex < materialPasses.size (); ++passIndex) {
+	const auto scope = "material_0_pass_" + std::to_string (passIndex) + "_";
+	for (const auto& [name, setting] : materialPasses[passIndex]->constants) {
+	    if (!setting->value->getScriptSource ().has_value ()) continue;
+	    this->registerProperty (scope + name, *setting, scope);
+	}
+    }
+
     // get scene width and height to calculate positions
     auto scene_width = static_cast<float> (scene.getWidth ());
     auto scene_height = static_cast<float> (scene.getHeight ());
@@ -3107,6 +3117,18 @@ void CImage::render () {
     if (!this->m_initialized) {
 	return;
     }
+    // Planar reflections include direct image quads and stateless fullscreen
+    // effects. Do not advance persistent targets, groups or puppet poses twice.
+    const bool reflection = getScene ().isRenderingLegacyReflection ();
+    const bool reflectionEffect = reflection && m_image.model->fullscreen && m_image.model->passthrough;
+    if (reflection && (m_image.parent || isCompositionLayer () || m_hasPuppetMesh || !m_finalPassRouting)) return;
+    if (reflectionEffect) {
+        if (!m_swapCommands.empty () || std::ranges::any_of (m_passes, [] (const auto* pass) {
+            return pass->getTarget ().has_value ();
+        })) return;
+    } else if (reflection && (m_image.model->fullscreen || m_image.model->passthrough
+        || !m_image.effects.empty () || m_passes.size () != 1 || !m_finalPassRouting->samplesSourceTexture)) return;
+
     // SceneScript can reparent a root layer after setup. The Screen copy route
     // is only defined for the root target, whose alpha is preserved at writeback.
     if (this->getScene ().isRenderingToComposition () && this->m_finalPassRouting.has_value ()
@@ -3119,6 +3141,7 @@ void CImage::render () {
     // still update their composite textures for model faces and effect inputs;
     // the dress in 3761619125 samples sources inside a hidden parent group.
     this->updateFinalPassVisibility ();
+    if (reflection && !m_finalPassDrawsToScene) return;
     const auto& scene = this->getScene ();
     const bool retainedOutput = (!this->m_finalPassDrawsToScene || this->m_directColorBlendPass != nullptr)
 	&& (this->m_image.ledSource->value->getBool ()
@@ -3172,6 +3195,16 @@ void CImage::render () {
     }
     this->updateScreenSpacePosition (transform);
     this->updateEffectSceneMatrix (transform);
+
+    if (reflection && !reflectionEffect) {
+        auto* pass = m_finalPassRouting->pass;
+        auto eye = scene.getCamera ().getEye ();
+        eye.y = -eye.y;
+        pass->addUniform ("g_EyePosition", &eye);
+        const ScopeGuard restore ([&] { pass->addUniform ("g_EyePosition", &scene.getCamera ().getEye ()); });
+        pass->render ();
+        return;
+    }
 
     // The geometry update supplies this frame's channel weights for the albedo.
     this->renderPuppetAlbedo ();
@@ -3786,9 +3819,15 @@ void CImage::updateScreenSpacePosition (const ResolvedTransform& transform) {
     // do not apply
     if (this->getScene ().getScene ().camera.projection.isPerspective) {
 	const glm::mat4 world = this->resolveWorldMatrix ();
-	const glm::mat4 viewProjection
-	    = this->getScene ().getCamera ().getRasterProjection () * this->getScene ().getCamera ().getLookAt ();
-	const PerspectiveSceneMatrices matrices = calculatePerspectiveSceneMatrices (world, viewProjection);
+	const auto& camera = getScene ().getCamera ();
+	auto projection = camera.getRasterProjection ();
+	auto view = camera.getLookAt ();
+	if (getScene ().isRenderingLegacyReflection ()) {
+	    // The planar texture uses native storage orientation and mirrors world Y.
+	    if (camera.isYFlipped ()) projection[1][1] *= -1.0f;
+	    view[1] *= -1.0f;
+	}
+	const PerspectiveSceneMatrices matrices = calculatePerspectiveSceneMatrices (world, projection * view);
 
 	this->m_sceneModelMatrix = matrices.model;
 	this->m_sceneViewProjectionMatrix = matrices.viewProjection;

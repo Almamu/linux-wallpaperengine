@@ -3020,3 +3020,46 @@ void main() {
         CHECK ((v.find ("fma(point, terms.xx, vec2(-point.y, point.x) * terms.yy)") != std::string::npos) == !custom);
     }
 }
+
+TEST_CASE ("projected polar UVs reduce a signed slope before normalizing by pi", "[shader][arithmetic][projected-angle]") {
+    const std::string vertex = R"(
+attribute vec4 position;
+varying vec4 clipValue;
+void main() {
+    gl_Position = position;
+    clipValue = gl_Position;
+}
+)";
+    const std::string fragment = R"(
+varying vec4 clipValue;
+void main() {
+    vec2 ray2 = clipValue.xy / clipValue.w;
+    float radius = length(ray2);
+#if MODE == 1
+    float theta = atan(ray2.x / ray2.y);
+#elif MODE == 2
+    float theta = atan(ray2.y, ray2.x);
+#else
+    float theta = atan(ray2.y / ray2.x);
+#endif
+#if MODE == 3
+    vec2 coords = vec2(0.125 / radius, theta / 6.2831853);
+#else
+    vec2 coords = vec2(0.125 / radius, theta / 3.1415927);
+#endif
+    gl_FragColor = vec4(coords, 0.0, 1.0);
+}
+)";
+    for (int mode : { 0, 1, 2, 3 }) {
+        const auto [v, f] = translateArithmetic (vertex, fragment, { { "MODE", mode } }, true);
+        CHECK ((f.find ("precise float lweSlope = ray2.y / ray2.x;") != std::string::npos) == (mode == 0));
+        if (mode == 0) {
+            CHECK_THAT (f, Catch::Matchers::ContainsSubstring ("fma(lweAtanT * lweAtanP, -2.0, 1.57079637)"));
+            CHECK_THAT (f, Catch::Matchers::ContainsSubstring ("float theta = lweSlope < 0.0 ? -lweAngle : lweAngle;"));
+            CHECK_THAT (f, Catch::Matchers::ContainsSubstring ("vec2 coords = vec2(0.125 / radius, theta * 0.31830987"));
+            CHECK_THAT (f, Catch::Matchers::ContainsSubstring ("float theta = atan(ray2.y / ray2.x);"));
+        }
+    }
+    const auto ordinary = translateArithmetic (vertex, fragment, { { "MODE", 0 } });
+    CHECK (ordinary.second.find ("lweSlope") == std::string::npos);
+}

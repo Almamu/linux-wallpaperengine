@@ -333,6 +333,7 @@ public:
     void setup () override;
     void render () override;
     void prepareWorldBirths ();
+    void prepareAutomaticStep ();
     void renderReflection (const glm::mat4& view, const glm::vec3& eye);
     void rebaseRenderTime (double offset) override;
     void update (float dt);
@@ -558,8 +559,8 @@ private:
     std::optional<double> m_time;
     float m_simulationTime { 0.0f };
     float m_frameSimulationDelta { 0.0f };
-    std::optional<uint32_t> m_reflectionPreparedFrame;
-    bool m_reflectionFrameVisible = false;
+    std::optional<uint32_t> m_preparedFrame;
+    bool m_preparedVisible = false;
     float m_remapSystemTime = 0.0f;
     float m_remapLayerTime = 0.0f;
     float m_remapDelta = 0.0f;

@@ -1577,8 +1577,50 @@ void preserveRopeCurve (std::string& vertex) {
     vertex.insert (vertex.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
-// The flare samples a noise strip by angle. The stock atan2 reduces to the
-// first octant, then uses an odd polynomial and a fused quadrant correction.
+// SM5 reduces both scalar atan and atan2 to the first octant. Round the
+// product for the quadrant correction before the final fused multiply-add.
+constexpr std::string_view reducedAtan = R"(
+    precise float lweAtanT = (1.0 / max(lweAxes.x, lweAxes.y)) * min(lweAxes.x, lweAxes.y);
+    precise float lweAtanS = lweAtanT * lweAtanT;
+    precise float lweAtanP = fma(lweAtanS, 0.0208351, -0.085133);
+    lweAtanP = fma(lweAtanS, lweAtanP, 0.180141);
+    lweAtanP = fma(lweAtanS, lweAtanP, -0.3302995);
+    lweAtanP = fma(lweAtanS, lweAtanP, 0.999866);
+    precise float lweCorrection = lweAxes.y < lweAxes.x ? fma(lweAtanT * lweAtanP, -2.0, 1.57079637) : 0.0;
+    precise float lweAngle = fma(lweAtanT, lweAtanP, lweCorrection);)";
+
+// Reciprocal-radius UVs use the signed slope, so keep the division before
+// reduction and omit atan2's extra half-turn for negative x.
+void preserveProjectedAngle (std::string& fragment) {
+    if (fragment.find (" = atan(") == std::string::npos) return;
+    if (!rewriteArithmetic (fragment,
+R"(    float $radius = length($point);
+    float $angle = atan($point.y / $point.x);
+    vec2 $uv = vec2(@scale / $radius, $angle / 3.1415927410125732421875);)",
+R"(    float $radius = length($point);
+    precise float lweSlope = $point.y / $point.x;
+    precise vec2 lweAxes = vec2(abs(lweSlope), 1.0);)" + std::string (reducedAtan) + R"(
+    precise float $angle = lweSlope < 0.0 ? -lweAngle : lweAngle;
+    vec2 $uv = vec2(@scale / $radius, $angle * 0.3183098733425140380859375);)")) return;
+    // The projected horizontal shift rounds against the input before
+    // adding one. The field of view and radial scale use fused MADs.
+    rewriteArithmetic (fragment,
+R"(    vec2 $point = $clip.xy / vec2($clip.w);
+    float $fov = ($angle * (-@factor)) + @base;
+    $point += vec2(((-2.0) * $center) + 1.0, 0.0);
+    float $aspect = $texel.y / $texel.x;
+    $point.x *= $aspect;
+    $point *= vec2((1.0 - $fov) + (length($point) * $fov));
+    $point *= vec2($zoom);)",
+R"(    precise vec2 $point = $clip.xy / vec2($clip.w);
+    precise float $fov = fma($angle, -@factor, @base);
+    $point.x = fma(-2.0, $center, $point.x) + 1.0;
+    precise float $aspect = $texel.y / $texel.x;
+    $point.x *= $aspect;
+    $point *= vec2(fma(length($point), $fov, 1.0 - $fov));
+    $point *= vec2($zoom);)");
+}
+
 void preserveFlareArithmetic (std::string& source) {
     const auto start = source.find ("vec2 rotateVec2(vec2 v, float r)");
     if (start == std::string::npos || source.find ("vec3 lensflare(inout vec2 uv, vec2 pos)", start) == std::string::npos) return;
@@ -1589,15 +1631,8 @@ void preserveFlareArithmetic (std::string& source) {
         adjusted.replace (at, from.size (), to);
         return true;
     };
-    if (!replace ("float ang = atan(main.x, main.y);", R"(precise vec2 a = abs(main);
-    precise float t = (1.0 / max(a.x, a.y)) * min(a.x, a.y);
-    precise float s = t * t;
-    precise float p = fma(s, 0.0208351, -0.085133);
-    p = fma(s, p, 0.180141);
-    p = fma(s, p, -0.3302995);
-    p = fma(s, p, 0.999866);
-    precise float correction = a.y < a.x ? fma(t * p, -2.0, 1.57079637) : 0.0;
-    precise float ang = fma(t, p, correction);
+    if (!replace ("float ang = atan(main.x, main.y);", R"(precise vec2 lweAxes = abs(main);)" + std::string (reducedAtan) + R"(
+    precise float ang = lweAngle;
     if (main.y < 0.0) ang -= 3.14159274;
     if ((main.x < 0.0) != (main.y < 0.0)) ang = -ang;)")
         || !replace ("(sin((ang * 2.0) + pos.x) * 4.0) - cos((ang * 3.0) + pos.y)",
@@ -2175,6 +2210,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
             preserveRippleArithmetic (driverFragment,
                 fragment.find ("// Processed shader effects/waterripple\n") != std::string::npos);
         }
+        if (flipVertexY) preserveProjectedAngle (driverFragment);
         if (lensFlare) {
             preserveFlareArithmetic (driverFragment);
         }

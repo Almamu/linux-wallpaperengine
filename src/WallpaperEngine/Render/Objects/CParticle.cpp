@@ -1,4 +1,5 @@
 #include "CParticle.h"
+#include "WallpaperEngine/Scripting/ScriptEngine.h"
 #include "WallpaperEngine/Render/Objects/CImage.h"
 #include "CModel.h"
 
@@ -544,6 +545,11 @@ void CParticle::setup () {
 	    ". Its child systems remain active.");
     }
     m_initialized = true;
+    // A layer created by update() missed this tick's automatic emission.
+    if (getScene ().getScriptEngine ().isInUpdate ()) {
+	m_preparedFrame = getScene ().getSceneFrame ();
+	m_preparedVisible = m_particle.visible->value->getBool () && isVisibleThroughParents ();
+    }
     m_hasPrewarmInTree = m_particle.startTime > 0.0f && std::isfinite (m_particle.startTime);
     m_hasPrewarmInTree |= std::ranges::any_of (m_children, [] (const auto& child) {
 	return child.renderer->m_hasPrewarmInTree;
@@ -763,6 +769,12 @@ void CParticle::rebaseRenderTime (double offset) {
 }
 
 void CParticle::prepareWorldBirths () {
+    // Permanent rope children emit into world space before the parent script moves the layer.
+    for (auto& child : m_children) {
+        auto& renderer = *child.renderer;
+        if ((renderer.m_particle.flags & 1) && renderer.m_useRopeRenderer && !renderer.m_useRopeTrailRenderer)
+            renderer.m_parentedBirthMatrix = renderer.particleWorldMatrix ();
+    }
     if ((m_particle.flags & 1) == 0 || !m_particle.parent) return;
     if (m_particle.attachment) {
         const auto* image = dynamic_cast<const CImage*> (getScene ().getObject (*m_particle.parent));
@@ -834,34 +846,38 @@ bool CParticle::updateForRender () {
 
 void CParticle::renderReflection (const glm::mat4& view, const glm::vec3& eye) {
     // Layer-image emitters read an earlier layer's composite during the ordinary traversal.
-    if (m_draws.empty () || m_particleParent != nullptr || (m_particle.flags & (1 | 4)) != 0
+    if (m_draws.empty () || (m_particle.flags & 4) != 0
 	|| !getScene ().getScene ().camera.projection.isPerspective
-	|| m_useRopeRenderer || m_hasRefract || std::ranges::none_of (m_draws, &RendererPass::trail)
-	|| !m_particle.children.empty () || !m_children.empty () || !m_followChildren.empty ()
-	|| m_draws.front ().pass->getPass ().shader != "genericparticle"
-	|| m_draws.front ().pass->getBlendingMode () != BlendingMode_Additive
+	|| m_useRopeRenderer || m_hasRefract || !m_followChildren.empty ()
+	|| !std::ranges::all_of (m_draws, [] (const auto& draw) {
+	    const auto blend = draw.pass->getBlendingMode ();
+	    return draw.pass->getPass ().shader == "genericparticle"
+		&& (blend == BlendingMode_Additive || (!draw.trail && blend == BlendingMode_Normal));
+	})
 	|| std::ranges::any_of (m_particle.emitters, [](const ParticleEmitter& emitter) {
 	    return emitter.name == "layerimage";
 	})) return;
 
-    const uint32_t frame = getScene ().getSceneFrame ();
-    if (m_reflectionPreparedFrame != frame) {
-	m_reflectionFrameVisible = updateForRender ();
-	m_reflectionPreparedFrame = frame;
+    prepareAutomaticStep ();
+    if (!m_preparedVisible) return;
+    if (m_particleCount != 0) {
+        const ReflectionView reflection { view, eye };
+        glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+        renderSprites (&reflection);
+        glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
-    if (!m_reflectionFrameVisible || m_particleCount == 0) return;
-
-    const ReflectionView reflection { view, eye };
-    glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
-    renderSprites (&reflection);
-    glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    for (auto& child : m_children) {
+        child.renderer->m_propagateColorOverride = m_propagateColorOverride;
+        child.renderer->renderReflection (view, eye);
+    }
 }
 
 void CParticle::render () {
-    // The planar pass may already have consumed manual births and advanced this frame.
-    const bool visible = m_reflectionPreparedFrame == getScene ().getSceneFrame ()
-	? m_reflectionFrameVisible : updateForRender ();
-    if (!visible) return;
+    // Playback commands and the planar pass can prepare the simulation early.
+    if (m_preparedFrame == getScene ().getSceneFrame ()) {
+	if (!m_preparedVisible) return;
+	if (m_pendingEmission > 0) update (0.0f);
+    } else if (!updateForRender ()) return;
 
     // Render particles
     if (m_particleCount > 0 && !m_draws.empty ()) {
@@ -892,6 +908,17 @@ void CParticle::render () {
 	    }
 	}
     }
+}
+
+// Native automatic births precede update() playback commands. Advance once
+// before a command clears the live slots, preserving the shared random stream.
+void CParticle::prepareAutomaticStep () {
+    const auto frame = getScene ().getSceneFrame ();
+    if (m_preparedFrame == frame) return;
+    m_preparedVisible = updateForRender ();
+    m_preparedFrame = frame;
+    if (!m_preparedVisible) return;
+    for (auto& child : m_children) child.renderer->prepareAutomaticStep ();
 }
 
 void CParticle::play () {
@@ -5138,7 +5165,6 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
     const bool clipCanvasTrails = !reflection && !is3D && !m_particleParent
         && (m_particle.flags & 1) != 0 && (m_particle.flags & 4) == 0;
     for (const auto& draw : m_draws) {
-        if (reflection && !draw.trail) continue;
         // Clip the expanded quad, including trails that straddle the depth limit.
         if (clipCanvasTrails && draw.trail) glDisable (GL_DEPTH_CLAMP);
         else glEnable (GL_DEPTH_CLAMP);

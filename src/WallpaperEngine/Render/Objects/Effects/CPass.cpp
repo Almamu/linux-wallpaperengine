@@ -3,6 +3,7 @@
 #include "WallpaperEngine/Render/Depth.h"
 #include <filesystem>
 #include <sstream>
+#include <tuple>
 #include <utility>
 
 #include "WallpaperEngine/Render/Helpers/ContextAware.h"
@@ -427,8 +428,12 @@ void CPass::bindTextureUnit (int index, const std::shared_ptr<const TextureProvi
 	    || m_referenceUniforms.contains ("g_Texture" + std::to_string (index));
     const auto& scene = this->m_renderable.getScene ();
     const bool cookie = scene.isLightCookieAlias (texture.get ());
-    const auto bound = cookie && scene.getLightCookie () && scene.getLightCookie ()->isReady ()
+    auto bound = cookie && scene.getLightCookie () && scene.getLightCookie ()->isReady ()
 	? scene.getLightCookie () : texture;
+    // Passthrough effects sample the current view's color before writing to scratch.
+    if (scene.isRenderingLegacyReflection () && bound.get () == scene.getFBO ().get ()
+	&& m_renderable.is<CImage> () && static_cast<const CImage&> (m_renderable).getImage ().model->passthrough)
+	bound = scene.getActiveRenderTarget ();
     if (samplerActive) {
 	if (this->m_usesLegacyReflectionProjection && index >= 0 && index < 10) {
 	    const int bit = 1 << index;
@@ -1183,8 +1188,25 @@ void CPass::setupShaders () {
 
     const auto& scene = this->m_renderable.getScene ();
     const auto linkInterface = [&] {
-	const auto [vertex, fragment]
+	auto [vertex, fragment]
 	    = Shaders::GLSLContext::get ().toGlsl (m_shader->vertex (), m_shader->fragment (), m_authoredModelClip);
+	// A direct perspective image may pass clip coordinates to the pixel shader.
+	// Test the translated code so comments and disabled branches cannot match.
+	// Only the raster position should receive the framebuffer Y reflection.
+	if (!m_authoredModelClip && scene.getCamera ().isYFlipped () && !scene.getCamera ().isOrthogonal ()
+	    && m_renderable.is<CImage> ()) {
+	    const auto& image = static_cast<const CImage&> (m_renderable).getImage ();
+	    const auto& passes = image.model->material->passes;
+	    const auto code = std::string_view (vertex).substr (0, vertex.find ("#if 0"));
+	    if (passes.size () == 1 && passes.front ().get () == &m_pass && image.effects.empty ()
+		&& !image.model->fullscreen && !image.model->passthrough && !image.model->puppet
+		&& image.colorBlendMode->value->getInt () == 0
+		&& code.find ("g_ModelViewProjectionMatrix") != std::string_view::npos
+		&& code.find ("= gl_Position;") != std::string_view::npos) {
+		m_authoredModelClip = true;
+		std::tie (vertex, fragment) = Shaders::GLSLContext::get ().toGlsl (m_shader->vertex (), m_shader->fragment (), true);
+	    }
+	}
 	if (vertex.empty () && fragment.empty ()) {
 	    throw Shaders::ShaderTranslationError ("Cannot translate shader: " + shaderName);
 	}

@@ -532,7 +532,6 @@ void adaptLegacyReflectionProjection (std::string& source) {
     if (source.find ("v_ScreenPos") == std::string::npos) return;
     const size_t headerEnd = source.find ('\n', source.find ("#version"));
     if (headerEnd == std::string::npos) return;
-    if (source.find ("mul(") == std::string::npos || source.find ("lwe_ModelRows") != std::string::npos) return;
     const std::string code = maskShaderComments (source);
     static const std::regex projection (
 	R"(\bvec2\s+([A-Za-z_]\w*)\s*=\s*\(\s*v_ScreenPos\s*\.\s*xy\s*/\s*v_ScreenPos\s*\.\s*z\s*\)\s*\*\s*0\.5\s*\+\s*0\.5\s*;)"

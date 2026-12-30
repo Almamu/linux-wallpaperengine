@@ -979,6 +979,7 @@ void CScene::renderLegacyReflection (const glm::vec3& clearColor) {
 	    || std::ranges::find (renderSettings.debug.skipObjects, id) != renderSettings.debug.skipObjects.end ()) continue;
 	if (auto* model = dynamic_cast<Objects::CModel*> (object)) model->renderReflection (view, eye);
 	else if (auto* particle = dynamic_cast<Objects::CParticle*> (object)) particle->renderReflection (view, eye);
+	else if (auto* image = dynamic_cast<Objects::CImage*> (object)) image->render ();
     }
 }
 

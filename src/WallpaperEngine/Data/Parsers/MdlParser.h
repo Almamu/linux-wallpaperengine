@@ -20,5 +20,9 @@ class MdlParser {
 public:
     static MdlMesh load (const Project& project, const std::string& filename);
     static MdlMesh parse (const std::vector<char>& data, const std::string& filename);
+
+    /** Material paths after skin zero, indexed by skin - 1 and then submesh. */
+    using AlternateSkins = std::vector<std::vector<std::string>>;
+    static MdlMesh parse (const std::vector<char>& data, const std::string& filename, AlternateSkins* skins);
 };
 } // namespace WallpaperEngine::Data::Parsers

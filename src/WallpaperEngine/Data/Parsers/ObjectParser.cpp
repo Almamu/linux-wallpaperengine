@@ -18,6 +18,7 @@
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Maths.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -298,6 +299,7 @@ struct ObjectParser::ModelCacheScope::Cache {
     struct Model {
 	MdlMesh mesh;
 	MdlAnimationData animationData;
+	MdlParser::AlternateSkins skins;
     };
     std::unordered_map<std::string, Model> models;
 };
@@ -310,7 +312,8 @@ ObjectParser::ModelCacheScope::Cache::Model parseModelFile (const Project& proje
     // the two load() helpers each reopened it and copied it byte by byte.
     const auto contents = project.assetLocator->readString (model);
     const std::vector<char> data (contents.begin (), contents.end ());
-    ObjectParser::ModelCacheScope::Cache::Model result { .mesh = MdlParser::parse (data, model) };
+    ObjectParser::ModelCacheScope::Cache::Model result {};
+    result.mesh = MdlParser::parse (data, model, &result.skins);
     try {
 	result.animationData = MdlAnimationParser::parse (data, model);
     } catch (const std::exception& e) {
@@ -342,7 +345,14 @@ ObjectParser::ModelCacheScope::~ModelCacheScope () { tModelCache = m_previous; }
 ObjectUniquePtr
 ObjectParser::parseModel3D (const JSON& it, const Project& project, ObjectData base, const std::string& model) {
     try {
-	auto [mesh, animationData] = loadModel (project, model);
+	auto [mesh, animationData, skins] = loadModel (project, model);
+	const int skin = std::clamp (it.optional ("skin", 0), 0, static_cast<int> (skins.size ()));
+	if (skin > 0) {
+	    auto& paths = skins[skin - 1];
+	    for (size_t i = 0; i < mesh.submeshes.size (); ++i) {
+		mesh.submeshes[i].materialPath = std::move (paths[i]);
+	    }
+	}
 	std::vector<MaterialUniquePtr> materials;
 
 	for (const auto& submesh : mesh.submeshes) {

@@ -1132,6 +1132,8 @@ scriptable_object_animation_command (JSContext* ctx, JSValueConst this_val, int 
     }
     if (auto* particle = container != nullptr
 	    ? dynamic_cast<WallpaperEngine::Render::Objects::CParticle*> (&container->object) : nullptr) {
+	if (magic != AnimationCommand_IsPlaying && container->adapter.getEngine ().isInUpdate ())
+	    particle->prepareAutomaticStep ();
 	switch (magic) {
 	    case AnimationCommand_Play: particle->play (); break;
 	    case AnimationCommand_Pause: particle->pause (); break;

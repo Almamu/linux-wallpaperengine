@@ -228,6 +228,10 @@ MdlMesh MdlParser::load (const Project& project, const std::string& filename) {
 }
 
 MdlMesh MdlParser::parse (const std::vector<char>& data, const std::string& filename) {
+    return parse (data, filename, nullptr);
+}
+
+MdlMesh MdlParser::parse (const std::vector<char>& data, const std::string& filename, AlternateSkins* skins) {
     constexpr size_t markerSize = 9; // "MDLV00XX\0"
     if (data.size () < markerSize || std::memcmp (data.data (), "MDLV00", 6) != 0) {
 	sLog.exception ("Not an MDLV model file: ", filename);
@@ -258,13 +262,13 @@ MdlMesh MdlParser::parse (const std::vector<char>& data, const std::string& file
 	sLog.exception ("Unsupported MDLV submesh count ", submeshCount, " in ", filename);
     }
 
+    if (skins) skins->assign (materialCount - 1, {});
     MdlMesh mesh {.version = version};
 
     for (uint32_t submeshIndex = 0; submeshIndex < submeshCount; submeshIndex++) {
 	MdlSubmesh submesh {};
 
-	// a submesh lists materialCount paths back to back; the first one draws it and the
-	// rest are auxiliary (channelmaps and the like), but all of them have to be stepped over
+	// Each submesh lists its skins in the same order. Keep the default in the mesh.
 	for (uint32_t material = 0; material < materialCount; material++) {
 	    // Retain the existing control-byte padding tolerance for material paths.
 	    while (offset < data.size () && static_cast<unsigned char> (data[offset]) <= ' ') {
@@ -278,6 +282,8 @@ MdlMesh MdlParser::parse (const std::vector<char>& data, const std::string& file
 
 	    if (material == 0) {
 		submesh.materialPath = std::string (data.data () + offset, materialEnd - offset);
+	    } else if (skins) {
+		(*skins)[material - 1].emplace_back (data.data () + offset, materialEnd - offset);
 	    }
 
 	    offset = materialEnd + 1;
