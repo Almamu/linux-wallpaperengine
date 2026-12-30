@@ -1249,7 +1249,8 @@ ParticleInitializerUniquePtr ObjectParser::parseParticleInitializer (const JSON&
 	);
     } else if (name == "velocityrandom") {
 	return std::make_unique<VelocityRandomInitializer> (
-	    it.user ("min", properties, glm::vec3 (0.0f)), it.user ("max", properties, glm::vec3 (0.0f))
+	    it.contains ("min") ? it.user ("min", properties, glm::vec3 (0.0f)) : nullptr,
+	    it.contains ("max") ? it.user ("max", properties, glm::vec3 (0.0f)) : nullptr
 	);
     } else if (name == "inheritcontrolpointvelocity") {
 	return std::make_unique<InheritControlPointVelocityInitializer> (

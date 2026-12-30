@@ -1166,13 +1166,22 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const ResolvedTr
     const bool virtualPuppet = stepRope && !ropeAdmitted && !scene.camera.projection.isPerspective
         && m_image.perspective->value->getBool () && !m_image.model->fullscreen;
     const bool localPuppet = virtualPuppet || planarPuppet;
-    if (planarPuppet) {
-        const glm::vec2 canvasSize (getScene ().getWidth (), getScene ().getHeight ());
-        // Combine the eye and layer translation before projection, as for canvas particles.
-        const auto& camera = getScene ().getCamera ();
-        const auto view = glm::translate (camera.getLookAt (), glm::vec3 (parallax, transform->origin.z));
-        const auto screen = camera.getProjection () * view;
-        m_modelViewProjectionScreen[3] = projectEffectOrigin (screen, canvasSize, transform->origin);
+    const bool centeredVirtualPuppet = virtualPuppet && m_puppetLightingBones.empty ()
+        && !m_image.parent && m_image.alignment == "center"
+        && glm::mat3 (m_sceneModelMatrix) == glm::mat3 (1.0f);
+    if (planarPuppet || centeredVirtualPuppet) {
+        // Use authored scale and origin. Recovering them from rounded layer edges shifts mesh vertices.
+        if (planarPuppet) {
+            const glm::vec2 canvasSize (getScene ().getWidth (), getScene ().getHeight ());
+            const auto& camera = getScene ().getCamera ();
+            const auto view = glm::translate (camera.getLookAt (), glm::vec3 (parallax, transform->origin.z));
+            const auto screen = camera.getProjection () * view;
+            m_modelViewProjectionScreen[3] = projectEffectOrigin (screen, canvasSize, transform->origin);
+        } else {
+            // Project the parallax and canvas offset together before translating by the layer origin.
+            const auto canvas = m_sceneViewProjectionMatrix * compositionCanvasTransform (getScene (), parallax);
+            m_modelViewProjectionScreen[3] = glm::translate (canvas, transform->origin)[3];
+        }
         m_modelViewProjectionScreen = glm::scale (m_modelViewProjectionScreen, glm::vec3 (glm::vec2 (transform->scale), 1.0f));
         m_modelViewProjectionScreenInverse = glm::inverse (m_modelViewProjectionScreen);
     } else if (virtualPuppet) {
@@ -3485,7 +3494,10 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     // diagonal there too, or filtering a padded texture can change a texel.
     const bool scrollCopy = sceneQuad && !m_finalPassRouting->samplesSourceTexture
         && m_finalPassRouting->pass->getPass ().shader == "effects/scroll";
-    const bool copyQuad = composition || scrollCopy;
+    // The virtual puppet's initial texture copy uses the same UV diagonal as its effects.
+    const bool virtualPuppetCopy = m_hasPuppetMesh && !getScene ().getScene ().camera.projection.isPerspective
+        && m_image.perspective->value->getBool () && !m_image.model->fullscreen;
+    const bool copyQuad = composition || scrollCopy || virtualPuppetCopy;
     const auto& copyPositions = localWater ? effectSpacePosition : copySpacePosition;
     uploadIfChanged (m_copySpacePosition, copyQuad ? sceneQuadTriangles (copyPositions) : copyPositions,
         m_cachedCopySpacePosition);

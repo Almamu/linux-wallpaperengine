@@ -2854,15 +2854,19 @@ InitializerFunc CParticle::createLifetimeRandomInitializer (const LifetimeRandom
 }
 
 InitializerFunc CParticle::createVelocityRandomInitializer (const VelocityRandomInitializer& init) {
-    DynamicValue* minValue = init.min->value.get ();
-    DynamicValue* maxValue = init.max->value.get ();
+    DynamicValue* minValue = init.min ? init.min->value.get () : nullptr;
+    DynamicValue* maxValue = init.max ? init.max->value.get () : nullptr;
     DynamicValue* speedOverride = getInstanceOverride ().speed->value.get ();
 
-    return [this, minValue, maxValue, speedOverride] (ParticleInstance& p) {
+    // Missing velocity bounds in a 2D scene span the XY plane. Explicit zero stays stationary.
+    const glm::vec3 extent = getScene ().getScene ().camera.projection.isPerspective
+        ? glm::vec3 (0.0f) : glm::vec3 (32.0f, 32.0f, 0.0f);
+    return [this, minValue, maxValue, speedOverride, extent] (ParticleInstance& p) {
 	const float speedMultiplier = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
 	// The instance speed scales the authored range before sampling.
 	glm::vec3 vel = WallpaperEngine::Maths::randomVec3 (
-	    m_rng, minValue->getVec3 () * speedMultiplier, maxValue->getVec3 () * speedMultiplier
+	    m_rng, (minValue ? minValue->getVec3 () : -extent) * speedMultiplier,
+            (maxValue ? maxValue->getVec3 () : extent) * speedMultiplier
 	);
 	vel.y = -vel.y;
 	p.velocity += birthVelocity (vel);
@@ -5023,7 +5027,9 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
 	    continue;
 	}
 
-	const glm::vec3 renderRotation = convertParticleRotationForRender (p.rotation, perspectiveBillboard || !is3D);
+	// Virtual perspective on a 2D canvas already reflects Y in the sprite basis.
+	const glm::vec3 renderRotation = !is3D && (m_particle.flags & 4) != 0
+	    ? p.rotation : convertParticleRotationForRender (p.rotation, perspectiveBillboard || !is3D);
 
 	// Skip particles with invalid values
 	if (!std::isfinite (p.position.x) || !std::isfinite (p.position.y) || !std::isfinite (p.position.z)
