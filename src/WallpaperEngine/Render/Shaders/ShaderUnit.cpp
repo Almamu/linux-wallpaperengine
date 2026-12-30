@@ -322,6 +322,19 @@ void ShaderUnit::preprocess () {
             m_preprocessed.erase (scale, octave.size ());
         }
     }
+    // The VHS octave folds the grain frequency into its own two scales.
+    if (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/filmgrain"
+        && shaderSourceHash (m_content) == 0x2b623f077fac99f2ULL) {
+        constexpr std::string_view frequency = " * 0.52";
+        constexpr std::string_view vhs = "v_TexCoordVHSNoise.zw = v_TexCoordNoise.zw * vec2(0.001, 0.2);";
+        const auto scale = m_preprocessed.find (frequency);
+        const auto noise = m_preprocessed.find (vhs);
+        if (scale < noise && noise != std::string::npos) {
+            m_preprocessed.replace (noise, vhs.size (),
+                "v_TexCoordVHSNoise.zw = v_TexCoordNoise.zw * (0.52 * vec2(0.001, 0.2));\n\tv_TexCoordNoise.zw *= 0.52;");
+            m_preprocessed.erase (scale, frequency.size ());
+        }
+    }
     if (this->m_type == GLSLContext::UnitType_Vertex && this->m_file == "generic"
 	&& shaderSourceHash (this->m_content) == 0x79208032c2685935ULL) {
 	// The stock vertex shader projects with four row dot products (DP4).
@@ -2788,9 +2801,17 @@ const std::string& ShaderUnit::compile () {
              || (m_file == "effects/shake" && shaderSourceHash (m_content) == 0xfdc74314feb0998bULL)
              || (m_file == "effects/foliagesway" && shaderSourceHash (m_content) == 0xa0e0edfad609d44bULL
                  && m_link && shaderSourceHash (m_link->m_content) == 0xafbe314004e39aeaULL)
+             || (m_file == "cloudsbg" && shaderSourceHash (m_content) == 0xdc842ecaa0bef717ULL
+                 && m_link && shaderSourceHash (m_link->m_content) == 0xaed51a5611dd182aULL)
+             || (m_file == "neonsun" && shaderSourceHash (m_content) == 0x001e78ae1b617e42ULL
+                 && m_link && shaderSourceHash (m_link->m_content) == 0x8e12257df51e3348ULL)
+             || (m_file == "neongrid" && shaderSourceHash (m_content) == 0x622ee96e00297296ULL
+                 && m_link && shaderSourceHash (m_link->m_content) == 0x9f411550f62b8e5cULL)
              || (m_file == "effects/filmgrain" && m_link
                  && ((shaderSourceHash (m_content) == 0x3e45cc08b8c4cd88ULL
                          && shaderSourceHash (m_link->m_content) == 0x941ca21320f58181ULL)
+                     || (shaderSourceHash (m_content) == 0x56fd34ebb05eeb8cULL
+                         && shaderSourceHash (m_link->m_content) == 0x2b623f077fac99f2ULL)
                      || (shaderSourceHash (m_content) == 0x86eb8b823fa2766fULL
                          && shaderSourceHash (m_link->m_content) == 0x426f3d9dcbce2666ULL)))
              || (m_file == "effects/glitter_prepare" && shaderSourceHash (m_content) == 0xa006ce8fbf6f36bbULL)

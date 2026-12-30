@@ -2882,13 +2882,16 @@ void CImage::updateFinalPassVisibility (const bool force) {
     const glm::mat4* projection;
     const glm::mat4* inverseProjection;
     const auto& model = *this->getImage ().model;
-    // A composition's scene-space quad uses the same UV diagonal as its input copy.
-    if (model.passthrough && (model.fullscreen || isCompositionLayer ())) {
+    // Fullscreen framebuffer inputs use the same clip-space diagonal as effect targets.
+    const auto& textures = pass->getPass ().textures;
+    const bool fullscreenTargetQuad = model.fullscreen && (model.passthrough
+        || (route.samplesSourceTexture && textures.contains (0) && textures.at (0) == "_rt_FullFrameBuffer"));
+    if (fullscreenTargetQuad || (model.passthrough && isCompositionLayer ())) {
 	ensureTargetQuad ();
 	pass->setTexCoord (m_texcoordTarget);
     }
     if (model.fullscreen && (model.passthrough || route.samplesSourceTexture)) {
-	pass->setPosition (model.passthrough ? m_targetSpacePosition : this->getPassSpacePosition ());
+	pass->setPosition (fullscreenTargetQuad ? m_targetSpacePosition : this->getPassSpacePosition ());
 	projection = &this->m_modelViewProjectionPass;
 	inverseProjection = &this->m_modelViewProjectionPassInverse;
     } else {

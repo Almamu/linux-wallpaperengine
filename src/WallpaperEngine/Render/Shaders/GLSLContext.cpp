@@ -449,6 +449,53 @@ void replaceShader5Block (std::string& source, size_t start, size_t size, const 
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// This model already flips clip Y. A second flip in the world-space
+// derivatives reverses its lighting normal. D3D uses coarse derivatives.
+void preserveGridLighting (std::string& source) {
+    constexpr std::string_view derivatives = "vec3 dx = dFdx(v_Position);\n    vec3 dy = dFdy(-v_Position);";
+    const auto at = source.find (derivatives);
+    if (at == std::string::npos) return;
+    source.replace (at, derivatives.size (), R"(
+#ifdef GL_ARB_derivative_control
+    vec3 dx = dFdxCoarse(v_Position);
+    vec3 dy = dFdyCoarse(v_Position);
+#else
+    vec3 dx = dFdx(v_Position);
+    vec3 dy = dFdy(v_Position);
+#endif
+)");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_derivative_control\n#extension GL_ARB_derivative_control : enable\n#endif\n");
+    // D3D reduces the dot products in component order, including the
+    // ZXY swizzle for the far light. Prevent reassociation across terms.
+    const auto light = source.find ("vec3 n = normalize(cross(dy, dx));");
+    const auto grid = source.find ("vec2 grid = ", light);
+    const auto weights = source.find ("vec2 gridBlend = smoothstep(", grid);
+    const auto fade = source.find ("float alphaDistanceFade", weights);
+    const auto far = source.find ("float shadingFar = dot(lightDir, n);", fade);
+    const auto output = source.find ("out_FragColor = ", far);
+    if (output == std::string::npos) return;
+    replaceShader5Block (source, light, output - light, R"(
+    precise vec3 c = fma(dy.yzx, dx.zxy, -dx.yzx * dy.zxy);
+    precise vec3 l = vec3(0.0, -0.15, -2.0) - v_Position;
+    precise vec3 n = c * inversesqrt(fma(c.z, c.z, fma(c.y, c.y, c.x * c.x)));
+    precise vec3 lightDir = l * inversesqrt(fma(l.z, l.z, fma(l.y, l.y, l.x * l.x)));
+    )" + source.substr (grid, weights - grid) + R"(
+    precise vec2 u = clamp((grid - v_Vars.yz) * (vec2(1.0) / (vec2(0.5) - v_Vars.yz)), 0.0, 1.0);
+    precise vec2 edge = 3.0 - 2.0 * u;
+    precise vec2 inner = 3.0 - 2.0 * grid;
+    precise float outerSum = fma(u.y * u.y, edge.y, (u.x * u.x) * edge.x);
+    precise float innerSum = fma(grid.y * grid.y, inner.y, (grid.x * grid.x) * inner.x);
+    precise float gridAlpha = fma(innerSum, clamp(0.3 - v_TexCoord.y, 0.0, 1.0), outerSum);
+    )" + source.substr (fade, far - fade) + R"(
+    precise float shadingFar = fma(n.y, lightDir.y, fma(n.x, lightDir.x, n.z * lightDir.z));
+    precise vec3 shadingColor = fma(colorNear * clamp(shadingNear, 0.0, 1.0),
+        vec3(1.0 - colorDistanceBlend), colorFar * clamp(shadingFar, 0.0, 1.0));
+    precise vec3 colorGrid = fma(shadingColor, vec3(g_ShadingAmount), g_ColorGridBackground);
+    precise vec3 line = fma(colorFar - colorNear, vec3(colorDistanceBlend), colorNear);
+    precise vec3 resultColor = fma(line - colorGrid, vec3(gridAlpha * alphaDistanceFade), colorGrid);
+)");
+}
+
 // Keep the pulse envelope rounded before color blending, and accumulate
 // the time and sampled phase with the two fused operations in the effect.
 void preservePulsePhase (std::string& source) {
@@ -1686,9 +1733,23 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         if (lensFlare) {
             preserveFlareArithmetic (driverFragment);
         }
+        if (fragment.find ("// Legacy arithmetic cloudsbg\n") != std::string::npos) {
+            // The native horizon scale fuses the vertical bend with its base value.
+            constexpr std::string_view bend = "1.5 - (horizonBend * 0.300000011920928955078125)";
+            if (const auto at = driverFragment.find (bend); at != std::string::npos)
+                driverFragment.replace (at, bend.size (), "dot(vec2(1.5, -horizonBend), vec2(1.0, 0.3))");
+        }
         auto driverVertex = vertexCompiler.compile ();
         if (worley) preserveWorleyProjection (driverVertex);
         if (worleyGain) preserveWorleyGain (driverFragment);
+        if (fragment.find ("// Legacy arithmetic neongrid\n") != std::string::npos) {
+            // Keep the scroll fused with the grid position. A rounded 1/50
+            // step changes depth and moves the projected grid between pixels.
+            constexpr std::string_view scroll = "localPos.z -= (speedFrac * 2.0);";
+            if (const auto at = driverVertex.find (scroll); at != std::string::npos)
+                replaceShader5Block (driverVertex, at, scroll.size (),
+                    "    localPos.z = fma(-fract(speed), 0.04, localPos.z);\n");
+        }
         if (vertex.find ("// Legacy arithmetic dna\n") != std::string::npos) {
             preserveHelixProjection (driverVertex);
         }
@@ -1723,6 +1784,20 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         }
         if (vertex.find ("// Processed shader genericparticle\n") != std::string::npos) {
             preserveTrailArithmetic (driverVertex, driverFragment);
+        }
+        if (fragment.find ("// Legacy arithmetic neonsun\n") != std::string::npos) {
+            // Stock folds the halo edges into scale and bias before evaluating smoothstep.
+            const auto at = driverFragment.find ("float glowAlpha = pow(smoothstep(");
+            const auto end = driverFragment.find (';', at);
+            if (end != std::string::npos)
+                replaceShader5Block (driverFragment, at, end - at + 1, R"(
+    const float scale = 1.0 / (0.045 - 0.08);
+    precise float radius = fma(sunRadius, scale, -0.08 * scale);
+    float glowAlpha = pow(smoothstep(0.0, 1.0, radius), 2.0);
+)");
+        }
+        if (fragment.find ("// Legacy arithmetic neongrid\n") != std::string::npos) {
+            preserveGridLighting (driverFragment);
         }
         if (fragment.find ("// Legacy arithmetic effects/filmgrain\n") != std::string::npos) {
             preserveFilmGrain (driverFragment);
