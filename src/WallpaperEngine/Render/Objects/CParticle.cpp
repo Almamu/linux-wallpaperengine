@@ -5135,11 +5135,11 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
             m_mvpMatrix = glm::translate (m_mvpMatrix, anchor);
             m_mvpMatrixInverse = glm::inverse (m_mvpMatrix);
         }
-        // A 3D trail's velocity cross product already reverses the quad in the
-        // reflected particle basis. The planar view adds its own reflection.
-        const bool perspectiveTrail = draw.trail && draw.pass->getPass ().shader == "genericparticle";
-        const bool reflectedWinding = !reflection && (is3D ? getScene ().getCamera ().isYFlipped () != perspectiveTrail
-            : !draw.trail || draw.pass->getPass ().shader == "genericparticle");
+        // Reversing the trail's local right restores native texture U. The
+        // mirrored view and unflipped planar target cancel in the other pass.
+        const bool reflectedWinding = reflection ? draw.trail && draw.pass->getPass ().shader == "genericparticle"
+            : is3D ? getScene ().getCamera ().isYFlipped ()
+            : !draw.trail || draw.pass->getPass ().shader == "genericparticle";
         if (reflectedWinding) glFrontFace (GL_CW);
         draw.pass->render ();
         if (reflectedWinding) glFrontFace (GL_CCW);

@@ -1307,7 +1307,7 @@ void preserveDepthProjection (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
-// Reflected 2D trails retain the original cross product's multiply-add order.
+// Reflected particle trails retain the original cross product's multiply-add order.
 // Refraction also uses the normalized right axis directly and offsets the
 // projected half-coordinate before adding the texture center.
 void preserveTrailArithmetic (std::string& vertex, std::string& fragment) {

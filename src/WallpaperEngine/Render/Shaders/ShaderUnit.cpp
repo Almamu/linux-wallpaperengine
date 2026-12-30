@@ -273,7 +273,7 @@ void ShaderUnit::preprocess () {
                 "dot(rows[2], corner), dot(rows[3], corner));");
     }
     if (perspectiveModel) projectModelVertices (m_preprocessed);
-    if (orthoParticle) {
+    if (projectedParticle) {
 	// The geometry shader uses the same row dot products for its local eye.
 	constexpr std::string_view eye = "mul(vec4(g_EyePosition, 1.0), g_ModelMatrixInverse).xyz";
 	if (const auto pos = m_preprocessed.find (eye); pos != std::string::npos)
@@ -281,11 +281,13 @@ void ShaderUnit::preprocess () {
 		"vec3(dot(transpose(g_ModelMatrixInverse)[0], vec4(g_EyePosition, 1.0)), "
 		"dot(transpose(g_ModelMatrixInverse)[1], vec4(g_EyePosition, 1.0)), "
 		"dot(transpose(g_ModelMatrixInverse)[2], vec4(g_EyePosition, 1.0)))");
-	// Reflecting both eye and velocity into the 2D simulation basis reverses
+	// Reflecting both eye and velocity into the particle simulation basis reverses
 	// their cross product. Restore the native trail's texture U direction.
 	constexpr std::string_view right = "right = cross(eyeDirection, localVelocity);";
 	if (const auto pos = m_preprocessed.find (right); pos != std::string::npos)
 	    m_preprocessed.replace (pos, right.size (), "right = cross(localVelocity, eyeDirection);");
+    }
+    if (orthoParticle) {
 	// Orthographic particles mirror the projected basis. Undo the two off-diagonal
 	// sign changes before the fragment stage applies its screen-space Y flip.
 	constexpr std::string_view refract = "v_ScreenTangents *= g_RefractAmount;";

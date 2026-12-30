@@ -2273,7 +2273,7 @@ TEST_CASE ("water wave projection retains native dot products only for the built
     }
 }
 
-TEST_CASE ("plain sprite trails preserve the reflected tangent cross product", "[shader][particle][trail-axis]") {
+TEST_CASE ("perspective and orthographic sprite trails preserve the native texture direction", "[shader][particle][trail-axis]") {
     const std::string source = R"(
 attribute vec3 a_Position;
 uniform vec3 g_EyePosition;
@@ -2291,9 +2291,10 @@ void main() {
     const ShaderConstantMap constants;
     const TextureMap textures;
     const ComboMap overrides;
-    for (int ortho : { 0, 1, 0 }) {
+    for (int ortho : { 0, 1, -1, 0 }) {
         CAPTURE (ortho);
-        const ComboMap combos { { "SCENE_ORTHO", ortho } };
+        ComboMap combos;
+        if (ortho >= 0) combos.emplace ("SCENE_ORTHO", ortho);
         ShaderUnit vertex (GLSLContext::UnitType_Vertex, "genericparticle", source, *assets,
             constants, textures, textures, combos, overrides);
         ShaderUnit fragment (GLSLContext::UnitType_Fragment, "genericparticle",
@@ -2303,7 +2304,7 @@ void main() {
         const auto translated = GLSLContext::get ().toGlsl (vertex.compile (), fragment.compile ());
         REQUIRE_FALSE (translated.first.empty ());
         const auto active = translated.first.substr (0, translated.first.find ("#if 0"));
-        CHECK ((active.find ("-fma(eyeDirection.yzx, localVelocity.zxy, -product)") != std::string::npos) == (ortho != 0));
+        CHECK ((active.find ("-fma(eyeDirection.yzx, localVelocity.zxy, -product)") != std::string::npos) == (ortho >= 0));
         CHECK (translated.second.find ("screenRefractionOffset") == std::string::npos);
     }
 }
