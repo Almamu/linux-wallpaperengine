@@ -26,7 +26,10 @@ glm::mat4 boneProduct (const glm::mat4& left, const glm::mat4& right) {
     glm::mat4 result;
     for (int column = 0; column < 4; ++column) {
         const glm::vec4 v = right[column];
-        result[column] = ((left[3] * v.w + left[2] * v.z) + left[1] * v.y) + left[0] * v.x;
+        // The affine 3x4 palette has an implicit last row. An inverted bind
+        // matrix can carry a rounded W that would scale the bone translation.
+        const glm::vec4 translation = column == 3 ? left[3] : glm::vec4 (0.0f);
+        result[column] = ((translation + left[2] * v.z) + left[1] * v.y) + left[0] * v.x;
     }
     return result;
 }

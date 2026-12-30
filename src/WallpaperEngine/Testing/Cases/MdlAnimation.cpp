@@ -576,6 +576,11 @@ TEST_CASE ("MDL joint and skin transforms retain small offsets after translation
     const auto pose = MdlAnimationEvaluator::evaluate (data, layers);
     CHECK (pose.worldBones[1][3].x == basis[0].x * offset.x);
     CHECK (pose.skinBones[0][3].x == basis[0].x * offset.x);
+
+    // Inverting a nontrivial affine bind matrix can leave W one step below one.
+    data.bones[0].inverseBindWorld[3].w = 0x1.fffffep-1f;
+    const auto rounded = MdlAnimationEvaluator::evaluate (data, layers);
+    CHECK (rounded.skinBones[0] == pose.skinBones[0]);
 }
 
 TEST_CASE ("MDL match-loop closure uses native quaternion interpolation", "[mdl][animation]") {

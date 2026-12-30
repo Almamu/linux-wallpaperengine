@@ -2470,6 +2470,34 @@ void main() {
     CHECK (fragment.find ("nextValue(", call + 1) == std::string::npos);
 }
 
+TEST_CASE ("Perspective skinning transforms positions and normals with row dots", "[shader][model-clip]") {
+    const std::string vertex = R"(
+uniform mat4x3 g_Bones[2];
+uniform mat4 g_ModelMatrix;
+uniform mat3 g_NormalModelMatrix;
+attribute vec3 a_Position;
+attribute vec3 a_Normal;
+void main() {
+    vec3 localPos = a_Position;
+    vec3 localNormal = a_Normal;
+    localPos = mul(vec4(localPos, 1.0), g_Bones[0] * 0.6 + g_Bones[1] * 0.4);
+    localNormal = mul(localNormal, CAST3X3(g_Bones[0]));
+    localPos += normalize(mul(localNormal, g_NormalModelMatrix));
+    gl_Position = mul(vec4(localPos, 1.0), g_ModelMatrix);
+}
+)";
+    const auto fragment = "void main() { gl_FragColor = vec4(1.0); }";
+    const auto [vs, fs] = compileLinked (vertex, fragment,
+        {{WallpaperEngine::Render::Shaders::AuthoredModelClip, 1}, {"SCENE_ORTHO", 0}, {"SKINNING", 1}});
+    CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("lwe_SkinRows(vec4(localPos, 1.0), g_Bones[0]"));
+    CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("lwe_MulBasis(vec3(localNormal), CAST3X3(g_Bones[0]))"));
+    CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("lwe_MulBasis(vec3(localNormal), g_NormalModelMatrix)"));
+    REQUIRE_FALSE (GLSLContext::get ().toGlsl (vs, fs, true).first.empty ());
+    const auto unskinned = compileLinked (vertex, fragment,
+        {{WallpaperEngine::Render::Shaders::AuthoredModelClip, 1}, {"SCENE_ORTHO", 0}, {"SKINNING", 0}});
+    CHECK (unskinned.first.find ("lwe_SkinRows") == std::string::npos);
+}
+
 TEST_CASE ("perspective models project homogeneous positions with row dots", "[shader][model-clip]") {
     const std::string vertex = R"(
 uniform mat4 g_ModelMatrix;

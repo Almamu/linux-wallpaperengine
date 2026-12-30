@@ -844,7 +844,13 @@ void CModel::setupShadowProgram (const int leavesUVMode) {
 		   << foliageShadowUniforms[index].first << ";\n";
 	}
     }
-    vertex << "uniform mat4 u_LightViewProjection;\n"
+    // Match the row dots in the visible model pass, including the order
+    // before shadow rasterization snaps an edge to the subpixel grid.
+    vertex << "vec4 projectRows(mat4 m, vec4 p) {\n"
+	      "    mat4 rows = transpose(m);\n"
+	      "    return vec4(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p), dot(rows[3], p));\n"
+	      "}\n"
+	      "uniform mat4 u_LightViewProjection;\n"
 	      "uniform mat4 u_Model;\n"
 	      "void main() {\n"
 	      "    v_TexCoord = a_TexCoord;\n"
@@ -854,9 +860,11 @@ void CModel::setupShadowProgram (const int leavesUVMode) {
 		  "        + u_Bones[a_BlendIndices.y] * a_BlendWeights.y\n"
 		  "        + u_Bones[a_BlendIndices.z] * a_BlendWeights.z\n"
 		  "        + u_Bones[a_BlendIndices.w] * a_BlendWeights.w;\n"
-		  "    localPosition = skin * vec4(localPosition, 1.0);\n";
+		  "    mat3x4 rows = transpose(skin);\n"
+		  "    vec4 p = vec4(localPosition, 1.0);\n"
+		  "    localPosition = vec3(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p));\n";
     }
-    vertex << "    vec4 worldPosition = u_Model * vec4(localPosition, 1.0);\n";
+    vertex << "    vec4 worldPosition = projectRows(u_Model, vec4(localPosition, 1.0));\n";
     if (leavesUVMode >= 0) {
 	// The stock caster deforms world space after skinning, retaining the
 	// original local position for the height/radius weights.
@@ -864,7 +872,7 @@ void CModel::setupShadowProgram (const int leavesUVMode) {
 		  "        g_Direction, g_Time, g_SpeedLeaves, g_SpeedBase, g_StrengthLeaves, g_StrengthBase,\n"
 		  "        g_Phase, g_FoliageScale, g_CutOff, g_TreeHeight, g_TreeRadius, g_FoliageUVBounds);\n";
     }
-    vertex << "    gl_Position = u_LightViewProjection * worldPosition;\n}\n";
+    vertex << "    gl_Position = projectRows(u_LightViewProjection, worldPosition);\n}\n";
 
     static const std::string fragment = "#version 330 core\n"
 	"uniform bool u_AlphaToCoverage;\n"

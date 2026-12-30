@@ -90,7 +90,7 @@ using namespace WallpaperEngine::Data::Builders;
 using namespace WallpaperEngine::Render::Shaders;
 
 namespace {
-void projectModelVertices (std::string& source);
+void projectModelVertices (std::string& source, bool skinning);
 
 std::string spliceShaderLines (std::string source) {
     // Authored shaders use HLSL-style continuations, including outside macros.
@@ -272,7 +272,10 @@ void ShaderUnit::preprocess () {
                 "gl_Position = vec4(dot(rows[0], corner), dot(rows[1], corner), "
                 "dot(rows[2], corner), dot(rows[3], corner));");
     }
-    if (perspectiveModel) projectModelVertices (m_preprocessed);
+    if (perspectiveModel) {
+        const auto skinning = m_combos.find ("SKINNING");
+        projectModelVertices (m_preprocessed, skinning != m_combos.end () && skinning->second != 0);
+    }
     if (projectedParticle) {
 	// The geometry shader uses the same row dot products for its local eye.
 	constexpr std::string_view eye = "mul(vec4(g_EyePosition, 1.0), g_ModelMatrixInverse).xyz";
@@ -618,7 +621,7 @@ void normalizeAudioSampleConditions (std::string& source) {
 
 // DXBC projects perspective model vertices with four row dot products. A
 // column sum can move a sample across the edge of a triangle or a texel.
-void projectModelVertices (std::string& source) {
+void projectModelVertices (std::string& source, bool skinning) {
     if (source.find ("mul(") == std::string::npos || source.find ("lwe_ModelRows") != std::string::npos) return;
     const std::string code = maskShaderComments (source);
     static const std::regex projection (
@@ -633,6 +636,20 @@ void projectModelVertices (std::string& source) {
         positions[it->position ()] = "lwe_ModelRows";
     }
     if (positions.empty ()) return;
+
+    // Match the shadow caster's row dots for the blended 3x4 bone matrix.
+    constexpr std::string_view point = "mul(vec4(localPos, 1.0), g_Bones[";
+    const bool skin = skinning && code.find ("mat4x3 g_Bones[") != std::string::npos
+        && code.find (point) != std::string::npos;
+    if (skin) {
+        for (auto at = code.find (point); at != std::string::npos; at = code.find (point, at + point.size ()))
+            positions[at] = "lwe_SkinRows";
+        for (const std::string_view line : { "mul(localNormal, CAST3X3(g_Bones[", "mul(a_Tangent4.xyz, CAST3X3(g_Bones[",
+                                            "mul(localNormal, g_NormalModelMatrix)" }) {
+            for (auto at = code.find (line); at != std::string::npos; at = code.find (line, at + line.size ()))
+                positions[at] = "lwe_MulBasis";
+        }
+    }
 
     // Normal maps use the same convention for the three tangent-space axes.
     const bool transformBasis = code.find ("mul(a_Normal, CAST3X3(g_ModelMatrix))") != std::string::npos
@@ -652,7 +669,13 @@ void projectModelVertices (std::string& source) {
         "    return vec4(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v), dot(rows[3], v));\n"
         "}\n");
 
-    if (!transformBasis) return;
+    if (skin) source.insert (0,
+        "vec3 lwe_SkinRows(vec4 v, mat4x3 m) {\n"
+        "    mat3x4 rows = transpose(m);\n"
+        "    return vec3(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v));\n"
+        "}\n");
+
+    if (!transformBasis && !skin) return;
     source.insert (0,
         "vec3 lwe_MulBasis(vec3 v, mat3 m) {\n"
         "    mat3 rows = transpose(m);\n"
