@@ -1423,6 +1423,14 @@ TEST_CASE ("between-control-point sequences include endpoints and reflect in spa
 	UserSettingBuilder::fromValue (3.0f), UserSettingBuilder::fromValue (glm::vec2 (0.0f, 1.0f)),
 	"mirror", 0, 1, 0, 0.3f, glm::vec3 (0.0f, 1.0f, 0.0f), 0.9f
     );
+    // A diagonal exposes the rounding between scaling the unit direction
+    // by the sequence phase and restoring the control-point distance.
+    {
+	ParticleInstance particle;
+	float phase = 1.0f / 3.0f, direction = 1.0f;
+	initializeParticleBetweenControlPoints (particle, initializer, {}, { 3, 4, 0 }, phase, direction);
+	CHECK (particle.position == glm::vec3 (0x1.000002p+0f, 4.0f / 3.0f, 0.0f));
+    }
     float phase = 0.0f, direction = 1.0f;
     for (const float expectedX : { 20.0f, 70.0f, 120.0f, 70.0f, 20.0f }) {
 	ParticleInstance particle;

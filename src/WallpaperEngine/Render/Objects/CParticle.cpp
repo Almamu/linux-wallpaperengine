@@ -123,7 +123,8 @@ void WallpaperEngine::Render::Objects::initializeParticleBetweenControlPoints (
     const float weight = 1.0f - std::pow (std::abs (phase * 2.0f - 1.0f), 2.0f);
     if ((initializer.flags & 1) != 0) displacement *= weight;
     const glm::vec2 bounds = initializer.bounds->value->getVec2 ();
-    particle.position = start + segment * glm::mix (bounds.x, bounds.y, phase) + displacement;
+    // Stock rounds the scaled axis before restoring the segment length.
+    particle.position = start + (axis * glm::mix (bounds.x, bounds.y, phase)) * distance + displacement;
     if ((initializer.flags & 8) != 0) {
 	const glm::vec3 arcDirection (initializer.arcDirection.x, -initializer.arcDirection.y,
 				    initializer.arcDirection.z);
