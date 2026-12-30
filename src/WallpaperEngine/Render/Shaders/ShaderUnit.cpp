@@ -321,7 +321,7 @@ void ShaderUnit::preprocess () {
 	}
     }
     if (const auto reflectedAmbientY = this->m_combos.find ("LWE_REFLECTED_AMBIENT_Y");
-        this->m_type == GLSLContext::UnitType_Vertex && (this->m_file == "generic4" || this->m_file == "chroma4")
+        this->m_type == GLSLContext::UnitType_Vertex && usesStockAmbientBlend (this->m_file)
         && reflectedAmbientY != this->m_combos.end () && reflectedAmbientY->second == 1) {
 	// Stock projects uncentered canvas positions. Centering before the first
 	// float dot product can flip coverage at rotating silhouettes. Keep the

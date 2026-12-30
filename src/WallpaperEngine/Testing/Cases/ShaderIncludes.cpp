@@ -2371,8 +2371,12 @@ TEST_CASE ("stock model ambient blend follows the orthographic model basis", "[s
         return shader.compile ();
     };
 
-    CHECK_THAT (compile (GLSLContext::UnitType_Vertex, "generic4", inlineBlend, 1),
-        Catch::Matchers::ContainsSubstring (reflectedUp));
+    for (const auto* shader : { "generic", "generic2", "generic3", "generic4" }) {
+        CHECK_THAT (compile (GLSLContext::UnitType_Vertex, shader, inlineBlend, 1),
+            Catch::Matchers::ContainsSubstring (reflectedUp));
+        CHECK_THAT (compile (GLSLContext::UnitType_Vertex, shader, inlineBlend, 0),
+            Catch::Matchers::ContainsSubstring (blend));
+    }
     CHECK_THAT (compile (GLSLContext::UnitType_Vertex, "chroma4",
         "#include \"test_ordering.h\"\nvoid main() { gl_Position = vec4(ambient(vec3(1.0)), 1.0); }\n", 1),
         Catch::Matchers::ContainsSubstring (reflectedUp));

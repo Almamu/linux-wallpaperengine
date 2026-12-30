@@ -12,6 +12,11 @@
 namespace WallpaperEngine::Render::Shaders {
 inline constexpr char AuthoredModelClip[] = "LWE_AUTHORED_MODEL_CLIP";
 
+inline bool usesStockAmbientBlend (const std::string& shader) {
+    return shader == "generic" || shader == "generic2" || shader == "generic3" || shader == "generic4"
+	|| shader == "chroma4";
+}
+
 class GLSLContext {
 public:
     /**

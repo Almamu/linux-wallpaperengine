@@ -609,8 +609,7 @@ void CModel::setupMaterialPasses (const std::vector<const Material*>& materials)
 		&& (!camera.isOrthogonal () || cur->cullmode == CullingMode_Disable)) {
 		runtimeCombos.emplace (Render::Shaders::AuthoredModelClip, 1);
 	    }
-	    if (getScene ().getCamera ().isOrthogonal ()
-		&& (cur->shader == "generic4" || cur->shader == "chroma4")) {
+	    if (camera.isOrthogonal () && Render::Shaders::usesStockAmbientBlend (cur->shader)) {
 		runtimeCombos.emplace ("LWE_REFLECTED_AMBIENT_Y", 1);
 	    }
             if (m_morphingEnabled && supportsModelMorphShader (cur->shader)) {
