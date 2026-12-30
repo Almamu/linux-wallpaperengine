@@ -2937,3 +2937,59 @@ void main() {
         CHECK_THAT (v, Catch::Matchers::ContainsSubstring ("1.75"));
     }
 }
+
+TEST_CASE ("planar highlights preserve ordered dot products and custom normals", "[shader][arithmetic][planar-highlight]") {
+    const std::string vertex = R"(
+varying vec3 v_ScreenPos;
+varying vec3 v_HalfDir;
+void main() {
+    gl_Position = vec4(0.0, 0.0, 0.5, 1.0);
+    v_ScreenPos = gl_Position.xyw;
+    v_HalfDir = vec3(1.0, 2.0, 3.0);
+}
+)";
+    const std::string fragment = R"(
+varying vec3 v_ScreenPos;
+varying vec3 v_HalfDir;
+uniform sampler2D g_Texture0;
+void main() {
+    vec3 detail = texture(g_Texture0, v_ScreenPos.xy).xyz;
+#if CUSTOM
+    float shine = max(dot(normalize(v_HalfDir), normalize(vec3(-detail.y, 0.75, detail.z))), 0.0);
+#else
+    float shine = max(dot(normalize(v_HalfDir), normalize(vec3(-detail.y, 1.0, detail.z))), 0.0);
+#endif
+    gl_FragColor = vec4(vec3(pow(shine, 12.0)), 1.0);
+}
+)";
+    for (int custom : { 0, 1 }) {
+        const auto [v, f] = translateArithmetic (vertex, fragment, { { "CUSTOM", custom } });
+        CHECK ((f.find ("fma(lweDir.z, lweN.z, fma(lweDir.y, lweN.y, lweDir.x * lweN.x))") != std::string::npos) == !custom);
+        CHECK ((f.find ("0.75") != std::string::npos) == bool (custom));
+        CHECK_THAT (f, Catch::Matchers::ContainsSubstring ("pow(shine, 12.0)"));
+    }
+}
+
+TEST_CASE ("scaled texture scroll fuses the clock term only on the scaled lane", "[shader][arithmetic][planar-highlight]") {
+    const std::string vertex = R"(
+attribute vec4 a_Input;
+varying vec4 coords;
+uniform float g_Time;
+void main() {
+    gl_Position = vec4(0.0);
+    coords = a_Input;
+    coords.w *= 0.25;
+#if CUSTOM
+    coords.z += g_Time * 0.125;
+#else
+    coords.w += g_Time * 0.125;
+#endif
+}
+)";
+    for (int custom : { 0, 1 }) {
+        const auto [v, f] = translateArithmetic (
+            vertex, "varying vec4 coords;\nvoid main() { gl_FragColor = coords; }", { { "CUSTOM", custom } });
+        CHECK ((v.find ("fma(g_Time, 0.125, lweScaledW)") != std::string::npos) == !custom);
+        CHECK_THAT (v, Catch::Matchers::ContainsSubstring ("0.25"));
+    }
+}

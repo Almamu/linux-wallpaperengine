@@ -786,6 +786,13 @@ R"(    v_TexCoord.y *= 4.0;
 R"(    precise vec2 lweTime = vec2(g_Time) * vec2(@speed, -@rate);
     v_TexCoord.yw = fma(v_TexCoord.yw, vec2(4.0), lweTime);
     v_TexCoord.z = fma(-g_Time, @rate, v_TexCoord.z);)");
+    // Scale UV before the fused time scroll, as in the vertex MAD.
+    if (vertex.find ("+= (g_Time * ") != std::string::npos)
+        rewriteArithmetic (vertex,
+R"(    $uv.w *= @scale;
+    $uv.w += (g_Time * @rate);)",
+R"(    precise float lweScaledW = $uv.w * @scale;
+    $uv.w = fma(g_Time, @rate, lweScaledW);)");
     // Projected planar lookups apply the bump offset after remapping the
     // projected coordinates, with a separate MAD at each step.
     if (fragment.find ("v_ScreenPos") != std::string::npos && fragment.find ("v_HalfDir") != std::string::npos) {
@@ -798,6 +805,14 @@ R"(    precise vec2 $uv = fma(v_ScreenPos.xy / vec2(v_ScreenPos.z), vec2(0.5), v
         rewriteArithmetic (fragment,
 R"(    float $alpha = 1.0 - (length(v_WorldPosition) / 3.0);)",
 R"(    float $alpha = fma(-length(v_WorldPosition), 1.0 / 3.0, 1.0);)");
+        // The two normalizations and the highlight use ordered DP3s. A
+        // reassociated dot product can move the powered term by a UNORM step.
+        rewriteArithmetic (fragment,
+R"(    float $spec = max(dot(normalize($half), normalize(vec3(-$bump.y, 1.0, $bump.z))), 0.0);)",
+R"(    precise vec3 lweDir = $half * inversesqrt(fma($half.z, $half.z, fma($half.y, $half.y, $half.x * $half.x)));
+    precise vec3 lweN = vec3(-$bump.y, 1.0, $bump.z);
+    lweN *= inversesqrt(fma(lweN.z, lweN.z, fma(lweN.y, lweN.y, lweN.x * lweN.x)));
+    precise float $spec = max(fma(lweDir.z, lweN.z, fma(lweDir.y, lweN.y, lweDir.x * lweN.x)), 0.0);)");
         rewriteArithmetic (fragment,
 R"(    out_FragColor = vec4(($rgb * $bump.x) + vec3($specular), $alpha);)",
 R"(    out_FragColor = vec4(fma($rgb, vec3($bump.x), vec3($specular)), $alpha);)");
