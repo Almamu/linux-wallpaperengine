@@ -3761,7 +3761,9 @@ void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
     const glm::vec2 scale = canvasQuad || alignedPlanar ? glm::vec2 (transform.scale.x, -transform.scale.y)
         : glm::vec2 (m_pos.z - m_pos.x, m_pos.w - m_pos.y) / m_size;
     m_effectSceneModel = glm::scale (glm::translate (m_sceneModelMatrix, m_sceneCenter), glm::vec3 (scale, 1.0f));
-    m_effectSceneProjection = m_sceneViewProjectionMatrix * m_effectSceneModel;
+    m_effectSceneProjection = Render::Utils::modelClipTransform (
+        m_sceneViewProjectionMatrix, m_effectSceneModel, !getScene ().getScene ().camera.projection.isPerspective
+    );
     if (m_image.attachment && m_image.perspective->value->getBool () && !m_hasPuppetMesh
         && !m_image.model->fullscreen && getScene ().getCamera ().isOrthogonal ()) {
         // Perspective effects on attachments use the socket basis, not the
