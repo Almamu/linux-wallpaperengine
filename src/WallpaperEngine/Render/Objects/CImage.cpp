@@ -3662,7 +3662,12 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     // The virtual puppet's initial texture copy uses the same UV diagonal as its effects.
     const bool virtualPuppetCopy = m_hasPuppetMesh && !getScene ().getScene ().camera.projection.isPerspective
         && m_image.perspective->value->getBool () && !m_image.model->fullscreen;
-    const bool copyQuad = composition || scrollCopy || virtualPuppetCopy || projectedCopy || usesAnimatedMeshComposite ();
+    // The offscreen lighting pass interpolates projected reflection coordinates.
+    // A different diagonal can move a sample across a texture filter boundary.
+    const bool litCopy = getScene ().getScene ().camera.projection.isPerspective && m_prelightingPass != nullptr
+        && m_puppetPrelightingPosition == GL_NONE && (!m_finalPassDrawsToScene || m_finalPassRouting->pass != m_prelightingPass);
+    const bool copyQuad = composition || scrollCopy || virtualPuppetCopy || projectedCopy || litCopy
+        || usesAnimatedMeshComposite ();
     const auto& copyPositions = localWater ? effectSpacePosition : copySpacePosition;
     uploadIfChanged (m_copySpacePosition, copyQuad ? sceneQuadTriangles (copyPositions) : copyPositions,
         m_cachedCopySpacePosition);
