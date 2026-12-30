@@ -414,8 +414,11 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     nameA << "_rt_imageLayerComposite_" << this->getImage ().id << "_a";
     nameB << "_rt_imageLayerComposite_" << this->getImage ().id << "_b";
 
-    const uint32_t targetFlags = this->usesAnimatedMeshComposite () ? TextureFlags_ClampUVs
+    const uint32_t baseTargetFlags = this->usesAnimatedMeshComposite () ? TextureFlags_NoFlags
 	: this->m_texture->getFlags () | interpolationFlags;
+    constexpr uint32_t addressFlags = TextureFlags_ClampUVs | TextureFlags_ClampUVsBorder;
+    const uint32_t targetFlags = (baseTargetFlags & ~addressFlags)
+	| (image.clampUVs ? TextureFlags_ClampUVs : TextureFlags_NoFlags);
     this->m_currentMainFBO = this->m_mainFBO = this->create (
 	nameA.str (), scene.getColorFormat (), targetFlags, 1, m_effectSize, m_effectSize
     );
@@ -556,6 +559,7 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	this->m_modelViewProjectionCopy = glm::ortho<float> (0.0, size.x, 0.0, size.y);
     }
     this->m_modelViewProjectionCopyInverse = glm::inverse (this->m_modelViewProjectionCopy);
+    m_prelightingViewProjection = Render::Utils::imagePrelightingProjection (m_modelViewProjectionCopy);
     this->m_modelMatrix = glm::ortho<float> (0.0, size.x, 0.0, size.y);
     this->m_viewProjectionMatrix = glm::mat4 (1.0);
 
@@ -2695,6 +2699,12 @@ void CImage::updateEffectVisibility () {
     setupPasses ();
 }
 
+const glm::mat4* CImage::offscreenViewProjection (const Effects::CPass* pass) const {
+    if (pass != m_prelightingPass) return &m_viewProjectionMatrix;
+    if (m_puppetPrelightingPosition != GL_NONE) return &m_sceneViewProjectionMatrix;
+    return &m_prelightingViewProjection;
+}
+
 bool CImage::usesReverseProjection (const glm::mat4* projection) const {
     return getScene ().getCamera ().usesReverseDepth ()
 	&& (projection == &m_modelViewProjectionScreen || projection == &m_effectSceneProjection
@@ -2792,8 +2802,7 @@ void CImage::setupPasses () {
 	    if (!m_puppetLightingBones.empty ()) bindLegacyImageLights (*pass, getScene ());
 	    setupPuppetGeometryCallback (pass, m_puppetAlbedoFBO == nullptr);
 	}
-	pass->setViewProjectionMatrix (pass == this->m_prelightingPass
-	    ? &this->m_sceneViewProjectionMatrix : &this->m_viewProjectionMatrix);
+	pass->setViewProjectionMatrix (this->offscreenViewProjection (pass));
 	pass->setEffectTextureProjectionMatrix (
 	    &this->m_effectTextureProjectionMatrix, &this->m_effectTextureProjectionMatrixInverse
 	);
@@ -2921,8 +2930,7 @@ void CImage::updateFinalPassVisibility (const bool force) {
 	    route.offscreenPosition == this->getPassSpacePosition ()
 		? &this->m_framebufferReadProjection : route.offscreenProjection);
 	pass->setModelMatrix (&this->m_modelMatrix);
-	pass->setViewProjectionMatrix (pass == this->m_prelightingPass
-	    ? &this->m_sceneViewProjectionMatrix : &this->m_viewProjectionMatrix);
+	pass->setViewProjectionMatrix (this->offscreenViewProjection (pass));
 	pass->addUniform ("g_NormalModelMatrix", &identityNormal);
 	pass->setGeometryCallback ({}, {}, {});
 	return;
@@ -3676,6 +3684,7 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
 	? this->m_modelViewProjectionScreen
 	: glm::ortho<float> (0.0f, size.x, realY, realHeight);
     this->m_modelViewProjectionCopyInverse = glm::inverse (this->m_modelViewProjectionCopy);
+    m_prelightingViewProjection = Render::Utils::imagePrelightingProjection (m_modelViewProjectionCopy);
     this->m_modelMatrix = glm::ortho<float> (0.0, size.x, 0.0, size.y);
     if (m_puppetPrelightingPosition != GL_NONE) {
 	// Rest/auxiliary XYZ is centered and Y-up; image targets use 0..size.

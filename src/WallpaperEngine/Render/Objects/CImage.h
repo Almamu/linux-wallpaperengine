@@ -154,6 +154,7 @@ protected:
     localTransform (const WallpaperEngine::Data::Model::Object& object, double time);
 
 private:
+    [[nodiscard]] const glm::mat4* offscreenViewProjection (const Effects::CPass* pass) const;
     [[nodiscard]] bool usesReverseProjection (const glm::mat4* projection) const;
     struct PuppetLayerPlayback {
 	bool initialized = false;
@@ -330,6 +331,7 @@ private:
     Effects::CPass* m_fogPass = nullptr;
     Effects::CPass* m_selfDependencyPresentation = nullptr;
     Effects::CPass* m_retainedEffectPresentation = nullptr;
+    glm::mat4 m_prelightingViewProjection = glm::mat4 (1.0f);
     glm::mat4 m_prelightingModelMatrix = glm::mat4 (1.0f);
 
     /** rotation-only local->world matrix (and its inverse) fed to effect passes as

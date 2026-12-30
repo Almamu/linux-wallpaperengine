@@ -286,6 +286,18 @@ TEST_CASE ("particle canvas projects parallax before the emitter origin", "[part
     }
 }
 
+TEST_CASE ("Image prelighting projects reflection normals in the local target", "[image-composite][canvas]") {
+    using WallpaperEngine::Render::Utils::imagePrelightingProjection;
+    const auto local = imagePrelightingProjection (glm::ortho (0.0f, 32.0f, 0.0f, 32.0f));
+    CHECK (local[0].x == 0.0625f);
+    CHECK (local[1].y == -0.0625f);
+    CHECK (local[2].z == 0.0005f);
+    CHECK (local[3] == glm::vec4 (-1.0f, 1.0f, 0.5f, 1.0f));
+    const auto wide = imagePrelightingProjection (glm::ortho (0.0f, 512.0f, 0.0f, 128.0f));
+    CHECK (wide[0].x == 1.0f / 256.0f);
+    CHECK (wide[1].y == -1.0f / 64.0f);
+}
+
 TEST_CASE ("fill projection divides the canvas span and offset independently", "[particle][canvas]") {
     using WallpaperEngine::Render::Utils::fillCanvasProjection;
     glm::mat4 projection (1.0f);

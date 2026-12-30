@@ -168,6 +168,8 @@ struct ImageData {
     UserSettingUniquePtr brightness;
     /** Composition layers optionally seed their isolated child surface with the scene behind them. */
     bool copyBackground;
+    /** Clamp sampling of this layer's automatic image composite targets. */
+    bool clampUVs = true;
     /** Point filtering for this layer's automatic composition buffers. */
     UserSettingUniquePtr noInterpolation;
     /** Use the scene virtual perspective camera for this image. */

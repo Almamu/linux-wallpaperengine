@@ -4,6 +4,17 @@
 
 namespace WallpaperEngine::Render::Utils {
 
+// A prelit image quad projects reflection normals in the local copy pass.
+// Its Y axis points down in texture space and the 2000-unit depth span
+// maps to [0, 1]. The alternate matrix still projects the world position.
+inline glm::mat4 imagePrelightingProjection (glm::mat4 copy) {
+    copy[1].y = -copy[1].y;
+    copy[3].y = -copy[3].y;
+    copy[2].z = 1.0f / 2000.0f;
+    copy[3].z = 0.5f;
+    return copy;
+}
+
 // Stock crops the authored canvas before building the orthographic matrix.
 // Dividing the basis and corner independently matters at subpixel boundaries.
 // Keep the existing depth mapping and the renderer's reflected Y coordinates.

@@ -450,6 +450,7 @@ ObjectParser::parseImage (const JSON& it, const Project& project, ObjectData bas
 	    .colorBlendMode = it.user ("colorBlendMode", properties, 0),
 	    .brightness = it.user ("brightness", properties, 1.0f),
 	    .copyBackground = it.optional ("copybackground", true),
+	    .clampUVs = it.optional ("clampuvs", true),
 	    .noInterpolation = it.user ("nointerpolation", properties, false),
 	    .perspective = it.user ("perspective", properties, false),
 	    .model = ModelParser::load (project, image),
