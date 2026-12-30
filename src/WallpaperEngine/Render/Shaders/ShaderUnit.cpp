@@ -180,8 +180,8 @@ void ShaderUnit::preprocess () {
     }
 
     // OpenGL skips alpha-to-coverage on single-sample targets. Emulate the
-    // ordered 2x2 mask measured on the D3D11/DXVK reference (RTX 3080); D3D
-    // leaves the actual coverage conversion to the hardware.
+    // first covered alpha in each cell of the D3D11/DXVK 2x2 mask. Adjacent
+    // float probes on an RTX 3080 give different cutoffs for UNORM8 and float targets.
     if (this->m_type == GLSLContext::UnitType_Fragment
 	&& (this->m_file == "generic4" || this->m_file == "generic4.frag")
 	&& shaderSourceHash (this->m_content) == 0xf8cc40571b3dae05ULL) {
@@ -211,12 +211,14 @@ void ShaderUnit::preprocess () {
 		"    if (lwe_SingleSampleCoverageHeight > 0) {\n"
 		"        coveragePixel.y = lwe_SingleSampleCoverageHeight - 1 - coveragePixel.y;\n"
 		"    }\n"
-		"    const vec4 coverageThresholds = vec4(0.125, 0.625, 0.875, 0.375);\n"
+		"    vec4 coverageThresholds = lwe_CoverageUnorm8 != 0\n"
+		"        ? vec4(0.12353515625, 0.625732421875, 0.876708984375, 0.37451171875)\n"
+		"        : vec4(0.125, 0.625, 0.875, 0.375);\n"
 		"    int coveragePhase = 2 * (coveragePixel.y & 1) + (coveragePixel.x & 1);\n"
 		"    if (gl_FragColor.a < coverageThresholds[coveragePhase]) discard;\n"
 		"}");
 	    this->m_preprocessed.insert (0,
-		"#if ALPHATOCOVERAGE\nuniform int lwe_SingleSampleCoverageHeight;\n#endif\n");
+		"#if ALPHATOCOVERAGE\nuniform int lwe_SingleSampleCoverageHeight;\nuniform int lwe_CoverageUnorm8;\n#endif\n");
 	}
     }
 

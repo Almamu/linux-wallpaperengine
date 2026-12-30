@@ -344,6 +344,7 @@ private:
      */
     glm::vec4 m_effectiveColor4 = {};
     int m_singleSampleCoverageHeight = 0;
+    int m_coverageUnorm8 = 0;
 
     // Location queries only; identical passes share this GL object. Draws use
     // m_sharedProgram, or m_privateProgram once this pass cannot share.

@@ -866,6 +866,7 @@ void CPass::render () {
     const bool singleSampleCoverage = this->getBlendingMode () == BlendingMode_AlphaToCoverage
 	&& drawTo->getDrawSamples () == 1;
     this->m_singleSampleCoverageHeight = singleSampleCoverage ? static_cast<int> (drawTo->getRealHeight ()) : 0;
+    this->m_coverageUnorm8 = singleSampleCoverage && drawTo->getFormat () == TextureFormat_ARGB8888;
     // A flipped presentation already places framebuffer row zero at the top.
     if (singleSampleCoverage && this->getContext ().getOutput ().renderVFlip ()) {
 	this->m_singleSampleCoverageHeight = -this->m_singleSampleCoverageHeight;
@@ -1697,6 +1698,7 @@ void CPass::adjustTextureUsageCounts (const bool increment) const {
 void CPass::setupUniforms () {
     this->setupTextureUniforms ();
     this->addUniform ("lwe_SingleSampleCoverageHeight", &this->m_singleSampleCoverageHeight);
+    this->addUniform ("lwe_CoverageUnorm8", &this->m_coverageUnorm8);
     if (this->m_usesLegacyReflectionProjection) {
 	this->addUniform ("lwe_LegacyReflectionSamplers", &this->m_legacyReflectionSamplers);
     }

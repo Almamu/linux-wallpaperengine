@@ -1009,7 +1009,9 @@ TEST_CASE ("stock generic4 selects its coverage fallback at draw time", "[.][sha
         for (const char* fallback : {
             "if(lwe_SingleSampleCoverageHeight!=0){",
             "if(lwe_SingleSampleCoverageHeight>0){coveragePixel.y=lwe_SingleSampleCoverageHeight-1-coveragePixel.y;}",
-            "constvec4coverageThresholds=vec4(0.125,0.625,0.875,0.375);",
+            "vec4coverageThresholds=lwe_CoverageUnorm8!=0"
+            "?vec4(0.12353515625,0.625732421875,0.876708984375,0.37451171875)"
+            ":vec4(0.125,0.625,0.875,0.375);",
             "2*(coveragePixel.y&1)+(coveragePixel.x&1)",
             "if(out_FragColor.a<coverageThresholds[coveragePhase])discard;"
         }) {
