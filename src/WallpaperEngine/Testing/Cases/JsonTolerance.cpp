@@ -434,9 +434,19 @@ TEST_CASE ("scene bloom defaults match native LDR settings without replacing aut
 	float strength;
 	float threshold;
 	glm::vec3 tint;
+	bool hdr = false;
     };
     const BloomCase cases[] = {
-	{ R"({})", false, 2.0f, 0.65f, glm::vec3 (1.0f) },
+	{ R"({})", true, 2.0f, 0.65f, glm::vec3 (1.0f) },
+	{ R"({"hdr":true})", true, 2.0f, 0.65f, glm::vec3 (1.0f) },
+	{ R"({"hdr":true,"bloom":true})", true, 2.0f, 0.65f, glm::vec3 (1.0f), true },
+	{ R"({"hdr":{"value":true},"bloom":{"value":true}})", true, 2.0f, 0.65f, glm::vec3 (1.0f), true },
+	{ R"({"hdr":true,"bloom":{"value":false}})", false, 2.0f, 0.65f, glm::vec3 (1.0f) },
+	{ R"({"hdr":true,"bloom":{"value":true,"user":"switch"}})", false, 2.0f, 0.65f, glm::vec3 (1.0f), true },
+	{ R"({"hdr":true,"bloom":null})", true, 2.0f, 0.65f, glm::vec3 (1.0f) },
+	{ R"({"hdr":true,"bloom":0})", true, 2.0f, 0.65f, glm::vec3 (1.0f) },
+	{ R"({"hdr":true,"bloom":{"value":1}})", true, 2.0f, 0.65f, glm::vec3 (1.0f) },
+	{ R"({"hdr":"true","bloom":true})", true, 2.0f, 0.65f, glm::vec3 (1.0f) },
 	{ R"({"bloom":true})", true, 2.0f, 0.65f, glm::vec3 (1.0f) },
 	{ R"({"bloom":false})", false, 2.0f, 0.65f, glm::vec3 (1.0f) },
 	{ R"({"bloom":true,"bloomstrength":0,"bloomthreshold":0})", true, 0.0f, 0.0f, glm::vec3 (1.0f) },
@@ -445,7 +455,7 @@ TEST_CASE ("scene bloom defaults match native LDR settings without replacing aut
 	{ R"({"bloom":false,"bloomstrength":3.5,"bloomthreshold":0.8,"bloomtint":"0 0 0"})",
 	    false, 3.5f, 0.8f, glm::vec3 (0.0f) },
     };
-    for (const auto& [general, enabled, strength, threshold, tint] : cases) {
+    for (const auto& [general, enabled, strength, threshold, tint, hdr] : cases) {
 	CAPTURE (general);
 	auto filesystem = std::make_unique<Container> ();
 	filesystem->getVFS ().add (
@@ -454,11 +464,14 @@ TEST_CASE ("scene bloom defaults match native LDR settings without replacing aut
 	);
 	Project project {};
 	project.type = Project::Type_Scene;
+	project.properties.emplace ("switch", WallpaperEngine::Data::Parsers::PropertyParser::parse (
+	    JSON::parse (R"({"type":"bool","value":false})"), "switch"));
 	project.assetLocator = std::make_unique<WallpaperEngine::Assets::AssetLocator> (std::move (filesystem));
 	const auto wallpaper = WallpaperParser::parse (JSON ("scene.json"), project);
 	REQUIRE (wallpaper->is<Scene> ());
 	const auto& bloom = wallpaper->as<Scene> ()->camera.bloom;
 	CHECK (bloom.enabled->value->getBool () == enabled);
+	CHECK (wallpaper->as<Scene> ()->hdr == hdr);
 	CHECK (bloom.strength->evaluateFloat (0.0f) == Catch::Approx (strength));
 	CHECK (bloom.threshold->evaluateFloat (0.0f) == Catch::Approx (threshold));
 	CHECK (bloom.tint->value->getVec3 () == tint);

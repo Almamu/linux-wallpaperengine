@@ -2882,6 +2882,20 @@ const std::string& ShaderUnit::compile () {
 	}
     }
 
+    if (m_type == GLSLContext::UnitType_Vertex && authoredModelClip && m_link
+        && ((m_file == "technoglow" && shaderSourceHash (m_content) == 0x6b37e184380c50d1ULL
+                && shaderSourceHash (m_link->m_content) == 0xf6d85cd538135a92ULL)
+            || (m_file == "technohex" && shaderSourceHash (m_content) == 0x7621459c7395015eULL
+                && shaderSourceHash (m_link->m_content) == 0x8999c36edabb2deeULL)))
+        m_final += "// Legacy arithmetic " + m_file + "\n";
+
+    if (m_type == GLSLContext::UnitType_Vertex && m_file == "technoorbit" && authoredModelClip
+        && shaderSourceHash (m_content) == 0x536e0bfc561895dbULL
+        && m_link && shaderSourceHash (m_link->m_content) == 0x3d650c92bae184f7ULL
+        && m_final.find ("#define CLOUDS 1\n") != std::string::npos
+        && (!addedCombos.contains ("RAYS") || m_final.find ("#define RAYS 0\n") != std::string::npos))
+        m_final += "// Legacy arithmetic " + m_file + "\n";
+
     if (m_type == GLSLContext::UnitType_Fragment && m_file == "flowimage"
         && shaderSourceHash (m_content) == 0x32af05fd2504b03cULL
         && m_link && shaderSourceHash (m_link->m_content) == 0xc85735efcfb875e2ULL)

@@ -106,7 +106,7 @@ CScene::CScene (
     auto scene = wallpaper.as<Scene> ();
     this->m_hdrEnabled = context.getApp ().getContext ().settings.render.postProcessing
         == Application::ApplicationContext::PostProcessing::Ultra
-        && scene->hdr && scene->camera.bloom.enabled->value->getBool ();
+        && scene->hdr;
 
     // CScene still owns render objects as raw pointers. Its destructor is not called
     // when construction throws, so clean any objects created before the failure here.
@@ -667,7 +667,7 @@ void CScene::updateBloomState () {
     const auto& bloom = this->getScene ().camera.bloom;
     if (this->m_hdrEnabled || this->getContext ().getApp ().getContext ().settings.render.postProcessing
         == Application::ApplicationContext::PostProcessing::Disabled) return;
-    if (!bloom.enabled->value->getBool ()) {
+    if (this->m_objects.empty () || !bloom.enabled->value->getBool ()) {
 	return;
     }
 
@@ -1504,7 +1504,8 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
             && this->getScene ().camera.bloom.enabled->value->getBool ()
             && (!debug.objectFilter.has_value () || debug.objectFilter.value () == -1)
             && std::ranges::find (debug.skipObjects, -1) == debug.skipObjects.end ());
-    } else if (this->m_bloomObject != nullptr && enabledByDebug (this->m_bloomObject)) {
+    } else if (this->m_bloomObject != nullptr && this->m_objects.size () > 1 && enabledByDebug (this->m_bloomObject)) {
+	// The synthetic bloom layer stays in m_objects even after the last scene layer is removed.
 	this->m_bloomObject->render ();
     }
 }

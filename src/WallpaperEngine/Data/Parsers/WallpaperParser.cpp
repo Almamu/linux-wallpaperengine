@@ -7,6 +7,7 @@
 #include "ObjectParser.h"
 #include "CameraPathParser.h"
 #include "MaterialParser.h"
+#include "UserSettingParser.h"
 #include "WallpaperEngine/Data/Model/Project.h"
 #include "WallpaperEngine/Data/Model/Wallpaper.h"
 #include "WallpaperEngine/Data/Utils/JsonTelemetry.h"
@@ -51,6 +52,17 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
 	}
     }
     const auto& properties = project.properties;
+
+    // HDR requires two authored true booleans, before applying live property overrides.
+    auto bloom = general.optional ("bloom").value_or (JSON ());
+    auto hdr = general.optional ("hdr").value_or (JSON ());
+    auto& bloomValue = bloom.is_object () ? bloom["value"] : bloom;
+    const auto& hdrValue = hdr.is_object () ? hdr["value"] : hdr;
+    const bool hdrBloom = bloomValue.is_boolean () && bloomValue.get<bool> ()
+        && hdrValue.is_boolean () && hdrValue.get<bool> ();
+    // Ordinary bloom starts enabled. Preserve any wrapper's user and script bindings.
+    if (!bloomValue.is_boolean ()) bloomValue = true;
+
     // 3D scenes author the projection values in "general", 2D scenes in "camera"
     const auto& projectionSource = isPerspective ? general : camera;
     // Native applies the general table (fov/nearz/farz) to 2D scenes as well; perspective
@@ -145,7 +157,7 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
             .project = project
         }, SceneData {
             .version = scene.optional ("version", 0),
-            .hdr = general.optional ("hdr", false),
+            .hdr = hdrBloom,
             .hasModelLayer = hasModelLayer,
             .hasPropertyScripts = scene.dump ().find ("\"script\":") != std::string::npos,
             .transparentSorting = general.optional ("transparentsorting", false),
@@ -189,7 +201,7 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
 		.objectIds = std::move (cameraObjectIds),
 		.objectProjections = std::move (cameraObjectProjections),
                 .bloom = {
-                    .enabled = general.user ("bloom", properties, false),
+                    .enabled = UserSettingParser::parse (bloom, properties),
                     .strength = general.user ("bloomstrength", properties, 2.0f),
                     .threshold = general.user ("bloomthreshold", properties, 0.65f),
                     .tint = general.user ("bloomtint", properties, glm::vec3 (1.0f)),

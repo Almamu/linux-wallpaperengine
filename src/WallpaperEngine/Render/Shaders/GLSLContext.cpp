@@ -531,6 +531,75 @@ void preserveCloudScroll (std::string& source) {
 )");
 }
 
+// The glow shader computes the fifth power by squaring twice, then fuses
+// the final multiply into the color difference before blending.
+void preserveTechnoGlow (std::string& source) {
+    const auto start = source.find ("glow = pow(glow, 5.0);", source.find ("void main()"));
+    const auto end = source.find ("out_FragColor = ", start);
+    if (end == std::string::npos || source.find ("vec3 result = mix(", start) >= end) return;
+    replaceShader5Block (source, start, end - start, R"(
+    precise float square = glow * glow;
+    precise float fourth = square * square;
+    precise float fifth = fourth * glow;
+    precise vec3 tint = v_Color * fifth;
+    precise vec3 delta = fma(vec3(glow), vec3(fourth), -tint);
+    precise vec3 result = fma(vec3(fifth), delta, tint);
+)");
+}
+
+// Accumulate clip position and the two lighting dots X-first. The
+// fourth-power highlight rounds after each square.
+void preserveHexLighting (std::string& source) {
+    const auto start = source.find ("gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 1.0);", source.find ("void main()"));
+    const auto end = source.find (';', source.find ("v_Dot = ", start));
+    if (end == std::string::npos || source.find ("d = pow(d, 4.0);", start) >= end) return;
+    replaceShader5Block (source, start, end - start + 1, R"(
+    precise vec4 clip = g_ModelViewProjectionMatrix[0] * a_Position.x;
+    clip = fma(g_ModelViewProjectionMatrix[1], vec4(a_Position.y), clip);
+    clip = fma(g_ModelViewProjectionMatrix[2], vec4(a_Position.z), clip);
+    gl_Position = clip + g_ModelViewProjectionMatrix[3];
+    precise vec3 eyeDir = g_EyePosition - a_Position;
+    precise float norm = fma(eyeDir.z, eyeDir.z, fma(eyeDir.y, eyeDir.y, eyeDir.x * eyeDir.x));
+    eyeDir *= inversesqrt(norm);
+    precise float facing = fma(eyeDir.z, a_Normal.z, fma(eyeDir.y, a_Normal.y, eyeDir.x * a_Normal.x));
+    precise float d = fma(facing, 0.5, 0.5);
+    d *= d;
+    d *= d;
+    v_Dot = (abs(facing) * d) * 12.0;
+)");
+}
+
+// Fuse the narrow flash ramp with its pre-scaled lower edge. Subtracting
+// the edge first shifts the highlight across an 8-bit rounding boundary.
+void preserveHexFlash (std::string& source) {
+    const auto start = source.find ("flash = smoothstep(", source.find ("float flash = "));
+    const auto end = source.find (';', start);
+    if (end == std::string::npos || source.find ("* albedo.x", start) >= end) return;
+    replaceShader5Block (source, start, end - start + 1, R"(
+    const float scale = 1.0 / (0.2 - 0.19);
+    precise float f = clamp(fma(flash, scale, -0.19 * scale), 0.0, 1.0);
+    flash = ((f * f) * fma(f, -2.0, 3.0)) * albedo.x;
+)");
+}
+
+// The orbit clouds round the time offsets before fusing them with the two
+// UV scales. Filtered samples also depend on X-first clip accumulation.
+void preserveOrbitClouds (std::string& source) {
+    constexpr std::string_view projection = "gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 1.0);";
+    const auto start = source.find ("v_TexCoord *= ", source.find ("void main()"));
+    const auto end = source.find (projection, start);
+    if (end == std::string::npos || source.find ("v_TexCoord.w += ", start) >= end) return;
+    replaceShader5Block (source, start, end - start + projection.size (), R"(
+    precise vec4 offset = vec4(g_Time) * vec4(0.01, 0.2, -0.01, 0.3);
+    precise vec4 uv = fma(a_TexCoord.xyxy, vec4(1.2, 1.2, 12.0, 1.2), offset);
+    v_TexCoord = vec4(uv.x * 10.0, uv.yzw);
+    precise vec4 clip = g_ModelViewProjectionMatrix[0] * a_Position.x;
+    clip = fma(g_ModelViewProjectionMatrix[1], vec4(a_Position.y), clip);
+    clip = fma(g_ModelViewProjectionMatrix[2], vec4(a_Position.z), clip);
+    gl_Position = clip + g_ModelViewProjectionMatrix[3];
+)");
+}
+
 // This layered variant supplies three pairs of cycles from the vertex shader.
 // Fuse each displacement into the base UV before filtering the two samples.
 void preserveLayeredFlow (std::string& source) {
@@ -1629,6 +1698,16 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         if (vertex.find ("// Legacy arithmetic bg\n") != std::string::npos) {
             preserveCloudScroll (driverVertex);
             preserveCloudGradient (driverFragment);
+        }
+        if (vertex.find ("// Legacy arithmetic technoglow\n") != std::string::npos) {
+            preserveTechnoGlow (driverFragment);
+        }
+        if (vertex.find ("// Legacy arithmetic technohex\n") != std::string::npos) {
+            preserveHexLighting (driverVertex);
+            preserveHexFlash (driverFragment);
+        }
+        if (vertex.find ("// Legacy arithmetic technoorbit\n") != std::string::npos) {
+            preserveOrbitClouds (driverVertex);
         }
         if (vertex.find ("// Legacy arithmetic composelayer\n") != std::string::npos) {
             preserveCompositionProjection (driverVertex);
