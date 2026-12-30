@@ -90,6 +90,8 @@ using namespace WallpaperEngine::Data::Builders;
 using namespace WallpaperEngine::Render::Shaders;
 
 namespace {
+void projectModelVertices (std::string& source);
+
 std::string spliceShaderLines (std::string source) {
     // Authored shaders use HLSL-style continuations, including outside macros.
     // Join logical lines before reading includes, comments, or parameter JSON;
@@ -247,24 +249,6 @@ void ShaderUnit::preprocess () {
             m_preprocessed.replace (pos, diffuse.size (), "return color * (saturate(lightDot) + rim) * (lightAttn * lightAttn);");
     }
     const bool perspectiveModel = m_type == GLSLContext::UnitType_Vertex && perspectivePass;
-    if (perspectiveModel && m_file == "generic2" && shaderSourceHash (m_content) == 0x027a327f68e067a4ULL
-        && shaderSourceHash (m_includes) == 0x6fb3caddca32ba29ULL) {
-        // Both transforms in the stock shader use X-first row dots. Even a
-        // last-bit change in clip W can move the edge of a textured triangle.
-        constexpr std::string_view world = "mul(vec4(a_Position, 1.0), g_ModelMatrix)";
-        constexpr std::string_view clip = "mul(worldPos, g_ViewProjectionMatrix)";
-        const auto a = m_preprocessed.find (world);
-        const auto b = m_preprocessed.find (clip);
-        if (a < b && b != std::string::npos) {
-            m_preprocessed.replace (b, clip.size (), "lwe_ModelRows(g_ViewProjectionMatrix, worldPos)");
-            m_preprocessed.replace (a, world.size (), "lwe_ModelRows(g_ModelMatrix, vec4(a_Position, 1.0))");
-            m_preprocessed.insert (0,
-                "vec4 lwe_ModelRows(mat4 m, vec4 v) {\n"
-                "    mat4 rows = transpose(m);\n"
-                "    return vec4(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v), dot(rows[3], v));\n"
-                "}\n");
-        }
-    }
     const bool perspectiveImage = perspectiveModel && m_file == "fug_genericimage_1"
         && shaderSourceHash (m_content) == 0x0b7824a81ad92408ULL
         && shaderSourceHash (m_includes) == 0x6fb3caddca32ba29ULL;
@@ -288,6 +272,7 @@ void ShaderUnit::preprocess () {
                 "gl_Position = vec4(dot(rows[0], corner), dot(rows[1], corner), "
                 "dot(rows[2], corner), dot(rows[3], corner));");
     }
+    if (perspectiveModel) projectModelVertices (m_preprocessed);
     if (orthoParticle) {
 	// The geometry shader uses the same row dot products for its local eye.
 	constexpr std::string_view eye = "mul(vec4(g_EyePosition, 1.0), g_ModelMatrixInverse).xyz";
@@ -545,6 +530,7 @@ void adaptLegacyReflectionProjection (std::string& source) {
     if (source.find ("v_ScreenPos") == std::string::npos) return;
     const size_t headerEnd = source.find ('\n', source.find ("#version"));
     if (headerEnd == std::string::npos) return;
+    if (source.find ("mul(") == std::string::npos || source.find ("lwe_ModelRows") != std::string::npos) return;
     const std::string code = maskShaderComments (source);
     static const std::regex projection (
 	R"(\bvec2\s+([A-Za-z_]\w*)\s*=\s*\(\s*v_ScreenPos\s*\.\s*xy\s*/\s*v_ScreenPos\s*\.\s*z\s*\)\s*\*\s*0\.5\s*\+\s*0\.5\s*;)"
@@ -629,6 +615,48 @@ void normalizeAudioSampleConditions (std::string& source) {
     }
 }
 
+// DXBC projects perspective model vertices with four row dot products. A
+// column sum can move a sample across the edge of a triangle or a texel.
+void projectModelVertices (std::string& source) {
+    if (source.find ("mul(") == std::string::npos || source.find ("lwe_ModelRows") != std::string::npos) return;
+    const std::string code = maskShaderComments (source);
+    static const std::regex projection (
+        R"(\bmul\(\s*(vec4\(\s*[A-Za-z_]\w*\s*,\s*1\.0\s*\)|[A-Za-z_]\w*)\s*,\s*(g_(?:Model|ModelViewProjection|ViewProjection)Matrix)\s*\))");
+    std::map<size_t, const char*> positions;
+    for (auto it = std::sregex_iterator (code.begin (), code.end (), projection); it != std::sregex_iterator (); ++it) {
+        const auto argument = (*it)[1].str ();
+        if (code.find ("mat4 " + (*it)[2].str () + ";") == std::string::npos) continue;
+        if (!argument.starts_with ("vec4(") && code.find ("vec4 " + argument + " =") == std::string::npos) continue;
+        positions[it->position ()] = "lwe_ModelRows";
+    }
+    if (positions.empty ()) return;
+
+    // Normal maps use the same convention for the three tangent-space axes.
+    const bool transformBasis = code.find ("mul(a_Normal, CAST3X3(g_ModelMatrix))") != std::string::npos
+        && code.find ("lwe_MulBasis") == std::string::npos;
+    if (transformBasis) {
+        for (const std::string_view line : { "mul(a_Normal, CAST3X3(g_ModelMatrix))", "mul(tangent, modelTransform)",
+                                            "mul(bitangent, modelTransform)", "mul(normal, modelTransform)" }) {
+            for (auto at = code.find (line); at != std::string::npos; at = code.find (line, at + line.size ()))
+                positions[at] = "lwe_MulBasis";
+        }
+    }
+    for (const auto& [pos, helper] : positions | std::views::reverse)
+        source.replace (pos, 3, helper);
+    source.insert (0,
+        "vec4 lwe_ModelRows(vec4 v, mat4 m) {\n"
+        "    mat4 rows = transpose(m);\n"
+        "    return vec4(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v), dot(rows[3], v));\n"
+        "}\n");
+
+    if (!transformBasis) return;
+    source.insert (0,
+        "vec3 lwe_MulBasis(vec3 v, mat3 m) {\n"
+        "    mat3 rows = transpose(m);\n"
+        "    return vec3(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v));\n"
+        "}\n");
+}
+
 void flattenPackedAudioSpectrumIndices (std::string& source) {
     if (source.find ("g_AudioSpectrum") == std::string::npos) return;
 
@@ -659,6 +687,74 @@ void flattenPackedAudioSpectrumIndices (std::string& source) {
     }
     for (auto it = replacements.rbegin (); it != replacements.rend (); ++it) {
 	source.replace (it->position (), it->length (), (*it)[1].str () + "[int(" + (*it)[2].str () + ")]");
+    }
+}
+
+void guardAudioSpectrumReads (std::string& source) {
+    if (source.find ("g_AudioSpectrum") == std::string::npos) return;
+
+    const auto code = maskShaderComments (source);
+    constexpr auto spectrumName = R"((g_AudioSpectrum(?:16|32|64)(?:Left|Right)))";
+    static const std::regex uniform (std::string (R"(\buniform\s+(?:(?:lowp|mediump|highp)\s+)?float\s+)")
+	+ spectrumName + R"(\s*\[[^;\[\]]+\]\s*;)");
+    static const std::regex subscript (std::string (R"(\b)") + spectrumName + R"(\s*\[)");
+    std::map<std::string, std::vector<size_t>> declarationEnds;
+    std::set<size_t> declarationNames;
+    for (std::sregex_iterator it (code.begin (), code.end (), uniform), end; it != end; ++it) {
+	declarationNames.insert (it->position (1));
+	declarationEnds[(*it)[1].str ()].push_back (it->position () + it->length ());
+    }
+
+    // A declaration of the same name can shadow a uniform. Without resolving
+    // scopes, leave that name alone so local array declarations and reads survive.
+    static const std::regex typedSubscript (std::string (R"(\b([A-Za-z_]\w*)\s+)") + spectrumName + R"(\s*\[)");
+    for (std::sregex_iterator it (code.begin (), code.end (), typedSubscript), end; it != end; ++it) {
+	const auto type = (*it)[1].str ();
+	if (declarationNames.contains (it->position (2)) || type == "return" || type == "else" || type == "do") continue;
+	const auto line = code.rfind ('\n', it->position (1));
+	const auto first = code.find_first_not_of (" \t\r", line == std::string::npos ? 0 : line + 1);
+	if (code[first] != '#') declarationEnds.erase ((*it)[2].str ());
+    }
+
+    std::map<size_t, std::pair<size_t, std::string>> edits;
+    std::set<std::string> usedSpectra;
+    for (std::sregex_iterator it (code.begin (), code.end (), subscript), end; it != end; ++it) {
+	const auto name = (*it)[1].str ();
+	const size_t nameStart = it->position (1);
+	const auto declaration = declarationEnds.find (name);
+	if (declaration == declarationEnds.end () || declarationNames.contains (nameStart)
+            || code.find ("lwe_Read" + name.substr (2)) != std::string::npos) continue;
+	const auto previous = nameStart == 0 ? std::string::npos : code.find_last_not_of (" \t\r\n", nameStart - 1);
+	if (previous != std::string::npos && code[previous] == '.') continue;
+
+	const size_t open = it->position () + it->length () - 1;
+	size_t close = open + 1;
+	int depth = 1;
+	for (; close < code.size () && depth; ++close) {
+	    if (code[close] == '[') ++depth;
+	    else if (code[close] == ']') --depth;
+	}
+	if (depth) continue;
+
+	// Rewrite just the delimiters so nested reads and side effects in the
+	// original index expression are preserved. The accessor evaluates it once.
+	const std::string reader = "lwe_Read" + name.substr (2);
+	edits.emplace (nameStart, std::make_pair (name.size (), reader));
+	edits.emplace (open, std::make_pair (1, "(uint(("));
+	edits.emplace (close - 1, std::make_pair (1, ")))"));
+	if (!usedSpectra.insert (name).second) continue;
+	for (const size_t afterDeclaration : declaration->second) {
+	    // Keep each accessor in the same combo branch as its uniform. Negative
+	    // indices become large unsigned values and take the same zero path.
+	    edits.emplace (afterDeclaration, std::make_pair (0,
+		"\nfloat " + reader + "(uint band) {\n"
+		"    if (band >= uint(" + name + ".length())) return 0.0;\n"
+		"    return " + name + "[band];\n"
+		"}\n"));
+	}
+    }
+    for (const auto& [position, edit] : edits | std::views::reverse) {
+	source.replace (position, edit.first, edit.second);
     }
 }
 
@@ -3074,6 +3170,7 @@ const std::string& ShaderUnit::compile () {
 	compatResult = this->applyNonConstantInitializerCompatibility (std::move (compatResult));
 	compatResult = this->applyHeaderMacroCompatibility (std::move (compatResult));
 	compatResult = this->applyDuplicateMacroCompatibility (std::move (compatResult));
+	guardAudioSpectrumReads (compatResult);
 
         ShaderDiskCache::get ().store ("compat", compatKey, { compatResult, "" });
     }

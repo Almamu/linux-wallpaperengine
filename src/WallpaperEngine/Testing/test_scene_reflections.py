@@ -465,6 +465,7 @@ export function update(v) {
             direct = picture.split()[0].point(lambda value: 255 if value > 192 else 0)
             reflected = picture.split()[1].point(lambda value: 255 if value > 192 else 0)
             assert direct.getbbox() is not None and direct.getbbox()[3] < 90, (name, direct.getbbox())
+            assert direct.crop((160, 0, 320, 180)).getbbox() is not None, (name, "missing normally culled trail")
             ordinary[name] = direct.tobytes()
             results[name, steps] = (direct.crop((0, 0, 160, 180)).getbbox(), reflected.getbbox(),
                                     reflected.crop((160, 0, 320, 180)).getbbox())

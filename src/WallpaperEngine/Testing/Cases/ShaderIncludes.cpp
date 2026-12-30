@@ -1909,9 +1909,9 @@ TEST_CASE ("packed audio spectrum indexing preserves the flat band index", "[sha
 	"    gl_FragColor = vec4(volume(float(band)), g_AudioSpectrum64Right[band], packed[band / 4][band % 4], 1.0);\n"
 	"}\n"
     );
-    CHECK (fragment.find ("return g_AudioSpectrum64Left[int(barID)];") != std::string::npos);
+    CHECK (fragment.find ("return lwe_ReadAudioSpectrum64Left(uint((int(barID))));") != std::string::npos);
     CHECK (fragment.find ("// g_AudioSpectrum64Left[barID / 4][barID % 4]") != std::string::npos);
-    CHECK (fragment.find ("g_AudioSpectrum64Right[band]") != std::string::npos);
+    CHECK (fragment.find ("lwe_ReadAudioSpectrum64Right(uint((band)))") != std::string::npos);
     CHECK (fragment.find ("packed[band / 4][band % 4]") != std::string::npos);
 
     const auto translated = GLSLContext::get ().toGlsl (
@@ -1920,7 +1920,81 @@ TEST_CASE ("packed audio spectrum indexing preserves the flat band index", "[sha
     REQUIRE_FALSE (translated.second.empty ());
     const auto compiledFragment = translated.second.substr (0, translated.second.find ("\n#if 0"));
     CHECK (compiledFragment.find ("uniform float g_AudioSpectrum64Left[64];") != std::string::npos);
-    CHECK (compiledFragment.find ("g_AudioSpectrum64Left[int(") != std::string::npos);
+}
+
+TEST_CASE ("audio spectrum reads return zero outside the declared array", "[shader][audio-spectrum]") {
+    const auto [vertex, fragment] = compileLinked (R"(
+#define AUDIO_BANDS 16
+uniform highp float g_AudioSpectrum16Left[AUDIO_BANDS];
+uniform float g_AudioSpectrum32Right[32];
+uniform float g_AudioSpectrum64Left[64];
+attribute vec2 a_TexCoord;
+void main() {
+    int band = int(a_TexCoord.x * 16 + 0.5);
+    float left = g_AudioSpectrum16Left /* band from UV */ [band++];
+    float nested = g_AudioSpectrum32Right[(band++, int(g_AudioSpectrum64Left[band]))];
+    gl_Position = vec4(left, nested, float(band), 1.0);
+}
+)", R"(
+uniform float g_AudioSpectrum16Right[16];
+uniform float g_AudioSpectrum32Left[32];
+uniform float g_AudioSpectrum64Right[64];
+uniform float other[2];
+// g_AudioSpectrum16Right[20]
+void main() {
+    float negative = g_AudioSpectrum16Right[-1];
+    float pastEnd = g_AudioSpectrum32Left[32u];
+    float last = g_AudioSpectrum64Right[63];
+    gl_FragColor = vec4(negative, pastEnd, last, other[1]);
+}
+)", {});
+
+    const auto checkReader = [] (const std::string& source, const std::string& suffix) {
+	const auto name = "g_AudioSpectrum" + suffix;
+	CHECK_THAT (source, Catch::Matchers::ContainsSubstring (
+	    "float lwe_ReadAudioSpectrum" + suffix + "(uint band) {\n"
+	    "    if (band >= uint(" + name + ".length())) return 0.0;\n"
+	    "    return " + name + "[band];\n"
+	    "}"));
+    };
+    for (const auto* suffix : { "16Left", "32Right", "64Left" }) checkReader (vertex, suffix);
+    for (const auto* suffix : { "16Right", "32Left", "64Right" }) checkReader (fragment, suffix);
+    CHECK_THAT (vertex, Catch::Matchers::ContainsSubstring ("uniform highp float g_AudioSpectrum16Left[AUDIO_BANDS];"));
+    CHECK_THAT (vertex, Catch::Matchers::ContainsSubstring ("lwe_ReadAudioSpectrum16Left /* band from UV */ (uint((band++)))"));
+    CHECK_THAT (vertex, Catch::Matchers::ContainsSubstring (
+	"lwe_ReadAudioSpectrum32Right(uint(((band++, int(lwe_ReadAudioSpectrum64Left(uint((band))))))))"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("lwe_ReadAudioSpectrum16Right(uint((-1)))"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("lwe_ReadAudioSpectrum32Left(uint((32u)))"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("lwe_ReadAudioSpectrum64Right(uint((63)))"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("// g_AudioSpectrum16Right[20]"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("other[1]"));
+
+    const auto translated = GLSLContext::get ().toGlsl (vertex, fragment);
+    CHECK_FALSE (translated.first.empty ());
+    CHECK_FALSE (translated.second.empty ());
+}
+
+TEST_CASE ("audio spectrum translation preserves local arrays that share uniform names", "[shader][audio-spectrum]") {
+    const auto fragment = compileFragment ("", R"(
+uniform float g_AudioSpectrum16Left[16];
+uniform float g_AudioSpectrum32Right[32];
+#define RIGHT_BAND g_AudioSpectrum32Right[32]
+float sampleLocal(float g_AudioSpectrum16Left[2]) {
+    return g_AudioSpectrum16Left[0];
+}
+void main() {
+    float values[2];
+    values[0] = 0.5;
+    gl_FragColor = vec4(sampleLocal(values), g_AudioSpectrum16Left[1], RIGHT_BAND, 1.0);
+}
+)");
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("float sampleLocal(float g_AudioSpectrum16Left[2])"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("return g_AudioSpectrum16Left[0];"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("g_AudioSpectrum16Left[1]"));
+    CHECK_THAT (fragment, Catch::Matchers::ContainsSubstring ("#define RIGHT_BAND lwe_ReadAudioSpectrum32Right(uint((32)))"));
+    CHECK_FALSE (GLSLContext::get ().toGlsl (
+	"#version 330\nvoid main() { gl_Position = vec4(0.0); }\n", fragment
+    ).second.empty ());
 }
 
 TEST_CASE ("min max preserve native vector scalar overloads", "[shader][minmax]") {
@@ -2358,6 +2432,31 @@ void main() {
     const auto call = fragment.find ("nextValue(", fragment.find ("void main()"));
     REQUIRE (call != std::string::npos);
     CHECK (fragment.find ("nextValue(", call + 1) == std::string::npos);
+}
+
+TEST_CASE ("perspective models project homogeneous positions with row dots", "[shader][model-clip]") {
+    const std::string vertex = R"(
+uniform mat4 g_ModelMatrix;
+uniform mat4 g_ViewProjectionMatrix;
+uniform mat4 g_ModelViewProjectionMatrix;
+attribute vec3 a_Position;
+void main() {
+    vec3 displaced = a_Position * 2.0;
+    vec4 world = mul(vec4(displaced, 1.0), g_ModelMatrix);
+    gl_Position = mul(world, g_ViewProjectionMatrix);
+    gl_Position += mul(vec4(displaced, 1.0), g_ModelViewProjectionMatrix);
+    // mul(vec4(displaced, 1.0), g_ModelViewProjectionMatrix)
+}
+)";
+    const auto fragment = "void main() { gl_FragColor = vec4(1.0); }";
+    const auto [vs, fs] = compileLinked (vertex, fragment,
+        {{WallpaperEngine::Render::Shaders::AuthoredModelClip, 1}, {"SCENE_ORTHO", 0}});
+    CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("lwe_ModelRows(vec4(displaced, 1.0), g_ModelMatrix)"));
+    CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("lwe_ModelRows(vec4(world), g_ViewProjectionMatrix)"));
+    CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("lwe_ModelRows(vec4(displaced, 1.0), g_ModelViewProjectionMatrix)"));
+    CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("// mul(vec4(displaced, 1.0), g_ModelViewProjectionMatrix)"));
+    REQUIRE_FALSE (GLSLContext::get ().toGlsl (vs, fs, true).first.empty ());
+    CHECK (compileLinked (vertex, fragment, {}).first.find ("lwe_ModelRows") == std::string::npos);
 }
 
 TEST_CASE ("model color shaders retain native clip values until raster export", "[shader][model-clip]") {

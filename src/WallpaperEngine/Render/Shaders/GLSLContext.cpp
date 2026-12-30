@@ -689,9 +689,98 @@ R"(    float lweBase = (texture($tex, $uv.xy).w * texture($tex, $uv.zw).w) * @ga
     vec3 $color = (lweTint * fma(lweBase, lweBase, $detail)) * $mask;)");
 }
 
+void preserveModelArithmetic (std::string& vertex, std::string& fragment) {
+    // A rotating model multiplies both sine terms first and fuses the cosines.
+    if (vertex.find ("vec2(cos(") != std::string::npos && vertex.find ("lwe_ModelRows(") != std::string::npos)
+        rewriteArithmetic (vertex,
+R"(    float $x = $p.x;
+    float $z = $p.z;
+    float $u = $p.x;
+    float $w = $p.z;
+    vec2 $r = vec2(($x * $cs.x) - ($z * $cs.y), ($u * $cs.y) + ($w * $cs.x));
+    $p.x = $r.x;
+    $p.z = $r.y;)",
+R"(    precise vec2 $r = fma($p.xz, $cs.xx, $p.zx * vec2(-$cs.y, $cs.y));
+    $p.x = $r.x;
+    $p.z = $r.y;)");
+    // The scaled V coordinates share the rounded clock products, while
+    // the U coordinate uses an independent multiply-add.
+    if (vertex.find ("v_TexCoord.y *= 4.0;") != std::string::npos)
+        rewriteArithmetic (vertex,
+R"(    v_TexCoord.y *= 4.0;
+    v_TexCoord.y += (g_Time * @speed);
+    v_TexCoord.w *= 4.0;
+    v_TexCoord.w -= (g_Time * @rate);
+    v_TexCoord.z -= (g_Time * @rate);)",
+R"(    precise vec2 lweTime = vec2(g_Time) * vec2(@speed, -@rate);
+    v_TexCoord.yw = fma(v_TexCoord.yw, vec2(4.0), lweTime);
+    v_TexCoord.z = fma(-g_Time, @rate, v_TexCoord.z);)");
+    // Projected planar lookups apply the bump offset after remapping the
+    // projected coordinates, with a separate MAD at each step.
+    if (fragment.find ("v_ScreenPos") != std::string::npos && fragment.find ("v_HalfDir") != std::string::npos) {
+        rewriteArithmetic (fragment,
+R"(    vec2 $uv = ((v_ScreenPos.xy / vec2(v_ScreenPos.z)) * 0.5) + vec2(0.5);
+    vec3 $rgb = texture($tex, $uv + ($bump.yz * @amount)).xyz;)",
+R"(    precise vec2 $uv = fma(v_ScreenPos.xy / vec2(v_ScreenPos.z), vec2(0.5), vec2(0.5));
+    precise vec2 lweBump = fma($bump.yz, vec2(@amount), $uv);
+    vec3 $rgb = texture($tex, lweBump).xyz;)");
+        rewriteArithmetic (fragment,
+R"(    float $alpha = 1.0 - (length(v_WorldPosition) / 3.0);)",
+R"(    float $alpha = fma(-length(v_WorldPosition), 1.0 / 3.0, 1.0);)");
+        rewriteArithmetic (fragment,
+R"(    out_FragColor = vec4(($rgb * $bump.x) + vec3($specular), $alpha);)",
+R"(    out_FragColor = vec4(fma($rgb, vec3($bump.x), vec3($specular)), $alpha);)");
+    }
+    // Native applies the reciprocal view length while adding the light
+    // direction. Rounding the normalized eye first moves narrow highlights.
+    if (vertex.find ("vec3 lwe_MulBasis(") != std::string::npos
+        && fragment.find ("vec3 viewDir = normalize(v_ViewDir);") != std::string::npos
+        && fragment.find ("vec3 ComputeLightSpecular(") != std::string::npos) {
+        constexpr std::string_view cross = "vec3 bitangent = cross(normal, tangent) * signedTangent.w;";
+        if (const auto at = vertex.find (cross); at != std::string::npos && vertex.find ("lweTerm") == std::string::npos)
+            replaceShader5Block (vertex, at, cross.size (), R"(
+    precise vec3 lweTerm = normal.zxy * tangent.yzx;
+    vec3 bitangent = fma(normal.yzx, tangent.zxy, -lweTerm) * signedTangent.w;
+)");
+        constexpr std::string_view recon = "normal.z = sqrt(clamp((1.0 - (normal.x * normal.x)) - (normal.y * normal.y), 0.0, 1.0));";
+        if (const auto at = fragment.find (recon); at != std::string::npos && fragment.find ("lweZ") == std::string::npos)
+            replaceShader5Block (fragment, at, recon.size (), R"(
+    float lweZ = fma(-normal.x, normal.x, 1.0);
+    normal.z = sqrt(clamp(fma(-normal.y, normal.y, lweZ), 0.0, 1.0));
+)");
+        // Only use the varying when every call passes its unmodified unit vector.
+        const auto main = fragment.find ("void main()");
+        if (main == std::string::npos || fragment.find ("lweHalf") != std::string::npos) return;
+        std::string_view body (fragment.data () + main, fragment.size () - main);
+        constexpr std::string_view view = "vec3 viewDir = normalize(v_ViewDir);";
+        if (body.find (view) == std::string_view::npos) return;
+        body.remove_prefix (body.find (view) + view.size ());
+        if (body.find ("ComputeLightSpecular(") == std::string_view::npos) return;
+        while (!body.empty ()) {
+            const auto end = body.find (';');
+            if (end == std::string_view::npos) break;
+            const auto statement = body.substr (0, end);
+            const auto call = statement.find ("ComputeLightSpecular(");
+            if (call != std::string_view::npos) {
+                if (statement.find (", viewDir, specularPower,", call) == std::string_view::npos) return;
+            } else if (statement.find ("viewDir") != std::string_view::npos) {
+                return;
+            }
+            body.remove_prefix (end + 1);
+        }
+        constexpr std::string_view spec = "float specular = max(dot(normalize(viewDir + lightDir), normal), 0.0);";
+        if (const auto at = fragment.find (spec); at != std::string::npos)
+            replaceShader5Block (fragment, at, spec.size (), R"(
+    vec3 lweHalf = fma(v_ViewDir, vec3(inversesqrt(dot(v_ViewDir, v_ViewDir))), lightDir);
+    float specular = max(dot(normalize(lweHalf), normal), 0.0);
+)");
+    }
+}
+
 void preserveArithmetic (std::string& vertex, std::string& fragment) {
     if (preserveNoiseOctaves (vertex)) preserveSoftLight (fragment);
     preserveScrollingCoordinates (vertex);
+    preserveModelArithmetic (vertex, fragment);
     preservePowers (vertex, fragment);
     preserveRamps (fragment);
     // Fuse the vertical scale of an anisotropic distance calculation.
