@@ -3105,6 +3105,9 @@ TEST_CASE ("stock model reflection matches both helper and inline lighting", "[.
     CHECK (direct.find ("fma(screenUV.xxyy, lweScale") != std::string::npos);
     CHECK (direct.find ("(lweSquared * lweSquared) * lweFalloff") != std::string::npos);
     CHECK (direct.find ("rSqr2 / abs((denominator * denominator)") != std::string::npos);
+    const auto diffuse = direct.find ("min(vec3(1.0) - F, vec3(1.0)) * (1.0 - metallic)");
+    REQUIRE (diffuse != std::string::npos);
+    CHECK (direct.find ("min(vec3(1.0) - F, vec3(1.0)) * (1.0 - metallic)", diffuse + 1) != std::string::npos);
 
     Shader shader (assets, "chroma4", combos, overrides, textures, textures, constants);
     const auto driver = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;

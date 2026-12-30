@@ -2301,12 +2301,20 @@ R"(    $color = ($color * min(1.0 - $fresnel, 1.0)) * $reflectivity;)");
                 && driverFragment.find ("vec3 ApplyReflection(") == std::string::npos
                 && driverFragment.find ("float clipReflection =") != std::string::npos;
             preserveGgxArithmetic (driverFragment, vertex.find ("lwe_MulRows(") != std::string::npos, inlineReflection);
-            if (inlineReflection)
+            if (inlineReflection) {
                 rewriteArithmetic (driverFragment,
 R"(    return $base + ((vec3(1.0) - $base) * pow(max(1.0 - $theta, @floor), 5.0));)",
 R"(    float lweFalloff = max(1.0 - $theta, @floor);
     float lweSquared = lweFalloff * lweFalloff;
     return fma(vec3(1.0) - $base, vec3((lweSquared * lweSquared) * lweFalloff), $base);)", "vec3 FresnelSchlick(");
+                // The native diffuse term rounds 1 - F before the metallic
+                // factor. Bound the nonnegative Fresnel term without making
+                // the preceding half-vector and light computations precise.
+                for (const auto entry : { "vec3 ComputePBRLightShadow(", "vec3 ComputePBRLightShadowInfinite(" })
+                    rewriteArithmetic (driverFragment,
+R"(    vec3 $diffuse = (vec3(1.0) - $f) * (1.0 - $metal);)",
+R"(    vec3 $diffuse = min(vec3(1.0) - $f, vec3(1.0)) * (1.0 - $metal);)", entry);
+            }
         }
         if (fragment.find ("v_TexCoordRipple") != std::string::npos) {
             preserveRippleArithmetic (driverFragment,
