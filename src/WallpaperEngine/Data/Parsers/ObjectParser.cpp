@@ -373,6 +373,7 @@ ObjectParser::parseModel3D (const JSON& it, const Project& project, ObjectData b
 
 	offsetRelativeVectorKeys (*base.origin);
 	offsetRelativeVectorKeys (*base.groupScale);
+	offsetRelativeVectorKeys (*base.groupAngles);
 
 	return std::make_unique<Model3D> (
 	    std::move (base),

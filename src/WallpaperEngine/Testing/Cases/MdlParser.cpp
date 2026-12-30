@@ -429,7 +429,7 @@ TEST_CASE ("MDLV submeshes carry as many material paths as the header announces"
     CHECK (mesh.submeshes[0].indices == std::vector<uint32_t> { 0, 1, 2 });
 }
 
-TEST_CASE ("Relative model transforms offset keys before sampling mirrored curves", "[property-animation]") {
+TEST_CASE ("Relative model transforms offset keys before curve sampling", "[property-animation]") {
     using namespace WallpaperEngine::Data::Model;
     using WallpaperEngine::Data::JSON::JSON;
     auto filesystem = std::make_unique<WallpaperEngine::FileSystem::Container> ();
@@ -445,6 +445,11 @@ TEST_CASE ("Relative model transforms offset keys before sampling mirrored curve
             "c1":[{"frame":0,"value":0,"front":{"enabled":true,"x":1,"y":0}},
                   {"frame":30,"value":0.12852,"back":{"enabled":true,"x":-1,"y":0}}]
         }},
+        "angles":{"value":"-1.22173 0 0", "animation":{
+            "relative":true, "options":{"fps":30,"length":180,"mode":"loop"},
+            "c0":[{"frame":72,"value":0,"front":{"enabled":true,"x":1,"y":0}},
+                  {"frame":78,"value":0.94247735,"back":{"enabled":true,"x":-1,"y":0}}]
+        }},
         "scale":{"value":"1 1 1", "animation":{
             "relative":true, "options":{"fps":30,"length":15,"mode":"mirror"},
             "c1":[{"frame":0,"value":0,"front":{"enabled":true,"x":1,"y":0}},
@@ -454,6 +459,12 @@ TEST_CASE ("Relative model transforms offset keys before sampling mirrored curve
     REQUIRE (model->is<Model3D> ());
     REQUIRE (model->origin->animation != nullptr);
     REQUIRE (model->groupScale->animation != nullptr);
+    REQUIRE (model->groupAngles->animation != nullptr);
+    // Captured blink between frames 74 and 75. Adding the angle after sampling
+    // gives -0.7944921 instead and moves the eyelid across a subpixel boundary.
+    constexpr float blink = 2.4948487f;
+    model->groupAngles->animation->advanceCurveClock (blink);
+    CHECK (model->groupAngles->evaluateVec3 (blink) == glm::vec3 (-0.79449207f, 0.0f, 0.0f));
 
     // Reproduce the measured clock at the 297th sample, including mirror turnarounds.
     double time = 0.0001f;

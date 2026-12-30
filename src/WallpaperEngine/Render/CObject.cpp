@@ -230,13 +230,12 @@ glm::mat4 CObject::resolveWorldMatrix () const {
 
     for (int i = count - 1; i >= 0; --i) {
 	auto local = localMatrix (*chain[i], time);
-	// A puppet socket is part of the child transform. Folding it into the parent
-	// first loses precision at subpixel boundaries on attached layers.
+	// Apply the socket in the parent's local space. Rounding the parent
+	// world transform with the socket first can move a child across a pixel.
 	if (i + 1 < count && chain[i]->attachment) {
 	    const auto* parent = m_scene.getObject (chain[i + 1]->id);
 	    if (const auto attachment = parent->getAttachmentTransform (*chain[i]->attachment)) {
-		if (chain[i + 1]->is<Image> ()) local = *attachment * local;
-		else world *= *attachment;
+		local = *attachment * local;
 	    }
 	}
 	world *= local;
