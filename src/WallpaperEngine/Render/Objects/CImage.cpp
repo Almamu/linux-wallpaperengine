@@ -985,14 +985,17 @@ void CImage::selectPuppetAnimations (const double sceneTime) {
 		= std::max (0.0f, playback.visibilityWeight - std::max (deltaTime, 0.0f) / blendTime);
 	}
 
-	const float weight = std::clamp (layer->blend->value->getFloat (), 0.0f, 1.0f) * playback.visibilityWeight;
+	// Additive puppet layers can amplify motion beyond the authored key.
+	const bool additive = layer->additive->value->getBool ();
+	const float blend = std::max (layer->blend->value->getFloat (), 0.0f);
+	const float weight = (additive ? blend : std::min (blend, 1.0f)) * playback.visibilityWeight;
 	if (animation != nullptr) {
 	    this->m_puppetActiveLayers.push_back (
 		{
 		    .animation = animation,
 		    .time = playback.stopped ? 0.0f : playback.time,
 		    .weight = weight,
-		    .additive = layer->additive->value->getBool (),
+		    .additive = additive,
 		    .frame = (playback.stopped ? 0.0f : playback.time) * animation->fps,
 		    .enabled = visible || playback.visibilityWeight > 0.0f,
 		}

@@ -670,6 +670,16 @@ TEST_CASE ("MDL nonadditive layers blend rotations along the shortest quaternion
     }
 }
 
+TEST_CASE ("MDL additive motion can exceed the keyed displacement", "[mdl][animation][additive-weight]") {
+    MdlAnimationData data;
+    data.bones.resize (1);
+    const MdlAnimationClip clip { .boneFrames = {{ { .translation = glm::vec3 (5, 0, 0) } }} };
+    const auto pose = MdlAnimationEvaluator::evaluate (data, {
+	{ .animation = &clip, .weight = 1.2f, .additive = true },
+    });
+    CHECK (pose.worldBones[0][3].x == Catch::Approx (6.0f));
+}
+
 TEST_CASE ("MDL additive layers linearly weight the local rotation delta", "[mdl][animation][additive-rotation]") {
     MdlAnimationData data;
     data.bones.resize (1);

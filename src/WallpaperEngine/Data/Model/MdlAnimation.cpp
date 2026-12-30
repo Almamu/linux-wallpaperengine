@@ -157,14 +157,14 @@ void composeLayer (
     MdlBoneFrame& pose, const MdlBoneFrame& reference, const MdlBoneFrame& sampled,
     const MdlActiveAnimation& layer
 ) {
-    const float weight = std::clamp (layer.weight, 0.0f, 1.0f);
     if (layer.additive) {
+	const float weight = std::max (layer.weight, 0.0f);
 	pose.translation += (sampled.translation - reference.translation) * weight;
 	const glm::quat delta = glm::conjugate (reference.rotation) * sampled.rotation;
 	pose.rotation *= blendRotation (glm::quat (1.0f, 0.0f, 0.0f, 0.0f), delta, weight);
 	pose.scale += (sampled.scale - reference.scale) * weight;
     } else {
-	pose = blendPose (pose, sampled, weight);
+	pose = blendPose (pose, sampled, std::clamp (layer.weight, 0.0f, 1.0f));
     }
 }
 
