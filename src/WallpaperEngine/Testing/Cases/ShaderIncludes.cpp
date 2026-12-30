@@ -3095,7 +3095,10 @@ TEST_CASE ("stock model reflection matches both helper and inline lighting", "[.
     ComboMap combos { { "LIGHTING", 1 }, { "LIGHTS_POINT", 1 }, { "LIGHTS_DIRECTIONAL", 1 },
                       { "REFLECTION", 1 }, { "PBRMASKS", 1 }, { "EMISSIVE_MAP", 1 } };
     Shader flat (assets, "chroma4", combos, overrides, textures, textures, constants);
-    CHECK (GLSLContext::get ().toGlsl (flat.vertex (), flat.fragment ()).second.find ("lweProjected") == std::string::npos);
+    const auto flatFragment = GLSLContext::get ().toGlsl (flat.vertex (), flat.fragment ()).second;
+    CHECK (flatFragment.find ("lweProjected") == std::string::npos);
+    CHECK (flatFragment.find ("lweFalloff") == std::string::npos);
+    CHECK (flatFragment.find ("lwePigment") == std::string::npos);
     combos[WallpaperEngine::Render::Shaders::AuthoredModelClip] = 1;
     combos["SCENE_ORTHO"] = 0;
     Shader model (assets, "generic4", combos, overrides, textures, textures, constants);
@@ -3126,6 +3129,8 @@ TEST_CASE ("stock model reflection matches both helper and inline lighting", "[.
     REQUIRE (main != std::string::npos);
     REQUIRE (helper < main);
     CHECK (driver.find ("lweFalloff") == std::string::npos);
+    CHECK (driver.find ("lwePigment = fma(pigmentFactor, pigmentFactor * pigmentFactor, -0.25);", main) != std::string::npos);
+    CHECK (driver.find ("light = fma(vec3(lwePigment * g_TintPigmentation)", main) != std::string::npos);
     CHECK (driver.find ("lweProjected = fma(g_ViewProjectionMatrix[2].xyz", helper) < main);
     CHECK (driver.find ("lweDisplaced = fma(normal.xy * ((fresnelTerm * fresnelTerm)", helper) < main);
     CHECK (driver.find ("fma(screenUV.xxyy, lweScale", helper) < main);

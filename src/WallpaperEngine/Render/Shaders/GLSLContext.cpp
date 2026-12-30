@@ -795,6 +795,20 @@ R"(    precise float lweView2 = fma(v_ViewDir.z, v_ViewDir.z, fma(v_ViewDir.y, v
     precise vec3 $view = v_ViewDir.xyz * inversesqrt(lweView2);
     precise float lweNorm2 = fma(v_WorldNormal.z, v_WorldNormal.z, fma(v_WorldNormal.y, v_WorldNormal.y, v_WorldNormal.x * v_WorldNormal.x));
     precise vec3 $normal = v_WorldNormal * inversesqrt(lweNorm2);)");
+
+        // The pigment curve feeds a fused cube-minus-bias into the
+        // luminance tint. Preserve the unshifted cube for any other use.
+        constexpr std::string_view cube = "    pigmentFactor *= (pigmentFactor * pigmentFactor);";
+        if (vertex.find ("lwe_ModelRows(") != std::string::npos
+            && fragment.find (cube, fragment.find ("void main()")) != std::string::npos
+            && rewriteArithmetic (fragment,
+R"(    $light += ((vec3(pigmentFactor - 0.25) * g_TintPigmentation) * dot($light, vec3(@r, @g, @b)));)",
+R"(    $light = fma(vec3(lwePigment * g_TintPigmentation), vec3(dot($light, vec3(@r, @g, @b))), $light);)", cube)) {
+            fragment.insert (fragment.find (cube, fragment.find ("void main()")), R"(#ifdef GL_ARB_gpu_shader5
+    float lwePigment = fma(pigmentFactor, pigmentFactor * pigmentFactor, -0.25);
+#endif
+)");
+        }
     }
     // A rotating model multiplies both sine terms first and fuses the cosines.
     if (vertex.find ("vec2(cos(") != std::string::npos && vertex.find ("lwe_ModelRows(") != std::string::npos)
