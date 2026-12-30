@@ -2914,10 +2914,14 @@ void CImage::updateFinalPassVisibility (const bool force) {
     // different texel, including on filtered layers displaced by parallax.
     const bool parallaxImage = model.autosize && !m_image.parent && m_image.effects.empty ()
         && getScene ().getScene ().camera.parallax.enabled->value->getBool ();
+    const auto& material = pass->getPass ();
+    const bool legacyParallax = parallaxImage && material.shader == "genericimage2"
+        && material.combos.size () == 1 && material.combos.contains ("VERSION") && material.combos.at ("VERSION") == 2;
     const bool localImage = route.samplesSourceTexture && m_texcoordScene != GL_NONE
         && route.sceneTexcoord == m_texcoordScene && usesCanvasProjection ()
         && ((m_texture->getFlags () & TextureFlags_NoInterpolation) || parallaxImage)
-        && !m_texture->isAnimated () && pass->getPass ().shader == "genericimage4" && pass->getPass ().combos.empty ();
+        && !m_texture->isAnimated ()
+        && ((material.shader == "genericimage4" && material.combos.empty ()) || legacyParallax);
     // Unpadded point sprites use the full target UVs and the corresponding local corners.
     const bool unitQuad = m_texcoordTarget != GL_NONE && route.sceneTexcoord == m_texcoordTarget;
     if ((!route.samplesSourceTexture || localImage || unitQuad || m_alignedPlanarProjection)
