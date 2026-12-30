@@ -449,6 +449,261 @@ void replaceShader5Block (std::string& source, size_t start, size_t size, const 
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// Match complete statements in SPIRV-Cross's canonical GLSL. $names bind
+// identifiers and @names bind decimal literals. A repeated operand must
+// refer to the same value. Keep every authored operand in the lowering.
+bool rewriteArithmetic (std::string& source, std::string_view pattern, std::string_view replacement) {
+    constexpr std::string_view letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+    constexpr std::string_view identifiers = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789";
+    std::unordered_map<std::string_view, std::string_view> operands;
+    const auto next = [] (std::string_view& text) {
+        auto key = text.substr (0, text.find_first_not_of ("abcdefghijklmnopqrstuvwxyz", 1));
+        text.remove_prefix (key.size ());
+        return key;
+    };
+    const auto match = [&] (std::string_view input) -> size_t {
+        const auto size = input.size ();
+        auto rule = pattern;
+        operands.clear ();
+        while (!rule.empty ()) {
+            if (input.empty ()) return 0;
+            if (rule.front () != '$' && rule.front () != '@') {
+                if (rule.front () != input.front ()) return 0;
+                input.remove_prefix (1);
+                rule.remove_prefix (1);
+                continue;
+            }
+            const auto key = next (rule);
+            const bool name = key.front () == '$';
+            auto value = input.substr (0, input.find_first_not_of (name ? identifiers : "0123456789."));
+            if (value.empty ()) return 0;
+            if (name && letters.find (value.front ()) == std::string_view::npos) return 0;
+            if (!name && value.find ('.') == std::string_view::npos) return 0;
+            const auto [it, added] = operands.emplace (key, value);
+            if (!added && it->second != value) return 0;
+            input.remove_prefix (value.size ());
+        }
+        if (!input.starts_with ('\n')) return 0;
+        // Only a matrix-vector product has four clip columns. An authored
+        // scalar or component-wise multiply can have the same spelling.
+        if (operands.contains ("$matrix")
+            && source.find ("mat4 " + std::string (operands.at ("$matrix")) + ";") == std::string::npos) return 0;
+        if (operands.contains ("@hi") && operands.at ("@lo") == operands.at ("@hi")) return 0;
+        if (operands.contains ("@outer") && operands.at ("@outer") == "0.0") return 0;
+        return size - input.size ();
+    };
+
+    const auto start = pattern.starts_with ("    ") ? source.find ("void main()") : 0;
+    for (size_t pos = source.find ('\n', start); pos != std::string::npos; pos = source.find ('\n', pos + 1)) {
+        const size_t size = match (std::string_view (source).substr (pos + 1));
+        if (!size) continue;
+
+        // Do not shadow an authored helper or a local declared by a previous rule.
+        std::string block;
+        while (!replacement.empty ()) {
+            if (replacement.front () == '$' || replacement.front () == '@')
+                block += operands.at (next (replacement));
+            else {
+                if (replacement.starts_with ("lwe")
+                    && source.find (replacement.substr (0, replacement.find_first_not_of (identifiers))) != std::string::npos)
+                    return false;
+                block += replacement.front ();
+                replacement.remove_prefix (1);
+            }
+        }
+        replaceShader5Block (source, pos + 1, size, block + "\n");
+        return true;
+    }
+    return false;
+}
+
+// Fold the octave frequency into the dependent UV scale, applying
+// aspect correction before frequency on the unscaled coordinates.
+bool preserveNoiseOctaves (std::string& vertex) {
+    return vertex.find (".zw * vec2(") != std::string::npos && rewriteArithmetic (vertex,
+R"(    vec2 $tmp = (($uv - vec2($t * @speed)) * $scale) * @freq;
+    $noise.z = $tmp.x;
+    $noise.w = $tmp.y;
+    $noise *= vec4($ratio, 1.0, $ratio, 1.0);
+    vec2 $first = $noise.xy * vec2(@x, @y);
+    $other.x = $first.x;
+    $other.y = $first.y;
+    vec2 $second = $noise.zw * vec2(@z, @w);)",
+R"(    vec2 $tmp = ($uv - vec2($t * @speed)) * $scale;
+    $noise.zw = $tmp;
+    $noise *= vec4($ratio, 1.0, $ratio, 1.0);
+    vec2 $first = $noise.xy * vec2(@x, @y);
+    $other.x = $first.x;
+    $other.y = $first.y;
+    vec2 $second = $noise.zw * (vec2(@z, @w) * @freq);
+    $noise.zw *= @freq;
+    $tmp *= @freq;)");
+}
+
+// Fuse only the two soft-light polynomials, leaving custom blend modes alone.
+void preserveSoftLight (std::string& fragment) {
+    rewriteArithmetic (fragment,
+R"(vec3 $fn(int $mode, vec3 $a, vec3 $b, float $opacity)
+{
+    float $x;
+    if ($b.x < 0.5)
+    {
+        $x = ((2.0 * $a.x) * $b.x) + (($a.x * $a.x) * (1.0 - (2.0 * $b.x)));
+    }
+    else
+    {
+        $x = (sqrt($a.x) * ((2.0 * $b.x) - 1.0)) + ((2.0 * $a.x) * (1.0 - $b.x));
+    }
+    float $y;
+    if ($b.y < 0.5)
+    {
+        $y = ((2.0 * $a.y) * $b.y) + (($a.y * $a.y) * (1.0 - (2.0 * $b.y)));
+    }
+    else
+    {
+        $y = (sqrt($a.y) * ((2.0 * $b.y) - 1.0)) + ((2.0 * $a.y) * (1.0 - $b.y));
+    }
+    float $z;
+    if ($b.z < 0.5)
+    {
+        $z = ((2.0 * $a.z) * $b.z) + (($a.z * $a.z) * (1.0 - (2.0 * $b.z)));
+    }
+    else
+    {
+        $z = (sqrt($a.z) * ((2.0 * $b.z) - 1.0)) + ((2.0 * $a.z) * (1.0 - $b.z));
+    }
+    return mix($a, vec3($x, $y, $z), vec3($opacity));
+})",
+R"(vec3 $fn(int $mode, vec3 $a, vec3 $b, float $opacity)
+{
+    precise vec3 lweLow = fma($a + $a, $b, (1.0 - 2.0 * $b) * ($a * $a));
+    vec3 lweHigh = fma(sqrt($a), 2.0 * $b - 1.0, ($a + $a) * (1.0 - $b));
+    return mix($a, mix(lweHigh, lweLow, lessThan($b, vec3(0.5))), vec3($opacity));
+})");
+}
+
+void preserveScrollingCoordinates (std::string& vertex) {
+    if (vertex.find (" + vec2(") != std::string::npos)
+        rewriteArithmetic (vertex,
+R"(    $out = vec4($uv + vec2($time * @speed), ($uv * @scale) - vec2($time * @reverse));)",
+R"(    precise vec4 lweScroll = fma(vec4($time), vec4(@speed, @speed, -@reverse, -@reverse),
+                                 vec4($uv, $uv * @scale));
+    $out = lweScroll;)");
+
+    // The second octave can have a different horizontal scale. Use
+    // the incoming four coordinates so preceding assignments survive.
+    if (vertex.find (".w += (") != std::string::npos)
+        rewriteArithmetic (vertex,
+R"(    $uv *= vec4(@scale);
+    $uv.x += ($time * @x);
+    $uv.x *= @zoom;
+    $uv.z = ($uv.z * @stretch) + ($time * (-@z));
+    $uv.y += ($time * @y);
+    $uv.w += ($time * @w);
+    gl_Position = $matrix * vec4($pos, 1.0);)",
+R"(    precise vec4 lweOffset = vec4($time) * vec4(@x, @y, -@z, @w);
+    precise vec4 lweUV = fma($uv, vec4(@scale, @scale, @scale * @stretch, @scale), lweOffset);
+    $uv = vec4(lweUV.x * @zoom, lweUV.yzw);
+    precise vec4 lweClip = $matrix[0] * $pos.x;
+    lweClip = fma($matrix[1], vec4($pos.y), lweClip);
+    lweClip = fma($matrix[2], vec4($pos.z), lweClip);
+    gl_Position = lweClip + $matrix[3];)");
+}
+
+void preservePowers (std::string& vertex, std::string& fragment) {
+    // X-first projection and lighting dots, followed by two rounded squares.
+    if (vertex.find (", 4.0);") != std::string::npos)
+        rewriteArithmetic (vertex,
+R"(    gl_Position = $matrix * vec4($pos, 1.0);
+    vec3 $dir = normalize($eye - $pos);
+    float $dot = dot($dir, $normal);
+    float $d = ($dot * @gain) + @bias;
+    $d = pow($d, 4.0);)",
+R"(    precise vec4 lweClip = $matrix[0] * $pos.x;
+    lweClip = fma($matrix[1], vec4($pos.y), lweClip);
+    lweClip = fma($matrix[2], vec4($pos.z), lweClip);
+    gl_Position = lweClip + $matrix[3];
+    precise vec3 $dir = $eye - $pos;
+    precise float lweNorm = fma($dir.z, $dir.z, fma($dir.y, $dir.y, $dir.x * $dir.x));
+    $dir *= inversesqrt(lweNorm);
+    precise float $dot = fma($dir.z, $normal.z, fma($dir.y, $normal.y, $dir.x * $normal.x));
+    precise float $d = fma($dot, @gain, @bias);
+    $d *= $d;
+    $d *= $d;)");
+
+    // A fifth power used as the mix weight also fuses into the color delta.
+    if (fragment.find (", 5.0);") != std::string::npos)
+        rewriteArithmetic (fragment,
+R"(    $v = pow($v, 5.0);
+    vec3 $mix = mix($color * $v, vec3($v), vec3($v));)",
+R"(    precise float lweSquare = $v * $v;
+    precise float lweFourth = lweSquare * lweSquare;
+    precise float lweFifth = lweFourth * $v;
+    precise vec3 lweTint = $color * lweFifth;
+    precise vec3 lweDelta = fma(vec3($v), vec3(lweFourth), -lweTint);
+    $v = lweFifth;
+    precise vec3 $mix = fma(vec3(lweFifth), lweDelta, lweTint);)");
+}
+
+// Fold both constant edges into an affine ramp before applying the cubic.
+// Keep the lower edge of descending ramps in the same expression as the scale.
+void preserveRamps (std::string& fragment) {
+    if (fragment.find ("smoothstep(") == std::string::npos) return;
+    if (fragment.find ("pow(smoothstep(") != std::string::npos)
+        rewriteArithmetic (fragment,
+R"(    float $alpha = pow(smoothstep(@lo, @hi, $radius), 2.0);)",
+R"(    const float lweScale = 1.0 / (@hi - @lo);
+    precise float lweRamp = fma($radius, lweScale, -@lo * lweScale);
+    float $alpha = pow(smoothstep(0.0, 1.0, lweRamp), 2.0);)");
+
+    if (fragment.find (" = smoothstep(") != std::string::npos)
+        rewriteArithmetic (fragment,
+R"(    $flash = smoothstep(@lo, @hi, $flash) * $color.x;)",
+R"(    {
+        const float lweScale = 1.0 / (@hi - @lo);
+        precise float lweRamp = clamp(fma($flash, lweScale, -@lo * lweScale), 0.0, 1.0);
+        $flash = ((lweRamp * lweRamp) * fma(lweRamp, -2.0, 3.0)) * $color.x;
+    })");
+
+    // A precise multiply-add with zero rounds the scaled sample before
+    // the mask without clipping values outside the UNORM range.
+    if (fragment.find ("pow((texture(") != std::string::npos)
+        rewriteArithmetic (fragment,
+R"(    float $layer = pow((texture($tex, $uv.xy).w * texture($tex, $uv.zw).w) * @gain, 2.0);
+    float $mask = smoothstep(@outer, 0.0, length($pos - vec2(@center))) * @strength;
+    float $detail = texture($grain, $coord).w * @noise;
+    $detail *= smoothstep(@lo, @hi, length($pos - vec2(@center)));
+    vec3 $color = (mix($a, $b, vec3($pos.y * $pos.y)) * ($layer + $detail)) * $mask;)",
+R"(    float lweBase = (texture($tex, $uv.xy).w * texture($tex, $uv.zw).w) * @gain;
+    float $layer = lweBase * lweBase;
+    precise vec2 lweRel = $pos - vec2(@center);
+    precise float lweRadius = sqrt(fma(lweRel.y, lweRel.y, lweRel.x * lweRel.x));
+    float lweFalloff = max(fma(lweRadius, -1.0 / @outer, 1.0), 0.0);
+    float $mask = (lweFalloff * lweFalloff) * fma(lweFalloff, -2.0, 3.0) * @strength;
+    precise float lweSample = fma(texture($grain, $coord).w, @noise, 0.0);
+    float $detail = lweSample;
+    const float lweWeight = 1.0 / (@hi - @lo);
+    float lweAmount = clamp(fma(lweRadius, lweWeight, -@lo * lweWeight), 0.0, 1.0);
+    $detail *= (lweAmount * lweAmount) * fma(lweAmount, -2.0, 3.0);
+    vec3 lweTint = fma(vec3($pos.y * $pos.y), $b - $a, $a);
+    vec3 $color = (lweTint * fma(lweBase, lweBase, $detail)) * $mask;)");
+}
+
+void preserveArithmetic (std::string& vertex, std::string& fragment) {
+    if (preserveNoiseOctaves (vertex)) preserveSoftLight (fragment);
+    preserveScrollingCoordinates (vertex);
+    preservePowers (vertex, fragment);
+    preserveRamps (fragment);
+    // Fuse the vertical scale of an anisotropic distance calculation.
+    if (fragment.find (" - vec2(") != std::string::npos) {
+        for (const std::string uv : { "$uv", "$uv.xy" }) {
+            const auto delta = "    vec2 $delta = (" + uv + " - vec2(@x, @y)) * vec2(@width, ";
+            if (rewriteArithmetic (fragment, delta + "@base - ($bend * @scale));",
+                                   delta + "dot(vec2(@base, -$bend), vec2(1.0, @scale)));")) break;
+        }
+    }
+}
+
 // This model already flips clip Y. A second flip in the world-space
 // derivatives reverses its lighting normal. D3D uses coarse derivatives.
 void preserveGridLighting (std::string& source) {
@@ -533,27 +788,6 @@ void preserveHelixProjection (std::string& source) {
 )");
 }
 
-// Both the opaque and fading cloud layers use the same radial gradient.
-void preserveCloudGradient (std::string& source) {
-    const auto start = source.find ("float clouds = ", source.find ("void main()"));
-    const auto end = source.find ("float alpha = ", start);
-    if (end == std::string::npos || source.find ("vec3 albedo = ", start) >= end) return;
-    replaceShader5Block (source, start, end - start, R"(
-    float clouds = (texture(g_Texture0, a_TexCloudsCoord.xy).w * texture(g_Texture0, a_TexCloudsCoord.zw).w) * 1.4;
-    precise vec2 rel = v_TexCoord - vec2(0.5);
-    precise float d = sqrt(fma(rel.y, rel.y, rel.x * rel.x));
-    float z = max(fma(d, -1.0 / 1.2, 1.0), 0.0);
-    float vignette = (z * z) * fma(z, -2.0, 3.0) * 2.0;
-    // Keep the sampled UNORM scale rounded before multiplying by the radial mask.
-    float pattern = clamp(texture(g_Texture1, v_TexCoordPattern).w * 0.1, 0.0, 1.0);
-    const float patternScale = 1.0 / (0.7 - 0.1);
-    float v = clamp(fma(d, patternScale, -0.1 * patternScale), 0.0, 1.0);
-    pattern *= (v * v) * fma(v, -2.0, 3.0);
-    vec3 tint = fma(vec3(v_TexCoord.y * v_TexCoord.y), g_Tint2 - g_Tint, g_Tint);
-    vec3 albedo = (tint * fma(clouds, clouds, pattern)) * vignette;
-)");
-}
-
 // Round the scroll rate product before adding it to the scaled V coordinate.
 void preserveCurveScroll (std::string& source) {
     const auto start = source.find ("v_TexCoord = ", source.find ("void main()"));
@@ -562,88 +796,6 @@ void preserveCurveScroll (std::string& source) {
     replaceShader5Block (source, start, end - start + 1, R"(
     precise float coord = fma(g_Time * g_CurveSpeed, 0.1, a_TexCoord.y * g_CurveFreq);
     v_TexCoord = vec2(a_TexCoord.x, coord);
-)");
-}
-
-// Keep the two cloud scrolls fused at the vertices. Rounding the time
-// offsets separately moves whole scanlines across a texture filter boundary.
-void preserveCloudScroll (std::string& source) {
-    const auto start = source.find ("a_TexCloudsCoord = ", source.find ("void main()"));
-    const auto end = source.find (';', start);
-    if (end == std::string::npos) return;
-    replaceShader5Block (source, start, end - start + 1, R"(
-    precise vec4 clouds = fma(vec4(g_Time), vec4(0.03, 0.03, -0.0111, -0.0111),
-                              vec4(a_TexCoord, a_TexCoord * 2.0));
-    a_TexCloudsCoord = clouds;
-)");
-}
-
-// The glow shader computes the fifth power by squaring twice, then fuses
-// the final multiply into the color difference before blending.
-void preserveTechnoGlow (std::string& source) {
-    const auto start = source.find ("glow = pow(glow, 5.0);", source.find ("void main()"));
-    const auto end = source.find ("out_FragColor = ", start);
-    if (end == std::string::npos || source.find ("vec3 result = mix(", start) >= end) return;
-    replaceShader5Block (source, start, end - start, R"(
-    precise float square = glow * glow;
-    precise float fourth = square * square;
-    precise float fifth = fourth * glow;
-    precise vec3 tint = v_Color * fifth;
-    precise vec3 delta = fma(vec3(glow), vec3(fourth), -tint);
-    precise vec3 result = fma(vec3(fifth), delta, tint);
-)");
-}
-
-// Accumulate clip position and the two lighting dots X-first. The
-// fourth-power highlight rounds after each square.
-void preserveHexLighting (std::string& source) {
-    const auto start = source.find ("gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 1.0);", source.find ("void main()"));
-    const auto end = source.find (';', source.find ("v_Dot = ", start));
-    if (end == std::string::npos || source.find ("d = pow(d, 4.0);", start) >= end) return;
-    replaceShader5Block (source, start, end - start + 1, R"(
-    precise vec4 clip = g_ModelViewProjectionMatrix[0] * a_Position.x;
-    clip = fma(g_ModelViewProjectionMatrix[1], vec4(a_Position.y), clip);
-    clip = fma(g_ModelViewProjectionMatrix[2], vec4(a_Position.z), clip);
-    gl_Position = clip + g_ModelViewProjectionMatrix[3];
-    precise vec3 eyeDir = g_EyePosition - a_Position;
-    precise float norm = fma(eyeDir.z, eyeDir.z, fma(eyeDir.y, eyeDir.y, eyeDir.x * eyeDir.x));
-    eyeDir *= inversesqrt(norm);
-    precise float facing = fma(eyeDir.z, a_Normal.z, fma(eyeDir.y, a_Normal.y, eyeDir.x * a_Normal.x));
-    precise float d = fma(facing, 0.5, 0.5);
-    d *= d;
-    d *= d;
-    v_Dot = (abs(facing) * d) * 12.0;
-)");
-}
-
-// Fuse the narrow flash ramp with its pre-scaled lower edge. Subtracting
-// the edge first shifts the highlight across an 8-bit rounding boundary.
-void preserveHexFlash (std::string& source) {
-    const auto start = source.find ("flash = smoothstep(", source.find ("float flash = "));
-    const auto end = source.find (';', start);
-    if (end == std::string::npos || source.find ("* albedo.x", start) >= end) return;
-    replaceShader5Block (source, start, end - start + 1, R"(
-    const float scale = 1.0 / (0.2 - 0.19);
-    precise float f = clamp(fma(flash, scale, -0.19 * scale), 0.0, 1.0);
-    flash = ((f * f) * fma(f, -2.0, 3.0)) * albedo.x;
-)");
-}
-
-// The orbit clouds round the time offsets before fusing them with the two
-// UV scales. Filtered samples also depend on X-first clip accumulation.
-void preserveOrbitClouds (std::string& source) {
-    constexpr std::string_view projection = "gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 1.0);";
-    const auto start = source.find ("v_TexCoord *= ", source.find ("void main()"));
-    const auto end = source.find (projection, start);
-    if (end == std::string::npos || source.find ("v_TexCoord.w += ", start) >= end) return;
-    replaceShader5Block (source, start, end - start + projection.size (), R"(
-    precise vec4 offset = vec4(g_Time) * vec4(0.01, 0.2, -0.01, 0.3);
-    precise vec4 uv = fma(a_TexCoord.xyxy, vec4(1.2, 1.2, 12.0, 1.2), offset);
-    v_TexCoord = vec4(uv.x * 10.0, uv.yzw);
-    precise vec4 clip = g_ModelViewProjectionMatrix[0] * a_Position.x;
-    clip = fma(g_ModelViewProjectionMatrix[1], vec4(a_Position.y), clip);
-    clip = fma(g_ModelViewProjectionMatrix[2], vec4(a_Position.z), clip);
-    gl_Position = clip + g_ModelViewProjectionMatrix[3];
 )");
 }
 
@@ -1733,13 +1885,8 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         if (lensFlare) {
             preserveFlareArithmetic (driverFragment);
         }
-        if (fragment.find ("// Legacy arithmetic cloudsbg\n") != std::string::npos) {
-            // The native horizon scale fuses the vertical bend with its base value.
-            constexpr std::string_view bend = "1.5 - (horizonBend * 0.300000011920928955078125)";
-            if (const auto at = driverFragment.find (bend); at != std::string::npos)
-                driverFragment.replace (at, bend.size (), "dot(vec2(1.5, -horizonBend), vec2(1.0, 0.3))");
-        }
         auto driverVertex = vertexCompiler.compile ();
+        preserveArithmetic (driverVertex, driverFragment);
         if (worley) preserveWorleyProjection (driverVertex);
         if (worleyGain) preserveWorleyGain (driverFragment);
         if (fragment.find ("// Legacy arithmetic neongrid\n") != std::string::npos) {
@@ -1756,20 +1903,6 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         if (vertex.find ("// Legacy arithmetic curve\n") != std::string::npos) {
             preserveCurveScroll (driverVertex);
         }
-        if (vertex.find ("// Legacy arithmetic bg\n") != std::string::npos) {
-            preserveCloudScroll (driverVertex);
-            preserveCloudGradient (driverFragment);
-        }
-        if (vertex.find ("// Legacy arithmetic technoglow\n") != std::string::npos) {
-            preserveTechnoGlow (driverFragment);
-        }
-        if (vertex.find ("// Legacy arithmetic technohex\n") != std::string::npos) {
-            preserveHexLighting (driverVertex);
-            preserveHexFlash (driverFragment);
-        }
-        if (vertex.find ("// Legacy arithmetic technoorbit\n") != std::string::npos) {
-            preserveOrbitClouds (driverVertex);
-        }
         if (vertex.find ("// Legacy arithmetic composelayer\n") != std::string::npos) {
             preserveCompositionProjection (driverVertex);
         }
@@ -1784,17 +1917,6 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         }
         if (vertex.find ("// Processed shader genericparticle\n") != std::string::npos) {
             preserveTrailArithmetic (driverVertex, driverFragment);
-        }
-        if (fragment.find ("// Legacy arithmetic neonsun\n") != std::string::npos) {
-            // Stock folds the halo edges into scale and bias before evaluating smoothstep.
-            const auto at = driverFragment.find ("float glowAlpha = pow(smoothstep(");
-            const auto end = driverFragment.find (';', at);
-            if (end != std::string::npos)
-                replaceShader5Block (driverFragment, at, end - at + 1, R"(
-    const float scale = 1.0 / (0.045 - 0.08);
-    precise float radius = fma(sunRadius, scale, -0.08 * scale);
-    float glowAlpha = pow(smoothstep(0.0, 1.0, radius), 2.0);
-)");
         }
         if (fragment.find ("// Legacy arithmetic neongrid\n") != std::string::npos) {
             preserveGridLighting (driverFragment);

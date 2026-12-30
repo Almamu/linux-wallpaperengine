@@ -2402,3 +2402,303 @@ void main() {
     CHECK (active (context.toGlsl (native.first, native.second).first).find (epilogue) == std::string::npos);
     CHECK (active (context.toGlsl (native.first, native.second, true).first) == authored);
 }
+
+namespace {
+std::pair<std::string, std::string> translateArithmetic (
+    const std::string& vertex, const std::string& fragment, const ComboMap& combos, bool modelClip = false
+) {
+    const auto sources = compileLinked (vertex, fragment, combos);
+    auto result = GLSLContext::get ().toGlsl (sources.first, sources.second, modelClip);
+    REQUIRE_FALSE (result.first.empty ());
+    REQUIRE_FALSE (result.second.empty ());
+    result.first = result.first.substr (0, result.first.find ("#if 0"));
+    result.second = result.second.substr (0, result.second.find ("#if 0"));
+    return result;
+}
+
+constexpr auto passthroughVertex = "void main() { gl_Position = vec4(0.0); }";
+} // namespace
+
+TEST_CASE ("two cloud layers keep fused scroll and radial gradient arithmetic", "[shader][arithmetic]") {
+    const std::string vertex = R"(
+attribute vec2 a_UV;
+varying vec2 v_RampUV;
+varying vec4 v_Scroll;
+uniform float u_Clock;
+uniform vec4 u_ScrollBias;
+void main() {
+    gl_Position = vec4(a_UV, 0.0, 1.0);
+    v_RampUV = a_UV;
+    v_Scroll = vec4(a_UV + u_Clock * 0.04, a_UV * 3.0 - u_Clock * 0.02)
+#if CUSTOM
+        + u_ScrollBias
+#endif
+    ;
+}
+)";
+    const std::string fragment = R"(
+uniform sampler2D u_Field;
+uniform sampler2D u_Detail;
+uniform vec3 u_TintA;
+uniform vec3 u_TintB;
+uniform vec3 u_ColorBias;
+varying vec2 v_RampUV;
+varying vec4 v_Scroll;
+void main() {
+    float density = pow(texture(u_Field, v_Scroll.xy).a * texture(u_Field, v_Scroll.zw).a * 1.25, 2.0);
+    float rim = smoothstep(1.4, 0.0, length(v_RampUV - 0.5)) * 2.0;
+    float detail = texture(u_Detail, v_RampUV).a * 0.125;
+    detail *= smoothstep(0.125, 0.75, length(v_RampUV - 0.5));
+    vec3 color = mix(u_TintA, u_TintB, v_RampUV.y * v_RampUV.y) * (density + detail) * rim
+#if CUSTOM
+        + u_ColorBias
+#endif
+    ;
+    float opacity = 1.0;
+#if GRADIENT_FADE
+    opacity = smoothstep(0.25, 0.4, abs(v_RampUV.y - 0.5));
+#endif
+    gl_FragColor = vec4(color, opacity);
+}
+)";
+    for (int custom : { 0, 1 }) {
+        for (int fade : { 0, 1 }) {
+            CAPTURE (custom, fade);
+            const auto [v, f] = translateArithmetic (vertex, fragment, { { "CUSTOM", custom }, { "GRADIENT_FADE", fade } });
+            CHECK ((v.find ("fma(vec4(") != std::string::npos) == !custom);
+            CHECK ((f.find ("float lweRadius") != std::string::npos) == !custom);
+            CHECK ((v.find (" + u_ScrollBias") != std::string::npos) == bool (custom));
+            CHECK ((f.find (" + u_ColorBias") != std::string::npos) == bool (custom));
+        }
+    }
+}
+
+TEST_CASE ("a fifth-power glow blends using the measured multiply order", "[shader][arithmetic]") {
+    const std::string fragment = R"(
+uniform sampler2D u_Mask;
+uniform vec2 u_UV;
+uniform vec3 u_Tint;
+uniform vec3 u_GlowBias;
+void main() {
+    float strength = texture(u_Mask, u_UV).x;
+    strength = pow(strength, 5.0);
+    vec3 color = mix(u_Tint * strength, vec3(strength), strength)
+#if CUSTOM
+        + u_GlowBias
+#endif
+    ;
+    gl_FragColor = vec4(color, 0.75);
+}
+)";
+    for (int custom : { 0, 1 }) {
+        CAPTURE (custom);
+        const auto [v, f] = translateArithmetic (passthroughVertex, fragment, { { "CUSTOM", custom } });
+        CHECK ((f.find ("precise float lweFourth") != std::string::npos) == !custom);
+        CHECK ((f.find (" + u_GlowBias") != std::string::npos) == bool (custom));
+    }
+}
+
+TEST_CASE ("mesh highlights keep clip, facing and flash arithmetic", "[shader][arithmetic]") {
+    const std::string vertex = R"(
+attribute vec3 a_Vertex;
+attribute vec3 a_SurfaceNormal;
+uniform mat4 u_ClipMatrix;
+uniform vec3 u_View;
+uniform vec4 u_ClipBias;
+uniform float u_FacingBias;
+varying float v_Highlight;
+void main() {
+    gl_Position = u_ClipMatrix * vec4(a_Vertex, 1.0)
+#if CUSTOM
+        + u_ClipBias
+#endif
+    ;
+    vec3 view = normalize(u_View - a_Vertex);
+    float facing = dot(view, a_SurfaceNormal);
+    float amount = facing * 0.5 + 0.5;
+    amount = pow(amount, 4.0);
+    amount *= abs(facing);
+    v_Highlight = amount * 10.0
+#if CUSTOM
+        + u_FacingBias
+#endif
+    ;
+}
+)";
+    const std::string fragment = R"(
+uniform sampler2D u_Mask;
+uniform vec2 u_UV;
+uniform float u_FlashBias;
+varying float v_Highlight;
+void main() {
+    vec3 sampleColor = texture(u_Mask, u_UV).rgb;
+    float pulse = sampleColor.y - sampleColor.z;
+    pulse = smoothstep(0.23, 0.25, pulse) * sampleColor.x
+#if CUSTOM
+        + u_FlashBias
+#endif
+    ;
+    gl_FragColor = vec4(vec3(pulse * v_Highlight), 1.0);
+}
+)";
+    for (int custom : { 0, 1 }) {
+        CAPTURE (custom);
+        const auto [v, f] = translateArithmetic (vertex, fragment, { { "CUSTOM", custom } }, true);
+        CHECK ((v.find ("precise vec4 lweClip") != std::string::npos) == !custom);
+        CHECK ((v.find ("float lweNorm") != std::string::npos) == !custom);
+        CHECK ((f.find ("float lweRamp") != std::string::npos) == !custom);
+        CHECK ((v.find (" + u_ClipBias") != std::string::npos) == bool (custom));
+        CHECK ((v.find (" + u_FacingBias") != std::string::npos) == bool (custom));
+        CHECK ((f.find (" + u_FlashBias") != std::string::npos) == bool (custom));
+    }
+}
+
+TEST_CASE ("a cloud orbit rounds its offsets before scaling the UVs", "[shader][arithmetic]") {
+    const std::string vertex = R"(
+attribute vec3 a_Vertex;
+attribute vec2 a_UV;
+uniform mat4 u_ClipMatrix;
+uniform float u_Clock;
+uniform float u_ScrollBias;
+varying vec4 v_MovingUV;
+void main() {
+    v_MovingUV.xy = a_UV;
+    v_MovingUV.zw = a_UV;
+#if CLOUDS && !RAYS
+    v_MovingUV *= 1.25;
+    v_MovingUV.x += u_Clock * 0.02;
+    v_MovingUV.x *= 8.0;
+    v_MovingUV.z = v_MovingUV.z * 8.0 + u_Clock * -0.02;
+    v_MovingUV.y += u_Clock * 0.15;
+    v_MovingUV.w += u_Clock * 0.25
+#if CUSTOM
+        + u_ScrollBias
+#endif
+    ;
+#else
+    v_MovingUV.x += u_Clock;
+#endif
+    gl_Position = u_ClipMatrix * vec4(a_Vertex, 1.0);
+}
+)";
+    const std::string fragment = "varying vec4 v_MovingUV; void main() { gl_FragColor = v_MovingUV; }";
+    for (const auto& [clouds, rays, custom] : { std::tuple { 1, 0, 0 }, { 0, 0, 0 }, { 1, 1, 0 }, { 1, 0, 1 } }) {
+        CAPTURE (clouds, rays, custom);
+        const auto [v, f] = translateArithmetic (vertex, fragment,
+            { { "CLOUDS", clouds }, { "RAYS", rays }, { "CUSTOM", custom } }, true);
+        const bool cloudScroll = clouds && !rays && !custom;
+        CHECK ((v.find ("precise vec4 lweOffset") != std::string::npos) == cloudScroll);
+        if (cloudScroll) CHECK_THAT (v, Catch::Matchers::ContainsSubstring ("precise vec4 lweClip"));
+        CHECK ((v.find (" + u_ScrollBias") != std::string::npos) == bool (custom));
+    }
+}
+
+TEST_CASE ("a horizon bend fuses the vertical distance scale", "[shader][arithmetic]") {
+    const std::string fragment = R"(
+uniform vec2 u_UV;
+uniform float u_BendBias;
+void main() {
+    float bend = 1.0 - cos(clamp(u_UV.x * 2.0 - 0.5, 0.0, 1.0) * 6.0);
+    vec2 displacement = (u_UV - vec2(0.4, 0.6)) * vec2(0.75,
+        1.25 - bend * 0.375
+#if CUSTOM
+        + u_BendBias
+#endif
+    );
+    gl_FragColor = vec4(length(displacement));
+}
+)";
+    for (int custom : { 0, 1 }) {
+        CAPTURE (custom);
+        const auto [v, f] = translateArithmetic (passthroughVertex, fragment, { { "CUSTOM", custom } });
+        CHECK ((f.find ("dot(vec2(") != std::string::npos) == !custom);
+        CHECK ((f.find (" + u_BendBias") != std::string::npos) == bool (custom));
+    }
+}
+
+TEST_CASE ("a descending halo ramp fuses its scaled radius and bias", "[shader][arithmetic]") {
+    const std::string fragment = R"(
+uniform vec2 u_UV;
+uniform float u_HaloBias;
+void main() {
+    float radiusSquared = dot(u_UV, u_UV);
+    float opacity = pow(smoothstep(0.09, 0.05, radiusSquared), 2.0)
+#if CUSTOM
+        + u_HaloBias
+#endif
+    ;
+    gl_FragColor = vec4(vec3(0.5), opacity);
+}
+)";
+    for (int custom : { 0, 1 }) {
+        CAPTURE (custom);
+        const auto [v, f] = translateArithmetic (passthroughVertex, fragment, { { "CUSTOM", custom } });
+        CHECK ((f.find ("precise float lweRamp") != std::string::npos) == !custom);
+        CHECK ((f.find (" + u_HaloBias") != std::string::npos) == bool (custom));
+    }
+}
+
+TEST_CASE ("film noise folds coordinate scales and fuses both soft-light branches", "[shader][arithmetic]") {
+    const std::string vertex = R"(
+attribute vec2 a_UV;
+uniform float u_Clock;
+uniform float u_Zoom;
+uniform vec4 u_Size;
+uniform vec2 u_NoiseBias;
+varying vec4 v_NoiseUV;
+varying vec4 v_StreakUV;
+void main() {
+    gl_Position = vec4(a_UV, 0.0, 1.0);
+    float ratio = u_Size.z / u_Size.w;
+    float tick = fract(u_Clock);
+    v_NoiseUV.xy = (a_UV + tick) * u_Zoom;
+    v_NoiseUV.zw = (a_UV - tick * 2.5) * u_Zoom * 0.52;
+    v_NoiseUV *= vec4(ratio, 1.0, ratio, 1.0);
+    v_StreakUV.xy = v_NoiseUV.xy * vec2(0.01, 1.0);
+    v_StreakUV.zw = v_NoiseUV.zw * vec2(0.001, 0.2)
+#if CUSTOM_UV
+        + u_NoiseBias
+#endif
+    ;
+    v_NoiseUV.xz *= 0.5;
+}
+)";
+    const std::string fragment = R"(
+uniform sampler2D u_Mask;
+uniform vec3 u_Base;
+uniform float u_Opacity;
+uniform float u_BlendBias;
+varying vec4 v_NoiseUV;
+varying vec4 v_StreakUV;
+#define CHANNEL(base, layer) ((layer < 0.5) \
+    ? (2.0 * base * layer + base * base * (1.0 - 2.0 * layer)) \
+    : (sqrt(base) * (2.0 * layer - 1.0) + 2.0 * base * (1.0 - layer)))
+vec3 layerColor(int mode, vec3 base, vec3 layer, float opacity) {
+#if BLENDMODE == 12
+    return mix(base, vec3(CHANNEL(base.x, layer.x)
+#if CUSTOM_BLEND
+        + u_BlendBias
+#endif
+        , CHANNEL(base.y, layer.y), CHANNEL(base.z, layer.z)), vec3(opacity));
+#else
+    return mix(base, base * layer, vec3(opacity));
+#endif
+}
+void main() {
+    vec3 noiseColor = texture(u_Mask, v_NoiseUV.xy).rgb * texture(u_Mask, v_NoiseUV.zw).rgb;
+    vec3 color = layerColor(BLENDMODE, u_Base, noiseColor, u_Opacity);
+    gl_FragColor = vec4(color, texture(u_Mask, v_StreakUV.xy).x + texture(u_Mask, v_StreakUV.zw).x);
+}
+)";
+    for (const auto& [customUV, customBlend, mode] : { std::tuple { 0, 0, 12 }, { 1, 0, 12 }, { 0, 1, 12 }, { 0, 0, 2 } }) {
+        CAPTURE (customUV, customBlend, mode);
+        const auto [v, f] = translateArithmetic (vertex, fragment, {
+            { "CUSTOM_UV", customUV }, { "CUSTOM_BLEND", customBlend }, { "BLENDMODE", mode }, { "MASK", 0 }
+        });
+        const bool softLight = !customUV && !customBlend && mode == 12;
+        if (softLight) CHECK_THAT (v, Catch::Matchers::ContainsSubstring (" * (vec2("));
+        CHECK ((f.find ("precise vec3 lweLow") != std::string::npos) == softLight);
+        CHECK ((v.find (" + u_NoiseBias") != std::string::npos) == bool (customUV));
+        CHECK ((f.find (" + u_BlendBias") != std::string::npos) == bool (customBlend));
+    }
+}
