@@ -2764,8 +2764,11 @@ void CImage::setupPasses () {
 	    // A solid layer samples the full effect texture, with the same
 	    // triangle split as the intermediate targets and no source inset.
 	    GLuint sceneTexcoord = inset ? m_texcoordScene : texcoord;
-	    if (!samplesSourceTexture && m_image.model->solidlayer && !m_image.model->passthrough
-		&& !m_hasPuppetMesh && !m_image.model->fullscreen) {
+	    const bool pointSprite = samplesSourceTexture && m_texcoordScene != GL_NONE && m_image.model->nopadding
+		&& usesCanvasProjection () && m_texture->isAnimated () && (m_texture->getFlags () & TextureFlags_NoInterpolation)
+		&& pass->getPass ().shader == "genericimage4";
+	    if (pointSprite || (!samplesSourceTexture && m_image.model->solidlayer && !m_image.model->passthrough
+		&& !m_hasPuppetMesh && !m_image.model->fullscreen)) {
 		ensureTargetQuad ();
 		sceneTexcoord = m_texcoordTarget;
 	    }
@@ -2902,7 +2905,9 @@ void CImage::updateFinalPassVisibility (const bool force) {
         && route.sceneTexcoord == m_texcoordScene && usesCanvasProjection ()
         && ((m_texture->getFlags () & TextureFlags_NoInterpolation) || parallaxImage)
         && !m_texture->isAnimated () && pass->getPass ().shader == "genericimage4" && pass->getPass ().combos.empty ();
-    if ((!route.samplesSourceTexture || localImage || m_alignedPlanarProjection)
+    // Unpadded point sprites use the full target UVs and the corresponding local corners.
+    const bool unitQuad = m_texcoordTarget != GL_NONE && route.sceneTexcoord == m_texcoordTarget;
+    if ((!route.samplesSourceTexture || localImage || unitQuad || m_alignedPlanarProjection)
         && !m_hasPuppetMesh && !model.passthrough) {
 	// Vertex effects also deform local image coordinates before layer scale/rotation.
 	pass->setPosition (this->m_effectSpacePosition);
@@ -3511,10 +3516,10 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
 	-half.x, -half.y, 0, -half.x, half.y, 0, half.x, -half.y, 0,
 	half.x, -half.y, 0, -half.x, half.y, 0, half.x, half.y, 0
     };
-    const bool solidEffect = m_finalPassDrawsToScene && m_image.model->solidlayer && m_texcoordTarget != GL_NONE
+    const bool unitQuad = m_finalPassDrawsToScene && m_texcoordTarget != GL_NONE
         && m_finalPassRouting->sceneTexcoord == m_texcoordTarget;
     uploadIfChanged (m_effectSpacePosition,
-        (sceneQuad || solidEffect) ? sceneQuadTriangles (effectSpacePosition) : effectSpacePosition,
+        (sceneQuad || unitQuad) ? sceneQuadTriangles (effectSpacePosition) : effectSpacePosition,
         m_cachedEffectSpacePosition);
     const bool localWater = composition && !m_compositionFBO && m_retainedEffectPresentation && usesCanvasProjection ();
     const auto& scenePositions = localWater ? effectSpacePosition : sceneSpacePosition;
@@ -3527,7 +3532,7 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     // The virtual puppet's initial texture copy uses the same UV diagonal as its effects.
     const bool virtualPuppetCopy = m_hasPuppetMesh && !getScene ().getScene ().camera.projection.isPerspective
         && m_image.perspective->value->getBool () && !m_image.model->fullscreen;
-    const bool copyQuad = composition || scrollCopy || virtualPuppetCopy || projectedCopy;
+    const bool copyQuad = composition || scrollCopy || virtualPuppetCopy || projectedCopy || usesAnimatedMeshComposite ();
     const auto& copyPositions = localWater ? effectSpacePosition : copySpacePosition;
     uploadIfChanged (m_copySpacePosition, copyQuad ? sceneQuadTriangles (copyPositions) : copyPositions,
         m_cachedCopySpacePosition);
