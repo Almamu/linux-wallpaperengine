@@ -427,6 +427,78 @@ void preserveRayNoise (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+void replaceShader5Block (std::string& source, size_t start, size_t size, const std::string& block) {
+    source.replace (start, size, "\n#ifdef GL_ARB_gpu_shader5\n" + block + "#else\n    "
+        + source.substr (start, size) + "\n#endif\n    ");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
+// The helix twists positions and normals with the same two fused operations.
+// Accumulate projection in X,Y,Z,W order so edges snap to the same subpixel.
+void preserveHelixProjection (std::string& source) {
+    const auto start = source.find ("localPos.y += ", source.find ("void main()"));
+    const auto end = source.find ("vec3 normal = normalize(", start);
+    if (end == std::string::npos || source.find ("gl_Position = g_ViewProjectionMatrix * worldPos;", start) >= end) return;
+    replaceShader5Block (source, start, end - start, R"(
+    precise float angle = timeOffset * 3.1416;
+    precise float c = cos(angle);
+    precise float s = sin(angle);
+    localPos.y = fma(timeOffset, 0.5, localPos.y);
+    precise vec2 pos = fma(localPos.xz, vec2(c), localPos.zx * vec2(-s, s));
+    precise vec2 norm = fma(localNormal.xz, vec2(c), localNormal.zx * vec2(-s, s));
+    localPos.xz = pos;
+    localNormal.xz = norm;
+    vec4 worldPos = g_ModelMatrix * vec4(localPos, 1.0);
+    precise vec4 clip = g_ViewProjectionMatrix[0] * worldPos.x;
+    clip = fma(g_ViewProjectionMatrix[1], vec4(worldPos.y), clip);
+    clip = fma(g_ViewProjectionMatrix[2], vec4(worldPos.z), clip);
+    gl_Position = fma(g_ViewProjectionMatrix[3], vec4(worldPos.w), clip);
+)");
+}
+
+// Both the opaque and fading cloud layers use the same radial gradient.
+void preserveCloudGradient (std::string& source) {
+    const auto start = source.find ("float clouds = ", source.find ("void main()"));
+    const auto end = source.find ("float alpha = ", start);
+    if (end == std::string::npos || source.find ("vec3 albedo = ", start) >= end) return;
+    replaceShader5Block (source, start, end - start, R"(
+    float clouds = (texture(g_Texture0, a_TexCloudsCoord.xy).w * texture(g_Texture0, a_TexCloudsCoord.zw).w) * 1.4;
+    precise vec2 rel = v_TexCoord - vec2(0.5);
+    precise float d = sqrt(fma(rel.y, rel.y, rel.x * rel.x));
+    float z = max(fma(d, -1.0 / 1.2, 1.0), 0.0);
+    float vignette = (z * z) * fma(z, -2.0, 3.0) * 2.0;
+    float pattern = texture(g_Texture1, v_TexCoordPattern).w * 0.1;
+    float v = clamp((d - 0.1) * (1.0 / (0.7 - 0.1)), 0.0, 1.0);
+    pattern *= (v * v) * fma(v, -2.0, 3.0);
+    vec3 tint = fma(vec3(v_TexCoord.y * v_TexCoord.y), g_Tint2 - g_Tint, g_Tint);
+    vec3 albedo = (tint * fma(clouds, clouds, pattern)) * vignette;
+)");
+}
+
+// Round the scroll rate product before adding it to the scaled V coordinate.
+void preserveCurveScroll (std::string& source) {
+    const auto start = source.find ("v_TexCoord = ", source.find ("void main()"));
+    const auto end = source.find (';', start);
+    if (end == std::string::npos || source.find ("g_CurveSpeed", start) >= end) return;
+    replaceShader5Block (source, start, end - start + 1, R"(
+    precise float coord = fma(g_Time * g_CurveSpeed, 0.1, a_TexCoord.y * g_CurveFreq);
+    v_TexCoord = vec2(a_TexCoord.x, coord);
+)");
+}
+
+// Keep the two cloud scrolls fused at the vertices. Rounding the time
+// offsets separately moves whole scanlines across a texture filter boundary.
+void preserveCloudScroll (std::string& source) {
+    const auto start = source.find ("a_TexCloudsCoord = ", source.find ("void main()"));
+    const auto end = source.find (';', start);
+    if (end == std::string::npos) return;
+    replaceShader5Block (source, start, end - start + 1, R"(
+    precise vec4 clouds = fma(vec4(g_Time), vec4(0.03, 0.03, -0.0111, -0.0111),
+                              vec4(a_TexCoord, a_TexCoord * 2.0));
+    a_TexCloudsCoord = clouds;
+)");
+}
+
 // This layered variant supplies three pairs of cycles from the vertex shader.
 // Fuse each displacement into the base UV before filtering the two samples.
 void preserveLayeredFlow (std::string& source) {
@@ -1510,6 +1582,16 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         auto driverVertex = vertexCompiler.compile ();
         if (worley) preserveWorleyProjection (driverVertex);
         if (worleyGain) preserveWorleyGain (driverFragment);
+        if (vertex.find ("// Legacy arithmetic dna\n") != std::string::npos) {
+            preserveHelixProjection (driverVertex);
+        }
+        if (vertex.find ("// Legacy arithmetic curve\n") != std::string::npos) {
+            preserveCurveScroll (driverVertex);
+        }
+        if (vertex.find ("// Legacy arithmetic bg\n") != std::string::npos) {
+            preserveCloudScroll (driverVertex);
+            preserveCloudGradient (driverFragment);
+        }
         if (vertex.find ("// Legacy arithmetic composelayer\n") != std::string::npos) {
             preserveCompositionProjection (driverVertex);
         }

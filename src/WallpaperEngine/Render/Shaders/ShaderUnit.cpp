@@ -2797,6 +2797,15 @@ const std::string& ShaderUnit::compile () {
              || (m_file == "effects/caustics" && shaderSourceHash (m_content) == 0x97e287cc4b557fa4ULL
                  && m_link && shaderSourceHash (m_link->m_content) == 0xbcdb8fde81450a67ULL)
              || (m_file == "effects/shine_cast" && shaderSourceHash (m_content) == 0x56f8c6d3b18667fbULL)))
+        || (m_type == GLSLContext::UnitType_Vertex && m_file == "dna"
+            && shaderSourceHash (m_content) == 0x086ce5c1920a70c4ULL && m_link
+            && shaderSourceHash (m_link->m_content) == 0x409de7fe540e3c21ULL)
+        || (m_type == GLSLContext::UnitType_Vertex && m_file == "curve"
+            && shaderSourceHash (m_content) == 0xda3058c060159c96ULL && m_link
+            && shaderSourceHash (m_link->m_content) == 0xcc649c8b4fca0b07ULL)
+        || (m_type == GLSLContext::UnitType_Vertex && m_file == "bg"
+            && shaderSourceHash (m_content) == 0x9f5a384b995d3228ULL && m_link
+            && shaderSourceHash (m_link->m_content) == 0x629bb7b7fa488188ULL)
         || (m_type == GLSLContext::UnitType_Vertex && m_file == "composelayer"
             && shaderSourceHash (m_content) == 0x01179ed0b1970aa1ULL)
         || (m_type == GLSLContext::UnitType_Vertex && m_file == "effects/waterripple"
