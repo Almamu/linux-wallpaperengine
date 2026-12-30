@@ -355,7 +355,10 @@ TEST_CASE ("normal-mapped image lighting fuses the perspective half vector", "[.
         const ComboMap combos { { "SCENE_ORTHO", ortho }, { "PRELIGHTING", 1 }, { "LIGHTING", 1 },
                                 { "LIGHTS_POINT", 1 }, { "NORMALMAP", 1 }, { "REFLECTION", 1 } };
         Shader shader (assets, "genericimage3", combos, overrides, textures, textures, constants);
-        const auto driver = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;
+        const auto [vertex, driver] = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ());
+        REQUIRE_FALSE (vertex.empty ());
+        CHECK ((shader.vertex ().find ("lwe_PrelightRows(vec4(localPos, 1.0), M_MDL)") != std::string::npos) == !ortho);
+        CHECK ((shader.vertex ().find ("lwe_PrelightRows(vec4(worldPos), M_VP)") != std::string::npos) == !ortho);
         REQUIRE_FALSE (driver.empty ());
         CHECK ((driver.find ("normalize(fma(v_ViewDir.xyz, vec3(inversesqrt(") != std::string::npos) == !ortho);
         CHECK ((driver.find ("fma(-compressedNormal.y, compressedNormal.y") != std::string::npos) == !ortho);

@@ -3668,7 +3668,11 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
         && m_puppetPrelightingPosition == GL_NONE && (!m_finalPassDrawsToScene || m_finalPassRouting->pass != m_prelightingPass);
     const bool copyQuad = composition || scrollCopy || virtualPuppetCopy || projectedCopy || litCopy
         || usesAnimatedMeshComposite ();
-    const auto& copyPositions = localWater ? effectSpacePosition : copySpacePosition;
+    // Keep perspective lighting in the authored local coordinates. Translating the
+    // model into copy space first changes the low bits of the reflected screen UV.
+    const bool localLighting = litCopy && !m_image.model->passthrough
+        && m_prelightingPass->getPass ().shader == "genericimage3";
+    const auto& copyPositions = localLighting ? sceneSpacePosition : localWater ? effectSpacePosition : copySpacePosition;
     uploadIfChanged (m_copySpacePosition, copyQuad ? sceneQuadTriangles (copyPositions) : copyPositions,
         m_cachedCopySpacePosition);
     uploadIfChanged (m_texcoordCopy, copyQuad ? sceneQuadTriangles (texcoordCopy) : texcoordCopy,
@@ -3692,8 +3696,9 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     this->m_modelViewProjectionCopy = this->getImage ().model->passthrough
 	? this->m_modelViewProjectionScreen
 	: glm::ortho<float> (0.0f, size.x, realY, realHeight);
-    this->m_modelViewProjectionCopyInverse = glm::inverse (this->m_modelViewProjectionCopy);
     m_prelightingViewProjection = Render::Utils::imagePrelightingProjection (m_modelViewProjectionCopy);
+    if (localLighting) this->m_modelViewProjectionCopy = glm::ortho (m_pos.x, m_pos.z, m_pos.w, m_pos.y);
+    this->m_modelViewProjectionCopyInverse = glm::inverse (this->m_modelViewProjectionCopy);
     this->m_modelMatrix = glm::ortho<float> (0.0, size.x, 0.0, size.y);
     if (m_puppetPrelightingPosition != GL_NONE) {
 	// Rest/auxiliary XYZ is centered and Y-up; image targets use 0..size.
@@ -3857,7 +3862,8 @@ void CImage::updateScreenSpacePosition (const ResolvedTransform& transform) {
 	const bool prelightingDrawsToScene = this->m_finalPassDrawsToScene && this->m_finalPassRouting.has_value ()
 	    && this->m_finalPassRouting->pass == this->m_prelightingPass;
 	this->m_prelightingModelMatrix = this->m_sceneModelMatrix;
-	if (this->m_prelightingPass != nullptr && !prelightingDrawsToScene && m_puppetPrelightingPosition == GL_NONE) {
+	if (this->m_prelightingPass != nullptr && !prelightingDrawsToScene && m_puppetPrelightingPosition == GL_NONE
+            && (m_image.model->passthrough || m_prelightingPass->getPass ().shader != "genericimage3")) {
 	    // The first effect input is drawn in 0..size texture coordinates.
 	    // Lighting and reflections still need the quad's centered, aligned
 	    // coordinates transformed through the real 3D layer hierarchy.

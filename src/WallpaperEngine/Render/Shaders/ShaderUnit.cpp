@@ -274,6 +274,22 @@ void ShaderUnit::preprocess () {
                 "gl_Position = vec4(dot(rows[0], corner), dot(rows[1], corner), "
                 "dot(rows[2], corner), dot(rows[3], corner));");
     }
+    if (m_type == GLSLContext::UnitType_Vertex && m_file == "genericimage3"
+        && m_combos.contains ("SCENE_ORTHO") && m_combos.at ("SCENE_ORTHO") == 0
+        && m_combos.contains ("PRELIGHTING") && m_combos.at ("PRELIGHTING") != 0) {
+        // Both transforms feeding the screen reflection use X-first row dots.
+        constexpr std::string_view world = "mul(vec4(localPos, 1.0), M_MDL)";
+        constexpr std::string_view screen = "mul(worldPos, M_VP)";
+        if (m_preprocessed.find (world) != std::string::npos && m_preprocessed.find (screen) != std::string::npos) {
+            for (const auto term : { world, screen })
+                m_preprocessed.replace (m_preprocessed.find (term), 3, "lwe_PrelightRows");
+            m_preprocessed.insert (0,
+                "vec4 lwe_PrelightRows(vec4 p, mat4 m) {\n"
+                "    mat4 r = transpose(m);\n"
+                "    return vec4(dot(r[0], p), dot(r[1], p), dot(r[2], p), dot(r[3], p));\n"
+                "}\n");
+        }
+    }
     if (perspectiveModel) {
         const auto skinning = m_combos.find ("SKINNING");
         projectModelVertices (m_preprocessed, skinning != m_combos.end () && skinning->second != 0);
