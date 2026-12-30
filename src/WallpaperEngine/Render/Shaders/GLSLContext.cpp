@@ -39,7 +39,9 @@ void preserveLensDistortion (std::string& source) {
     precise float shift = v_Distorsion.w * r2;
     precise float blue = fma(fma(v_Distorsion.y, r2, -shift), r2, fma(-v_Distorsion.z, r2, base));
     precise float green = fma(amount, r2, base);
-    precise float red = fma(shift + amount, r2, fma(v_Distorsion.z, r2, base));
+    // Add the red lens coefficients before scaling by the squared radius.
+    precise float redAmount = (v_Distorsion.y + v_Distorsion.w) * r2;
+    precise float red = fma(redAmount, r2, fma(v_Distorsion.z, r2, base));
     precise vec2 uv = fma(position, vec2(green), -v_Transforms.xy);
     precise vec2 uv1 = fma(position, vec2(red), -v_Transforms.xy);
     precise vec2 uv2 = fma(position, vec2(blue), -v_Transforms.xy);
@@ -52,6 +54,20 @@ void preserveLensDistortion (std::string& source) {
 #else
     )" + std::string (blend) + "\n#endif\n");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
+// The first two taps form the initial sum in the stock 22-tap kernel.
+// Its nonnegative mean rounds before the final luminance dot product.
+void preserveBokehAverage (std::string& source) {
+    constexpr std::string_view loop = "for (int i = 0; float(i) < 22.0; i++)";
+    constexpr std::string_view mean = "vec3 param_2 = color / vec3(22.0);";
+    const auto start = source.find (loop, source.find ("vec3 bokeh("));
+    const auto end = source.find (mean, start);
+    if (end == std::string::npos) return;
+    const auto body = source.substr (start + loop.size (), end - start - loop.size ());
+    source.replace (start, end + mean.size () - start,
+        "for (int i = 0; i < 2; i++)" + body + "for (int i = 2; float(i) < 22.0; i++)" + body
+        + "vec3 param_2 = max(color / vec3(22.0), vec3(0.0));");
 }
 
 // The full-resolution mask blur rounds the unscaled pixel step before
@@ -431,6 +447,20 @@ void replaceShader5Block (std::string& source, size_t start, size_t size, const 
     source.replace (start, size, "\n#ifdef GL_ARB_gpu_shader5\n" + block + "#else\n    "
         + source.substr (start, size) + "\n#endif\n    ");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
+// Keep the pulse envelope rounded before color blending, and accumulate
+// the time and sampled phase with the two fused operations in the effect.
+void preservePulsePhase (std::string& source) {
+    constexpr std::string_view phase = "((g_Time * g_PulseSpeed) + g_PulsePhase) + flowPhase";
+    const auto start = source.find ("float pulse = 0.0;", source.find ("void main()"));
+    const auto at = source.find (phase, start);
+    const auto end = source.find ("float _noise = ", at);
+    if (end == std::string::npos) return;
+    auto block = source.substr (start, end - start);
+    block.replace (at - start, phase.size (),
+        "fma(texture(g_Texture3, v_TexCoord.zw).x, 6.283185482025146, fma(g_Time, g_PulseSpeed, g_PulsePhase))");
+    replaceShader5Block (source, start, end - start, "    precise " + block + "\n");
 }
 
 // The helix twists positions and normals with the same two fused operations.
@@ -1531,6 +1561,12 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         }
         if (fragment.find ("// Legacy arithmetic workshop/2811235087/effects/lens_distortion\n") != std::string::npos) {
             preserveLensDistortion (driverFragment);
+        }
+        if (fragment.find ("// Legacy arithmetic workshop/2718465779/effects/pulse_\n") != std::string::npos) {
+            preservePulsePhase (driverFragment);
+        }
+        if (fragment.find ("// Legacy arithmetic workshop/2798319181/effects/bokeh\n") != std::string::npos) {
+            preserveBokehAverage (driverFragment);
         }
         if (fragment.find ("// Legacy arithmetic workshop/2798319181/effects/gaussian\n") != std::string::npos) {
             preservePreciseGaussian (driverFragment);

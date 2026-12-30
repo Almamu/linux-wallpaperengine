@@ -2887,6 +2887,20 @@ const std::string& ShaderUnit::compile () {
         && m_link && shaderSourceHash (m_link->m_content) == 0xc85735efcfb875e2ULL)
         m_final += "// Legacy arithmetic " + m_file + "\n";
 
+    if (m_type == GLSLContext::UnitType_Fragment && m_file == "workshop/2718465779/effects/pulse_"
+        && shaderSourceHash (m_content) == 0x6d2b952232d677adULL
+        && m_link && shaderSourceHash (m_link->m_content) == 0xb9d56a77d2215251ULL
+        && m_final.find ("#define BLENDMODE 9\n") != std::string::npos
+        && m_final.find ("#define MASK 1\n") != std::string::npos
+        && m_final.find ("#define PULSEALPHA 0\n") != std::string::npos
+        && m_final.find ("#define PULSECOLOR 1\n") != std::string::npos)
+        m_final += "// Legacy arithmetic " + m_file + "\n";
+
+    if (m_type == GLSLContext::UnitType_Fragment && m_file == "workshop/2798319181/effects/bokeh"
+        && shaderSourceHash (m_content) == 0xc340e512a667e6b5ULL
+        && m_link && shaderSourceHash (m_link->m_content) == 0x0320d43568043bdeULL)
+        m_final += "// Legacy arithmetic " + m_file + "\n";
+
     if (m_type == GLSLContext::UnitType_Fragment && m_file == "workshop/2798319181/effects/gaussian"
         && shaderSourceHash (m_content) == 0xbec860bbcb5b02e3ULL
         && m_link && shaderSourceHash (m_link->m_content) == 0xdd6183269b7f5319ULL
