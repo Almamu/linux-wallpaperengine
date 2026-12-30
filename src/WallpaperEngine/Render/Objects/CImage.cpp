@@ -2420,10 +2420,14 @@ void CImage::setup () {
             return bind.second == "previous" || localBuffer (bind.second);
         });
     };
+    const bool canvasComposition = !scene.camera.projection.isPerspective && !m_image.perspective->value->getBool ()
+        && ((!dynamicEffects && (!m_image.parent || terminalBlur)) || blurTint);
+    // In perspective the ripple samples the copied background on the projected quad.
+    // Applying it locally first distorts the result when the surface is seen edge-on.
+    const bool perspectiveRipple = scene.camera.projection.isPerspective && !dynamicEffects
+        && m_passes.size () == 2 && terminal->getPass ().shader == "effects/waterripple";
     const bool directComposition = isCompositionLayer () && !m_compositionFBO && m_image.copyBackground
-        && ((!dynamicEffects && (!m_image.parent || terminalBlur)) || blurTint)
-        && !scene.camera.projection.isPerspective && !getScene ().isHdr ()
-        && !m_image.perspective->value->getBool () && !m_hasPuppetMesh
+        && (canvasComposition || perspectiveRipple) && !getScene ().isHdr () && !m_hasPuppetMesh
         && !m_image.ledSource->value->getBool () && dependencies.empty () && m_swapCommands.empty ()
         && m_passes.size () >= 2 && m_passes.front ()->getPass ().shader == "composelayer"
         && !terminal->getTarget () && !terminal->getOverride ().shaderOverride && supportedTerminal ()
