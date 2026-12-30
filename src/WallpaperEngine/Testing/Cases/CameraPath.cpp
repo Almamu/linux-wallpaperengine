@@ -274,6 +274,28 @@ TEST_CASE ("Modern camera axes round each trigonometric factor before compositio
     CHECK (-view[3][2] == 3.028365135192871f);
 }
 
+TEST_CASE ("Modern camera paths rotate through the reduced angle at the octant boundary", "[camera][path-pose]") {
+    using namespace WallpaperEngine::Render;
+    const CameraTransform sample {
+        .center = { 0.1657408476f, 6.41257f, 6.51580286f },
+        .eye = { 1.721268535f, 9.955086708f, 9.594252586f },
+        .up = { 0.0f, 1.000000119f, 0.0f },
+    };
+    const auto pose = cameraPathPose (CameraPath {}, 0.0f, sample);
+    CHECK (pose.up.y == 0.6976001263f);
+}
+
+TEST_CASE ("Modern camera paths reuse the rounded Z rotation when extracting X", "[camera][path-pose]") {
+    using namespace WallpaperEngine::Render;
+    const CameraTransform sample {
+        .center = { 0.9493643045f, 1.005304575f, -1.56840229f },
+        .eye = { -1.009733677f, 0.488252759f, 1.270476103f },
+        .up = { -0.0277550593f, 0.9831611514f, -0.1488957405f },
+    };
+    const auto pose = cameraPathPose (CameraPath {}, 0.0f, sample);
+    CHECK (pose.up.z == 0.05786439404f);
+}
+
 TEST_CASE ("Authored handles ease the value away from a straight line") {
     // One real channel out of Pokemon Deep Sea Dive 3562141459's
     // scripts/camera_paths_2233.json: two keyframes, auto tangents, zero y

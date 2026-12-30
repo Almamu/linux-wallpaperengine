@@ -1,11 +1,10 @@
 #pragma once
 
 #include "WallpaperEngine/Data/Model/CameraPath.h"
+#include "WallpaperEngine/Render/Utils/Rotation.h"
 
 #include <glm/gtc/matrix_transform.hpp>
-#define GLM_ENABLE_EXPERIMENTAL
-#include <glm/gtx/euler_angles.hpp>
-#undef GLM_ENABLE_EXPERIMENTAL
+#include <cmath>
 
 namespace WallpaperEngine::Render {
 inline Data::Model::CameraTransform cameraPathPose (
@@ -17,19 +16,14 @@ inline Data::Model::CameraTransform cameraPathPose (
     // Modern paths rotate a camera layer. Recover its Euler angles first,
     // then use the layer's local -Z and +Y axes for the rendered view.
     const auto view = glm::lookAt (pose.eye, pose.center, pose.up);
-    glm::vec3 angles;
-    glm::extractEulerAngleZYX (glm::transpose (view), angles.z, angles.y, angles.x);
-    // Round the trigonometric values to float before composing the ZYX
-    // axes. A float-only sine can move a projected edge by a subpixel.
-    const glm::vec3 c (glm::cos (glm::dvec3 (angles)));
-    const glm::vec3 s (glm::sin (glm::dvec3 (angles)));
-    const glm::vec3 back {
-        s.z * s.x + c.z * c.x * s.y,
-        c.x * s.z * s.y - c.z * s.x,
-        c.y * c.x
-    };
-    pose.center = pose.eye - back;
-    pose.up = { c.z * s.y * s.x - c.x * s.z, c.z * c.x + s.z * s.y * s.x, c.y * s.x };
+    const float z = std::atan2 (view[1][0], view[0][0]);
+    const float y = std::atan2 (-view[2][0], std::sqrt (view[2][1] * view[2][1] + view[2][2] * view[2][2]));
+    // The camera layer uses the same rounded Z rotation for Euler extraction and axis composition.
+    const auto [sinZ, cosZ] = Maths::rotationSinCos (z);
+    const float x = std::atan2 (sinZ * view[0][2] - cosZ * view[1][2], cosZ * view[1][1] - sinZ * view[0][1]);
+    const auto rotation = Utils::objectRotation ({ x, y, z });
+    pose.center = pose.eye - glm::vec3 (rotation[2]);
+    pose.up = glm::vec3 (rotation[1]);
     return pose;
 }
 }
