@@ -429,6 +429,46 @@ TEST_CASE ("MDLV submeshes carry as many material paths as the header announces"
     CHECK (mesh.submeshes[0].indices == std::vector<uint32_t> { 0, 1, 2 });
 }
 
+TEST_CASE ("Relative model transforms offset keys before sampling mirrored curves", "[property-animation]") {
+    using namespace WallpaperEngine::Data::Model;
+    using WallpaperEngine::Data::JSON::JSON;
+    auto filesystem = std::make_unique<WallpaperEngine::FileSystem::Container> ();
+    const auto bytes = makeModel (0);
+    filesystem->getVFS ().add ("models/test.mdl", std::string (bytes.begin (), bytes.end ()));
+    filesystem->getVFS ().add ("materials/test0.json", R"({"passes":[]})");
+    Project project {};
+    project.assetLocator = std::make_unique<WallpaperEngine::Assets::AssetLocator> (std::move (filesystem));
+    const auto model = WallpaperEngine::Data::Parsers::ObjectParser::parse (JSON::parse (R"({
+        "id":1, "name":"test", "model":"models/test.mdl",
+        "origin":{"value":"-1.02712 0.89885 0", "animation":{
+            "relative":true, "options":{"fps":30,"length":30,"mode":"mirror"},
+            "c1":[{"frame":0,"value":0,"front":{"enabled":true,"x":1,"y":0}},
+                  {"frame":30,"value":0.12852,"back":{"enabled":true,"x":-1,"y":0}}]
+        }},
+        "scale":{"value":"1 1 1", "animation":{
+            "relative":true, "options":{"fps":30,"length":15,"mode":"mirror"},
+            "c1":[{"frame":0,"value":0,"front":{"enabled":true,"x":1,"y":0}},
+                  {"frame":15,"value":-0.05,"back":{"enabled":true,"x":-1,"y":0}}]
+        }}
+    })"), project);
+    REQUIRE (model->is<Model3D> ());
+    REQUIRE (model->origin->animation != nullptr);
+    REQUIRE (model->groupScale->animation != nullptr);
+
+    // Reproduce the measured clock at the 297th sample, including mirror turnarounds.
+    double time = 0.0001f;
+    for (int tick = 0; tick < 297; ++tick) {
+        if (tick > 0 && tick <= 15) time += 0.034f;
+        else if (tick > 15 && tick < 30) time += 0.035f;
+        else if (tick >= 30) time += tick % 30 < 20 ? 0.033f : 0.034f;
+        model->origin->animation->advanceCurveClock (time);
+        model->groupScale->animation->advanceCurveClock (time);
+    }
+    // Captured model matrix. Offsetting after interpolation rounds both Y values one ULP high.
+    CHECK (model->origin->evaluateVec3 (time) == glm::vec3 (-1.02712f, 0.9008275270462036f, 0.0f));
+    CHECK (model->groupScale->evaluateVec3 (time) == glm::vec3 (1.0f, 0.9965994954109192f, 1.0f));
+}
+
 TEST_CASE ("Model objects preserve authored shadow participation") {
     using namespace WallpaperEngine::Data::Model;
     using WallpaperEngine::Data::JSON::JSON;

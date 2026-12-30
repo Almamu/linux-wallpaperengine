@@ -334,6 +334,15 @@ ObjectParser::ModelCacheScope::Cache::Model loadModel (const Project& project, c
     }
     return it->second;
 }
+
+// Add the current base to the keys before evaluating the curve. A script
+// on another layer can still move that base between samples.
+void offsetRelativeVectorKeys (const UserSetting& setting) {
+    if (setting.animation && setting.animation->relative && setting.value->getType () == DynamicValue::Vec3
+        && !setting.property && !setting.value->getScriptSource ()) {
+        setting.animation->offsetKeysBeforeSampling = true;
+    }
+}
 } // namespace
 
 ObjectParser::ModelCacheScope::ModelCacheScope () : m_cache (std::make_unique<Cache> ()), m_previous (tModelCache) {
@@ -361,6 +370,9 @@ ObjectParser::parseModel3D (const JSON& it, const Project& project, ObjectData b
 	const auto& animationLayersIt = it.optional ("animationlayers");
 	auto animationLayers = animationLayersIt.has_value () ? parseAnimationLayers (*animationLayersIt, project)
 							      : std::vector<ImageAnimationLayerUniquePtr> {};
+
+	offsetRelativeVectorKeys (*base.origin);
+	offsetRelativeVectorKeys (*base.groupScale);
 
 	return std::make_unique<Model3D> (
 	    std::move (base),
@@ -395,12 +407,7 @@ ObjectParser::parseLight (const JSON& it, const Project& project, ObjectData bas
 	sLog.error ("Unsupported light type '", light, "' on object ", base.id, ", treating as point light");
     }
 
-    // The base may still be moved by a script on another layer.
-    const auto& origin = *base.origin;
-    if (type == LightData::Type_Point && origin.animation && origin.animation->relative
-	&& origin.value->getType () == DynamicValue::Vec3 && !origin.property && !origin.value->getScriptSource ()) {
-	origin.animation->offsetKeysBeforeSampling = true;
-    }
+    if (type == LightData::Type_Point) offsetRelativeVectorKeys (*base.origin);
 
     return std::make_unique<Light> (
 	std::move (base),
