@@ -431,7 +431,7 @@ protected:
 	const glm::vec3& eye;
     };
     void renderSprites (const ReflectionView* reflection = nullptr);
-    void renderRope ();
+    void renderRope (const ReflectionView* reflection = nullptr);
     void updateRopeTrailHistory (float dt);
     struct RendererPass {
         std::unique_ptr<ImageEffectPassOverride> overrides;

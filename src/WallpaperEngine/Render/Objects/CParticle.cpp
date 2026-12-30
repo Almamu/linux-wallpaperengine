@@ -848,7 +848,7 @@ void CParticle::renderReflection (const glm::mat4& view, const glm::vec3& eye) {
     // Layer-image emitters read an earlier layer's composite during the ordinary traversal.
     if (m_draws.empty () || (m_particle.flags & 4) != 0
 	|| !getScene ().getScene ().camera.projection.isPerspective
-	|| m_useRopeRenderer || m_hasRefract || !m_followChildren.empty ()
+	|| m_hasRefract || !m_followChildren.empty ()
 	|| !std::ranges::all_of (m_draws, [] (const auto& draw) {
 	    const auto blend = draw.pass->getBlendingMode ();
 	    return draw.pass->getPass ().shader == "genericparticle"
@@ -863,7 +863,8 @@ void CParticle::renderReflection (const glm::mat4& view, const glm::vec3& eye) {
     if (m_particleCount != 0) {
         const ReflectionView reflection { view, eye };
         glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
-        renderSprites (&reflection);
+        if (m_useRopeRenderer) renderRope (&reflection);
+        else renderSprites (&reflection);
         glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
     for (auto& child : m_children) {
@@ -5189,7 +5190,7 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
 #endif
 }
 
-void CParticle::renderRope () {
+void CParticle::renderRope (const ReflectionView* reflection) {
     if (m_particleCount < (m_useRopeTrailRenderer ? 1u : 2u) || m_draws.empty ()) return;
 
     // Array is already in spawn order (oldest at index 0) thanks to order-preserving
@@ -5357,7 +5358,7 @@ void CParticle::renderRope () {
     );
 
     // Update matrices and uniform data
-    updateMatrices ();
+    updateMatrices (reflection);
 
     // For REFRACT: blit current scene content into the copy FBO before rendering
     if (m_hasRefract && m_refractFBO) {

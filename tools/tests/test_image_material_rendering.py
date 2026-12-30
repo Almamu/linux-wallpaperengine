@@ -69,6 +69,18 @@ void main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord); }
         (root / f'particles/{name}.json').write_text(json.dumps(sprite))
         objects.append(dict(id=6+i, name=name, particle=f'particles/{name}.json', origin=f'{10*i-36} 19 0'))
 
+    # Two fixed births make a stationary strip between the lower image rows.
+    for i, (world, reflected) in enumerate(((True, True), (False, True), (True, False))):
+        name = f'rope{i}'
+        rope = dict(flags=int(world), maxcount=2, material=f'materials/marker{2 if world else 0}.json', operator=[],
+                    emitter=[dict(name='sphererandom', instantaneous=1, rate=0, origin=f'{x} 0 0',
+                                  distancemin=0, distancemax=0) for x in (-4, 4)],
+                    initializer=[dict(name='sizerandom', min=2, max=2), dict(name='lifetimerandom', min=100, max=100)],
+                    renderer=[dict(name='rope', subdivision=2)])
+        (root / f'particles/{name}.json').write_text(json.dumps(rope))
+        objects.append(dict(id=20+i, name=name, particle=f'particles/{name}.json',
+                            origin=f'{12*i-36} -15 0', reflected=reflected))
+
     # Show the left half of the planar target on the right, undoing the mirror in Y.
     write_model(root, 'reader', [('reader', 0, 1)])
     (root / 'shaders/reader.vert').write_text('''
@@ -157,7 +169,7 @@ void main() {
             self.assertAlmostEqual(r, (x + .5) / 320 * 255, delta=1)
             self.assertAlmostEqual(g, (1 - 45.5 / 180) * 255, delta=1)
 
-    def test_planar_target_includes_only_eligible_images_and_sprites(self):
+    def test_planar_target_includes_only_eligible_images_and_particles(self):
         clear, white = (32, 25, 52), (255, 255, 255)
         for quality in ('enabled', 'disabled'):
             with self.subTest(quality=quality):
@@ -174,6 +186,11 @@ void main() {
                 self.assertNotEqual(direct[0], direct[2])
                 target = [frame.getpixel((x + 160, 21)) for x in xs]
                 self.assertEqual(target, direct if quality == 'enabled' else [clear] * 4)
+                for x in (30, 73, 117):
+                    rope = frame.getpixel((x, 144))
+                    self.assertNotEqual(rope, clear)
+                    expected = rope if quality == 'enabled' and x != 117 else clear
+                    self.assertEqual(frame.getpixel((x + 160, 144)), expected)
 
     def test_fullscreen_effect_obeys_reflected_flag(self):
         for reflect in (True, False):
