@@ -4893,9 +4893,13 @@ void CParticle::updateParticleViewProjection (bool trail) {
 	const auto& output = getScene ().getOutputSize ();
 	const float aspect = output.x / output.y;
 	const float focal = perspective ? 0.0f : cameraFocalLength (fov);
+	// A vertically cropped canvas spans the full width. Reconstructing its
+	// height from rounded UV endpoints perturbs the virtual eye and sprite W.
+	const auto scale = camera.getViewportScale ();
+	const float canvasHeight = scale.x == 1.0f && scale.y > 1.0f
+	    ? camera.getWidth () / aspect : camera.getHeight () / scale.y;
 	const float distance = perspective ? 1.0f / (std::tan (fov * 0.5f) * projectionY)
-	    : particleCanvasEyeDistance (fov, camera.getHeight () / camera.getViewportScale ().y,
-		  glm::max (camera.getZoom (), 0.0001f));
+	    : particleCanvasEyeDistance (fov, canvasHeight, glm::max (camera.getZoom (), 0.0001f));
 	glm::mat4 view = camera.getLookAt ();
 	view[3][2] = -distance;
 	const float farZ = glm::max (15000.0f, distance + 1000.0f);
