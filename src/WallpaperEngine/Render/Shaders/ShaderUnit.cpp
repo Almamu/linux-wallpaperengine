@@ -627,7 +627,9 @@ void projectModelVertices (std::string& source) {
     for (auto it = std::sregex_iterator (code.begin (), code.end (), projection); it != std::sregex_iterator (); ++it) {
         const auto argument = (*it)[1].str ();
         if (code.find ("mat4 " + (*it)[2].str () + ";") == std::string::npos) continue;
-        if (!argument.starts_with ("vec4(") && code.find ("vec4 " + argument + " =") == std::string::npos) continue;
+        // Skinning and position helpers can populate a previously declared vec4 through an out parameter.
+        if (!argument.starts_with ("vec4(") && code.find ("vec4 " + argument + " =") == std::string::npos
+            && code.find ("vec4 " + argument + ";") == std::string::npos) continue;
         positions[it->position ()] = "lwe_ModelRows";
     }
     if (positions.empty ()) return;

@@ -765,6 +765,26 @@ R"(vec3 $fn(int $mode, vec3 $a, vec3 $b, float $opacity)
 }
 
 void preserveModelArithmetic (std::string& vertex, std::string& fragment) {
+    // The pigment sine scales its phase by view distance. Match the native
+    // X-first DP3s and the single MAD that reflects each noise component.
+    if (fragment.find ("g_TintPigmentation") != std::string::npos
+        && rewriteArithmetic (fragment,
+R"(    float $factor = abs(sin((@rate * $dist) * dot(reflect(($noise * vec3(2.0)) - vec3(1.0), $view), $normal)));)",
+R"(    precise vec3 lweInk = fma($noise, vec3(2.0), vec3(-1.0));
+    precise float lweProjection = fma(lweInk.z, $view.z, fma(lweInk.y, $view.y, lweInk.x * $view.x));
+    precise vec3 lweReflected = fma($view, vec3(-(lweProjection + lweProjection)), lweInk);
+    precise float lweFacing = fma(lweReflected.z, $normal.z, fma(lweReflected.y, $normal.y, lweReflected.x * $normal.x));
+    precise float lwePhase = (@rate * $dist) * lweFacing;
+    float $factor = abs(sin(lwePhase));)")) {
+        rewriteArithmetic (fragment,
+R"(    float $dist = length(v_ViewDir.xyz);
+    vec3 $view = v_ViewDir.xyz / vec3($dist);
+    vec3 $normal = normalize(v_WorldNormal);)",
+R"(    precise float $dist = sqrt(fma(v_ViewDir.z, v_ViewDir.z, fma(v_ViewDir.y, v_ViewDir.y, v_ViewDir.x * v_ViewDir.x)));
+    precise vec3 $view = v_ViewDir.xyz / vec3($dist);
+    precise float lweNorm2 = fma(v_WorldNormal.z, v_WorldNormal.z, fma(v_WorldNormal.y, v_WorldNormal.y, v_WorldNormal.x * v_WorldNormal.x));
+    precise vec3 $normal = v_WorldNormal * inversesqrt(lweNorm2);)");
+    }
     // A rotating model multiplies both sine terms first and fuses the cosines.
     if (vertex.find ("vec2(cos(") != std::string::npos && vertex.find ("lwe_ModelRows(") != std::string::npos)
         rewriteArithmetic (vertex,
@@ -2200,6 +2220,19 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         }
         if (fragment.find ("flowPhase") != std::string::npos) {
             preserveShakeArithmetic (driverFragment);
+        }
+        // Perspective image lighting uses the unrounded view direction for the
+        // half vector. The two normal-map subtractions are also native MADs.
+        if (fragment.find ("// Processed shader genericimage3\n") != std::string::npos
+            && driverFragment.find ("vec3 normalizedViewVector = normalize(v_ViewDir.xyz);") != std::string::npos
+            && driverFragment.find ("vec3 ComputePBRLight(") != std::string::npos) {
+            constexpr std::string_view half = "vec3 H = normalize(V + L);";
+            if (const auto at = driverFragment.find (half); at != std::string::npos)
+                replaceShader5Block (driverFragment, at, half.size (),
+                    "vec3 H = normalize(fma(v_ViewDir.xyz, vec3(inversesqrt(dot(v_ViewDir.xyz, v_ViewDir.xyz))), L));\n");
+            rewriteArithmetic (driverFragment,
+R"(    vec3 $n = vec3($xy, sqrt(clamp((1.0 - ($xy.x * $xy.x)) - ($xy.y * $xy.y), 0.0, 1.0)));)",
+R"(    vec3 $n = vec3($xy, sqrt(clamp(fma(-$xy.y, $xy.y, fma(-$xy.x, $xy.x, 1.0)), 0.0, 1.0)));)");
         }
         if (fragment.find ("// Legacy arithmetic genericimage2\n") != std::string::npos)
             preserveImagePointLighting (driverFragment);

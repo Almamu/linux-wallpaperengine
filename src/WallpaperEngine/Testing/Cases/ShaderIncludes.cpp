@@ -342,6 +342,26 @@ TEST_CASE ("native clip discards fragments with a negative component", "[shader]
     }
 }
 
+TEST_CASE ("normal-mapped image lighting fuses the perspective half vector", "[.][shader][image-half-vector]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const ComboMap overrides;
+    const TextureMap textures;
+    const ShaderConstantMap constants;
+    for (int ortho : { 0, 1 }) {
+        const ComboMap combos { { "SCENE_ORTHO", ortho }, { "PRELIGHTING", 1 }, { "LIGHTING", 1 },
+                                { "LIGHTS_POINT", 1 }, { "NORMALMAP", 1 }, { "REFLECTION", 1 } };
+        Shader shader (assets, "genericimage3", combos, overrides, textures, textures, constants);
+        const auto driver = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;
+        REQUIRE_FALSE (driver.empty ());
+        CHECK ((driver.find ("normalize(fma(v_ViewDir.xyz, vec3(inversesqrt(") != std::string::npos) == !ortho);
+        CHECK ((driver.find ("fma(-compressedNormal.y, compressedNormal.y") != std::string::npos) == !ortho);
+    }
+}
+
 TEST_CASE ("legacy image lighting preserves point light and skinning order", "[.][shader][legacy-image-light]") {
     const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
     if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
@@ -2460,6 +2480,9 @@ void main() {
     vec3 displaced = a_Position * 2.0;
     vec4 world = mul(vec4(displaced, 1.0), g_ModelMatrix);
     gl_Position = mul(world, g_ViewProjectionMatrix);
+    vec4 deferred;
+    deferred = world;
+    gl_Position += mul(deferred, g_ViewProjectionMatrix);
     gl_Position += mul(vec4(displaced, 1.0), g_ModelViewProjectionMatrix);
     // mul(vec4(displaced, 1.0), g_ModelViewProjectionMatrix)
 }
@@ -2469,6 +2492,7 @@ void main() {
         {{WallpaperEngine::Render::Shaders::AuthoredModelClip, 1}, {"SCENE_ORTHO", 0}});
     CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("lwe_ModelRows(vec4(displaced, 1.0), g_ModelMatrix)"));
     CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("lwe_ModelRows(vec4(world), g_ViewProjectionMatrix)"));
+    CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("lwe_ModelRows(vec4(deferred), g_ViewProjectionMatrix)"));
     CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("lwe_ModelRows(vec4(displaced, 1.0), g_ModelViewProjectionMatrix)"));
     CHECK_THAT (vs, Catch::Matchers::ContainsSubstring ("// mul(vec4(displaced, 1.0), g_ModelViewProjectionMatrix)"));
     REQUIRE_FALSE (GLSLContext::get ().toGlsl (vs, fs, true).first.empty ());
@@ -2982,6 +3006,42 @@ void main() {
         CHECK ((f.find ("fma(lweDir.z, lweN.z, fma(lweDir.y, lweN.y, lweDir.x * lweN.x))") != std::string::npos) == !custom);
         CHECK ((f.find ("0.75") != std::string::npos) == bool (custom));
         CHECK_THAT (f, Catch::Matchers::ContainsSubstring ("pow(shine, 12.0)"));
+    }
+}
+
+TEST_CASE ("distance-scaled pigment preserves the reflected noise phase", "[shader][arithmetic][model-pigment]") {
+    const std::string vertex = R"(
+attribute vec4 a_Input;
+varying vec4 v_ViewDir;
+varying vec3 v_WorldNormal;
+void main() {
+    gl_Position = a_Input;
+    v_ViewDir = a_Input;
+    v_WorldNormal = a_Input.xyz;
+}
+)";
+    const std::string fragment = R"(
+uniform float g_TintPigmentation;
+uniform vec3 u_Color;
+varying vec4 v_ViewDir;
+varying vec3 v_WorldNormal;
+void main() {
+    float radius = length(v_ViewDir.xyz);
+    vec3 eye = v_ViewDir.xyz / radius;
+    vec3 axis = normalize(v_WorldNormal);
+#if CUSTOM
+    float wave = abs(sin(3.5 * radius * dot(reflect(u_Color, eye), axis)));
+#else
+    float wave = abs(sin(3.5 * radius * dot(reflect(u_Color * vec3(2.0) - vec3(1.0), eye), axis)));
+#endif
+    gl_FragColor = vec4(vec3(wave * g_TintPigmentation), 1.0);
+}
+)";
+    for (int custom : { 0, 1 }) {
+        const auto [v, f] = translateArithmetic (vertex, fragment, { { "CUSTOM", custom } });
+        CHECK ((f.find ("fma(u_Color, vec3(2.0), vec3(-1.0))") != std::string::npos) == !custom);
+        CHECK ((f.find ("(3.5 * radius) * lweFacing") != std::string::npos) == !custom);
+        CHECK ((f.find ("fma(v_ViewDir.z, v_ViewDir.z") != std::string::npos) == !custom);
     }
 }
 
