@@ -427,6 +427,26 @@ void preserveRayNoise (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
+// This layered variant supplies three pairs of cycles from the vertex shader.
+// Fuse each displacement into the base UV before filtering the two samples.
+void preserveLayeredFlow (std::string& source) {
+    const auto start = source.find ("vec2 flowMask = ", source.find ("void main()"));
+    const auto end = source.find ("vec4 _", source.find ("albedo = param_3;", start));
+    if (end == std::string::npos || source.find ("vec4 flowUVOffset2 = ", start) >= end) return;
+    source.replace (start, end - start, R"(
+#ifdef GL_ARB_gpu_shader5
+    precise vec2 delta = (flowColors.xy - vec2(0.5)) * g_FlowAmp * 0.2;
+    precise vec4 uv0 = fma(delta.xyxy, v_Cycles01.xxyy, v_TexCoord.xyxy);
+    precise vec4 uv1 = fma(delta.xyxy, v_Cycles01.zzww, v_TexCoord.xyxy);
+    precise vec4 uv2 = fma(delta.xyxy, v_Cycles23.xxyy, v_TexCoord.xyxy);
+    vec4 albedo = mix(texture(g_Texture1, uv0.xy), texture(g_Texture1, uv0.zw), vec4(v_Blend0123.x));
+    blendLayers(mix(texture(g_Texture2, uv1.xy), texture(g_Texture2, uv1.zw), vec4(v_Blend0123.y)), albedo);
+    blendLayers(mix(texture(g_Texture3, uv2.xy), texture(g_Texture3, uv2.zw), vec4(v_Blend0123.z)), albedo);
+#else
+    )" + source.substr (start, end - start) + "\n#endif\n    ");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // Keep each flow sample's UV addition fused. Rounding the displacement
 // separately can put the sample on the next filtering step.
 void preserveWaterFlow (std::string& source) {
@@ -1429,6 +1449,9 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
 	fragmentCompiler.set_common_options (options);
 
         auto driverFragment = fragmentCompiler.compile ();
+        if (fragment.find ("// Legacy arithmetic flowimage\n") != std::string::npos) {
+            preserveLayeredFlow (driverFragment);
+        }
         if (fragment.find ("// Legacy arithmetic effects/waterflow\n") != std::string::npos) {
             preserveWaterFlow (driverFragment);
         }

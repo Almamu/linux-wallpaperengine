@@ -2873,6 +2873,11 @@ const std::string& ShaderUnit::compile () {
 	}
     }
 
+    if (m_type == GLSLContext::UnitType_Fragment && m_file == "flowimage"
+        && shaderSourceHash (m_content) == 0x32af05fd2504b03cULL
+        && m_link && shaderSourceHash (m_link->m_content) == 0xc85735efcfb875e2ULL)
+        m_final += "// Legacy arithmetic " + m_file + "\n";
+
     if (m_type == GLSLContext::UnitType_Fragment && m_file == "workshop/2798319181/effects/gaussian"
         && shaderSourceHash (m_content) == 0xbec860bbcb5b02e3ULL
         && m_link && shaderSourceHash (m_link->m_content) == 0xdd6183269b7f5319ULL
