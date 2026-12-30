@@ -19,6 +19,83 @@ using namespace WallpaperEngine::Render::Shaders;
 namespace {
 constexpr size_t GLSL_CACHE_BUDGET_BYTES = 64ULL * 1024 * 1024;
 
+// Only the radius uses aspect-corrected coordinates. The blue channel
+// fuses the quadratic subtraction while red adds two rounded products.
+void preserveLensDistortion (std::string& source) {
+    constexpr std::string_view blend = "return mix(A, B, vec3(opacity));";
+    const auto at = source.find (blend);
+    const auto begin = source.find ("vec2 coord = ", source.find ("void main()", at));
+    const auto end = source.find ("vec4 albedo = texture(g_Texture0, uv);", begin);
+    if (end == std::string::npos || source.find ("computeUV(", begin) >= end
+        || source.find ("ApplyBlending(0,", end) == std::string::npos) return;
+
+    source.replace (begin, end - begin, R"(
+#ifdef GL_ARB_gpu_shader5
+    precise vec2 position = v_TexCoord.xy + v_Transforms.xy;
+    precise vec2 coord = position / v_TexCoord.zw;
+    precise float r2 = fma(coord.y, coord.y, coord.x * coord.x);
+    precise float base = fma(v_Distorsion.x, r2, 1.0);
+    precise float amount = v_Distorsion.y * r2;
+    precise float shift = v_Distorsion.w * r2;
+    precise float blue = fma(fma(v_Distorsion.y, r2, -shift), r2, fma(-v_Distorsion.z, r2, base));
+    precise float green = fma(amount, r2, base);
+    precise float red = fma(shift + amount, r2, fma(v_Distorsion.z, r2, base));
+    precise vec2 uv = fma(position, vec2(green), -v_Transforms.xy);
+    precise vec2 uv1 = fma(position, vec2(red), -v_Transforms.xy);
+    precise vec2 uv2 = fma(position, vec2(blue), -v_Transforms.xy);
+#else
+    )" + source.substr (begin, end - begin) + "\n#endif\n    ");
+    source.replace (at, blend.size (), R"(
+#ifdef GL_ARB_gpu_shader5
+    precise vec3 result = fma(vec3(opacity), B - A, A);
+    return result;
+#else
+    )" + std::string (blend) + "\n#endif\n");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
+// The full-resolution mask blur rounds the unscaled pixel step before
+// applying each tap's spacing. The center contributes twice to the sum.
+void preservePreciseGaussian (std::string& source) {
+    constexpr std::string_view blend = "return mix(A, B, vec3(opacity));";
+    constexpr std::string_view closing = "    }\n";
+    const auto start = source.find ("float depth = ", source.find ("void main()"));
+    const auto loop = source.find ("for (int i = -3; float(i) <= 3.0; i++)", start);
+    const auto end = source.find (closing, source.find (".xyz / vec3(8.0);", loop));
+    if (end == std::string::npos) return;
+    const bool vertical = source.find ("offset.y = float(i) * pixelStep.y;", loop) < end;
+    const auto at = source.find (blend);
+    if (vertical && (at >= start || source.find ("ApplyBlending(0,", end) == std::string::npos)) return;
+    if (!vertical && source.find ("offset.x = float(i) * pixelStep.x;", loop) >= end) return;
+
+    const std::string axis = vertical ? "vec2(0.0, v_PixelSize.y)" : "vec2(v_PixelSize.x, 0.0)";
+    source.replace (start, end + closing.size () - start, R"(
+#ifdef GL_ARB_gpu_shader5
+    precise float depth = max(depthTex.y, depthTex.x) * u_aperture;
+    if (depth < 0.6 && depth > (0.01 / 1.2) && u_aperture > 0.01)
+    {
+        precise vec2 delta = depth * )" + axis + R"(;
+        precise vec3 total = albedo.xyz;
+        total += texture(g_Texture0, fma(delta, vec2(-3.6000001430511475), v_TexCoord)).xyz;
+        total += texture(g_Texture0, fma(delta, vec2(-2.4), v_TexCoord)).xyz;
+        total += texture(g_Texture0, fma(delta, vec2(-1.2), v_TexCoord)).xyz;
+        total += albedo.xyz;
+        total += texture(g_Texture0, fma(delta, vec2(1.2), v_TexCoord)).xyz;
+        total += texture(g_Texture0, fma(delta, vec2(2.4), v_TexCoord)).xyz;
+        total += texture(g_Texture0, fma(delta, vec2(3.6000001430511475), v_TexCoord)).xyz;
+        albedo.xyz = total * 0.125;
+    }
+#else
+    )" + source.substr (start, end + closing.size () - start) + "#endif\n");
+    if (vertical) source.replace (at, blend.size (), R"(
+#ifdef GL_ARB_gpu_shader5
+    precise vec3 result = fma(vec3(opacity), B - A, A);
+    return result;
+#else
+    )" + std::string (blend) + "\n#endif\n");
+    source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
+}
+
 // Keep the native tap order and the single MAD used in the final vertical blend.
 void preserveGaussianArithmetic (std::string& source) {
     constexpr std::string_view blend = "return mix(A, B, vec3(opacity));";
@@ -48,6 +125,13 @@ void preserveGaussianArithmetic (std::string& source) {
     return result;
 #else
     )" + std::string (blend) + "\n#endif");
+    // Match the rounding of the stock depth scale and final opacity.
+    constexpr std::string_view scale = "depth *= (0.20000000298023223876953125 * qualityNormalizer);";
+    constexpr std::string_view mask = "(depth * 9.0) * u_aperture";
+    if (const auto pos = source.find (scale); pos != std::string::npos)
+        source.replace (pos, scale.size (), "depth = (depth * qualityNormalizer) * 0.2;");
+    if (const auto pos = source.find (mask); pos != std::string::npos)
+        source.replace (pos, mask.size (), "(depth * u_aperture) * 9.0");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
@@ -959,9 +1043,13 @@ void preserveRippleArithmetic (std::string& source, bool stockMask) {
     // Earlier revisions bind the normal map before the mask.
     const bool maskLast = stockMask && source.find ("float mask = texture(g_Texture2, v_TexCoord.zw).x;") != std::string::npos;
     const std::string normalMap = maskLast ? "g_Texture1" : "g_Texture2";
-    const std::string ripple =
-        "vec3 n1 = (texture(" + normalMap + ", v_TexCoordRipple.xy).xyz * 2.0) - vec3(1.0);\n"
-        "    vec3 n2 = (texture(" + normalMap + ", v_TexCoordRipple.zw).xyz * 2.0) - vec3(1.0);\n"
+    // The non-perspective variant of later revisions copies the varying before sampling.
+    constexpr std::string_view copy = "vec4 rippleCoords = v_TexCoordRipple;\n    ";
+    const bool local = stockMask && source.find (copy) != std::string::npos;
+    const std::string coords = local ? "rippleCoords" : "v_TexCoordRipple";
+    const std::string ripple = (local ? std::string (copy) : std::string ()) +
+        "vec3 n1 = (texture(" + normalMap + ", " + coords + ".xy).xyz * 2.0) - vec3(1.0);\n"
+        "    vec3 n2 = (texture(" + normalMap + ", " + coords + ".zw).xyz * 2.0) - vec3(1.0);\n"
         "    vec3 normal = normalize(vec3(n1.xy + n2.xy, n1.z));\n"
         "    texCoord += (((normal.xy * g_Strength) * g_Strength) * mask);";
     const auto at = source.find (ripple);
@@ -1268,7 +1356,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
     std::string cacheKey;
     cacheKey.reserve (vertex.size () + fragment.size () + 32);
     const bool gaussian = fragment.find ("// Processed shader workshop/2798319181/effects/gaussian\n") != std::string::npos;
-    if (gaussian) cacheKey.append ("gaussian-v1:");
+    if (gaussian) cacheKey.append ("gaussian-v2:");
     const bool lensFlare = fragment.find ("// Processed shader workshop/2487531853/effects/lens_flare_sun\n") != std::string::npos;
     if (lensFlare) cacheKey.append ("flare-v2:");
     const bool worley = vertex.find ("// LWE perspective Worley projection\n") != std::string::npos
@@ -1343,6 +1431,12 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
         auto driverFragment = fragmentCompiler.compile ();
         if (fragment.find ("// Legacy arithmetic effects/waterflow\n") != std::string::npos) {
             preserveWaterFlow (driverFragment);
+        }
+        if (fragment.find ("// Legacy arithmetic workshop/2811235087/effects/lens_distortion\n") != std::string::npos) {
+            preserveLensDistortion (driverFragment);
+        }
+        if (fragment.find ("// Legacy arithmetic workshop/2798319181/effects/gaussian\n") != std::string::npos) {
+            preservePreciseGaussian (driverFragment);
         }
         if (gaussian) preserveGaussianArithmetic (driverFragment);
         if (fragment.find ("// Processed shader effects/depthparallax\n") != std::string::npos) {

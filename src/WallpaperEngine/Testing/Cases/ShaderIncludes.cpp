@@ -579,7 +579,9 @@ void main() {
 }
 
 TEST_CASE ("legacy ripples round displacement before masking in either sampler layout", "[shader][legacy-ripple]") {
-    for (const int mask : { 1, 2 }) {
+    for (const auto& [mask, local] : { std::pair { 1, false }, std::pair { 2, false }, std::pair { 1, true } }) {
+        const std::string coords = local ? "rippleCoords" : "v_TexCoordRipple";
+        const std::string copy = local ? "vec4 rippleCoords = v_TexCoordRipple;" : "";
         const std::string waves = "g_Texture" + std::to_string (3 - mask);
         const std::string opacity = "g_Texture" + std::to_string (mask);
         const auto shaders = compileLinked ("void main() { gl_Position = vec4(0.0); }", R"(
@@ -592,15 +594,16 @@ varying vec4 v_TexCoordRipple;
 void main() {
     vec2 texCoord = v_TexCoord.xy;
     float mask = texSample2D()" + opacity + R"(, v_TexCoord.zw).r;
-    vec3 n1 = texSample2D()" + waves + R"(, v_TexCoordRipple.xy).xyz * 2.0 - 1.0;
-    vec3 n2 = texSample2D()" + waves + R"(, v_TexCoordRipple.zw).xyz * 2.0 - 1.0;
+    )" + copy + R"(
+    vec3 n1 = texSample2D()" + waves + R"(, )" + coords + R"(.xy).xyz * 2.0 - 1.0;
+    vec3 n2 = texSample2D()" + waves + R"(, )" + coords + R"(.zw).xyz * 2.0 - 1.0;
     vec3 normal = normalize(vec3(n1.xy + n2.xy, n1.z));
     texCoord += normal.xy * g_Strength * g_Strength * mask;
     gl_FragColor = texSample2D(g_Texture0, texCoord);
 }
 )", {});
         for (bool legacy : { false, true }) {
-            CAPTURE (mask, legacy);
+            CAPTURE (mask, local, legacy);
             auto fragment = shaders.second;
             if (legacy) fragment.insert (fragment.find ('\n') + 1, "// Legacy arithmetic effects/waterripple\n");
             const auto driver = GLSLContext::get ().toGlsl (shaders.first, fragment);

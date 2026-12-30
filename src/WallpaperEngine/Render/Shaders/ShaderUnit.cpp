@@ -2783,6 +2783,7 @@ const std::string& ShaderUnit::compile () {
                      || shaderSourceHash (m_content) == 0xeeca18996ac33888ULL
                      || shaderSourceHash (m_content) == 0x53342d61b331d3d8ULL
                      || shaderSourceHash (m_content) == 0xcd53e75b9820eb93ULL
+                     || shaderSourceHash (m_content) == 0x285961b6f346bbfaULL
                      || shaderSourceHash (m_content) == 0x7fc57b68a808511aULL))
              || (m_file == "effects/shake" && shaderSourceHash (m_content) == 0xfdc74314feb0998bULL)
              || (m_file == "effects/foliagesway" && shaderSourceHash (m_content) == 0xa0e0edfad609d44bULL
@@ -2871,6 +2872,26 @@ const std::string& ShaderUnit::compile () {
 	    }
 	}
     }
+
+    if (m_type == GLSLContext::UnitType_Fragment && m_file == "workshop/2798319181/effects/gaussian"
+        && shaderSourceHash (m_content) == 0xbec860bbcb5b02e3ULL
+        && m_link && shaderSourceHash (m_link->m_content) == 0xdd6183269b7f5319ULL
+        && m_final.find ("#define PRECISE 1\n") != std::string::npos
+        && m_final.find ("#define MODE 0\n") != std::string::npos
+        && m_final.find ("#define ANAMORPHIC 0\n") != std::string::npos
+        && m_final.find ("#define COC 0\n") != std::string::npos
+        && m_final.find ("#define BLENDMODE 0\n") != std::string::npos)
+        m_final += "// Legacy arithmetic " + m_file + "\n";
+
+    if (m_type == GLSLContext::UnitType_Fragment && m_file == "workshop/2811235087/effects/lens_distortion"
+        && shaderSourceHash (m_content) == 0xf1ac963deb0e4ae7ULL
+        && m_link && shaderSourceHash (m_link->m_content) == 0xa866eb9bbc27a4daULL
+        && m_final.find ("#define CA 1\n") != std::string::npos
+        && m_final.find ("#define ANAMORPHIC 0\n") != std::string::npos
+        && m_final.find ("#define GRID 0\n") != std::string::npos
+        && m_final.find ("#define BLENDMODE 0\n") != std::string::npos
+        && (!addedCombos.contains ("MASK") || m_final.find ("#define MASK 0\n") != std::string::npos))
+        m_final += "// Legacy arithmetic " + m_file + "\n";
 
     if (m_type == GLSLContext::UnitType_Fragment && m_file == "genericimage2"
         && shaderSourceHash (m_content) == 0x98507ca717ac379eULL && shaderSourceHash (m_includes) == 0x233b113a1cfbe191ULL

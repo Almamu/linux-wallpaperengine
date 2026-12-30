@@ -28,6 +28,7 @@
 #include "WallpaperEngine/Data/Parsers/MdlAnimationParser.h"
 #include "WallpaperEngine/Data/Utils/BinaryReader.h"
 #include "WallpaperEngine/Data/Utils/MemoryStream.h"
+#include "WallpaperEngine/Data/Utils/ScopeGuard.h"
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Render/CTexture.h"
 #include "WallpaperEngine/Render/CompositionScratch.h"
@@ -48,6 +49,7 @@ namespace {
 const glm::vec4 neutralCompositeColor (1.0f);
 const glm::mat3 identityNormal (1.0f);
 constexpr float imageQuadInset = 0.15f;
+constexpr std::string_view oscilloscopeShader = "workshop/2799421411/effects/audio_responsive_oscilloscope";
 
 bool isLegacyLitImage (const CPass& pass) {
     const auto& data = pass.getPass ();
@@ -2320,10 +2322,10 @@ void CImage::setup () {
     // Childless composition layers copy the background at layer resolution, then
     // apply the final effect on the scene quad. A second local draw
     // filters the image again. Keep vertex deformations local.
-    const auto localTextures = [] (const TextureMap& textures, bool inactiveSceneSampler = false) {
+    const auto localTextures = [] (const TextureMap& textures, bool sceneSamplerAllowed = false) {
         return std::ranges::none_of (textures, [&] (const auto& entry) {
-            // The shine shader declares the scene sampler even when COPYBG is off.
-            if (inactiveSceneSampler && entry.first == 2 && entry.second == "_rt_FullFrameBuffer") return false;
+            // Shine disables this sampler, and the oscilloscope receives a pre-draw scene snapshot.
+            if (sceneSamplerAllowed && entry.first == 2 && entry.second == "_rt_FullFrameBuffer") return false;
             return entry.second.starts_with ("_rt_") || entry.second.starts_with ("_alias_");
         });
     };
@@ -2352,6 +2354,14 @@ void CImage::setup () {
             || pass.depthwrite != DepthwriteMode_Disabled || pass.cullmode != CullingMode_Disable) return false;
         const auto& shader = *terminal->getShader ();
         if (blurTint) return shader.findParameter ("alpha").fragment && shader.findParameter ("color").fragment;
+        if (pass.shader == oscilloscopeShader) {
+            const auto& textures = shader.getFragment ().getTextures ();
+            return m_passes.size () == 2 && textures.contains (2) && textures.at (2) == "_rt_FullFrameBuffer"
+                && fragmentComboEnabled (*terminal, "AUDIOTHICKNESS") && !fragmentComboEnabled (*terminal, "UVMODE")
+                && !fragmentComboEnabled (*terminal, "SHAPE");
+        }
+        if (pass.shader == "workshop/2811235087/effects/lens_distortion")
+            return shader.findParameter ("chromaticAberration").vertex && shader.findParameter ("zoom").vertex;
         if (pass.shader == "effects/clouds")
             return shader.findParameter ("threshold").fragment && shader.findParameter ("feather").fragment;
         if (pass.shader == "effects/pulse")
@@ -2396,7 +2406,7 @@ void CImage::setup () {
         && localTextures (terminal->getPass ().textures) && localTextures (terminal->getOverride ().textures)
         && localTextures (terminal->getShader ()->getVertex ().getTextures ())
         && localTextures (terminal->getShader ()->getFragment ().getTextures (),
-                          terminal->getPass ().shader == "effects/shine_combine");
+                          terminal->getPass ().shader == "effects/shine_combine" || terminal->getPass ().shader == oscilloscopeShader);
     // Extract an animated frame at image resolution before the static mesh minifies it.
     // The local frame has one mip and uses the mesh's authored UVs on presentation.
     const bool separatePresentation = finalFog || selfDependency || (isCompositionLayer () && !directComposition)
@@ -3166,6 +3176,33 @@ void CImage::render () {
 	    );
 	    if (directColorBlend) {
 		this->renderDirectColorBlend (*directSource);
+		continue;
+	    }
+	    if (m_retainedEffectPresentation && isCompositionLayer () && pass->getPass ().shader == oscilloscopeShader) {
+		const auto destination = scene.getActiveRenderTarget ();
+		const auto logicalSource = pass->getFBOProvider ()->find ("_rt_FullFrameBuffer");
+		const auto width = destination->getRealWidth ();
+		const auto height = destination->getRealHeight ();
+		// Text blending already keeps a scene-sized snapshot for sequential draws.
+		auto backdrop = scene.find ("_rt_TextBlendBackground");
+		if (!backdrop) {
+		    const glm::vec2 size (width, height);
+		    backdrop = getScene ().create ("_rt_TextBlendBackground", scene.getColorFormat (),
+			TextureFlags_ClampUVs, 1.0f, size, size);
+		}
+		if (backdrop->getRealWidth () != width || backdrop->getRealHeight () != height)
+		    backdrop->resize (width, height);
+		const auto scissor = glIsEnabled (GL_SCISSOR_TEST);
+		glDisable (GL_SCISSOR_TEST);
+		glBindFramebuffer (GL_READ_FRAMEBUFFER, destination->getFramebuffer ());
+		glBindFramebuffer (GL_DRAW_FRAMEBUFFER, backdrop->getFramebuffer ());
+		glBlitFramebuffer (0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		if (scissor) glEnable (GL_SCISSOR_TEST);
+		const CompositionScratchBinding binding { &scene, logicalSource.get (), backdrop };
+		const auto* previous = activeCompositionScratch;
+		ScopeGuard restoreBinding ([previous] { activeCompositionScratch = previous; });
+		activeCompositionScratch = &binding;
+		pass->render ();
 		continue;
 	    }
 	}
