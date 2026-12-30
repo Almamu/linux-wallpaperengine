@@ -2365,7 +2365,8 @@ void CImage::setup () {
                 && shader.findParameter ("scale").vertex;
         if (pass.shader == "effects/waterwaves") return shader.findParameter ("perspective").fragment != nullptr;
         return pass.shader == "effects/foliagesway" && !fragmentComboEnabled (*terminal, "MODE")
-            && shader.findParameter ("friction").fragment && shader.findParameter ("strengthuv").fragment;
+            && ((shader.findParameter ("friction").fragment && shader.findParameter ("strengthuv").fragment)
+                || (shader.findParameter ("phase").fragment && shader.findParameter ("speeduv").fragment));
     };
     // Blur and shine use private intermediate buffers. The final draw must
     // read from the local chain and never from its own destination.
