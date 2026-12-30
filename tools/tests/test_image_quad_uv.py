@@ -95,6 +95,39 @@ class ImageQuadUV(unittest.TestCase):
         # 1/256-pixel viewport rounding only the former excludes X=2021.5.
         self.assertEqual([frame.getpixel((x, 423))[2] for x in (2020, 2021, 2022)], [255, 0, 0])
 
+    def test_left_aligned_image_rotates_about_authored_origin(self):
+        with tempfile.TemporaryDirectory(prefix='lwe-image-alignment-pivot-') as directory:
+            root = Path(directory)
+            for folder in ('models', 'materials'):
+                (root / folder).mkdir()
+            pixels = bytes((255, 255, 255, 255)) * (60 * 20)
+            (root / 'materials/source.tex').write_bytes(
+                b'TEXV0005\0TEXI0001\0' + struct.pack('<7I', 0, 2, 60, 20, 60, 20, 0)
+                + b'TEXB0001\0' + struct.pack('<5I', 1, 1, 60, 20, len(pixels)) + pixels)
+            (root / 'models/probe.json').write_text(json.dumps({'material': 'materials/probe.json'}))
+            (root / 'materials/probe.json').write_text(json.dumps({'passes': [{
+                'shader': 'genericimage4', 'textures': ['source'], 'blending': 'translucent',
+                'cullmode': 'nocull', 'depthtest': 'disabled', 'depthwrite': 'disabled'}]}))
+            layer = {'image': 'models/probe.json', 'size': '60 20', 'alignment': 'left'}
+            scene = {'camera': {'eye': '0 0 0', 'center': '0 0 -1', 'up': '0 1 0'},
+                     'general': {'orthogonalprojection': {'width': 320, 'height': 180},
+                                 'clearcolor': '0 0 0', 'bloom': False, 'camerafade': False},
+                     'objects': [
+                         {**layer, 'id': 1, 'name': 'Rotated', 'origin': '80 90 0',
+                          'angles': '0 0 1.57079632679'},
+                         {**layer, 'id': 2, 'name': 'Control', 'origin': '190 90 0'},
+                     ]}
+            frame, _ = render_scene(self, root, scene)
+
+        black, white = (0, 0, 0), (255, 255, 255)
+        # Readback rows increase opposite authored Y. The rotated strip spans
+        # X=70..90 and rows 30..90. Rotating around its center would move it
+        # to X=100..120 instead.
+        for point, expected in (((80, 55), white), ((80, 100), black), ((110, 80), black),
+                                ((180, 90), black), ((195, 90), white), ((245, 90), white)):
+            with self.subTest(point=point):
+                self.assertEqual(frame.getpixel(point), expected)
+
     def test_scene_quad_interpolates_across_the_authored_diagonal(self):
         with tempfile.TemporaryDirectory(prefix='lwe-image-diagonal-') as directory:
             root = Path(directory)

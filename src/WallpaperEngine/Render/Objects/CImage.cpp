@@ -3679,13 +3679,20 @@ void CImage::updateScreenSpacePosition (const ResolvedTransform& transform) {
     const glm::vec3 angles = transform.angles;
     glm::mat4 rotModel = glm::mat4 (1.0f);
     if (glm::dot (angles, angles) > 0.0f) {
-	rotModel = glm::translate (rotModel, this->m_sceneCenter);
+	// Alignment moves the quad relative to its anchor, not the rotation pivot.
+	const bool aligned = m_image.alignment != "center" && !m_image.model->fullscreen
+	    && !m_hasPuppetMesh && !m_image.perspective->value->getBool () && angles.x == 0.0f && angles.y == 0.0f;
+	const glm::vec3 pivot = aligned
+	    ? glm::vec3 (transform.origin.x - getScene ().getWidth () * 0.5f,
+			 getScene ().getHeight () * 0.5f - transform.origin.y, 0.0f)
+	    : m_sceneCenter;
+	rotModel = glm::translate (rotModel, pivot);
 	rotModel = glm::rotate (rotModel, -angles.z, glm::vec3 (0.0f, 0.0f, 1.0f));
 	rotModel = glm::rotate (rotModel, angles.y, glm::vec3 (0.0f, 1.0f, 0.0f));
 	rotModel = glm::rotate (rotModel, angles.x, glm::vec3 (-1.0f, 0.0f, 0.0f));
-	rotModel = glm::translate (rotModel, -this->m_sceneCenter);
+	rotModel = glm::translate (rotModel, -pivot);
 
-	// same rotation as rotModel above, without the scene-center translate: a direction-only
+	// same rotation as rotModel above, without the pivot translation: a direction-only
 	// local->world matrix for effect shaders (e.g. depthparallax) that rotate the parallax
 	// input into the layer's own axes via g_EffectTextureProjectionMatrixInverse
 	this->m_effectTextureProjectionMatrix = glm::mat4 (1.0f);
