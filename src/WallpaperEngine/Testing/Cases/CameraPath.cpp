@@ -258,6 +258,22 @@ TEST_CASE ("Modern camera paths render through the camera layer axes", "[camera]
     CHECK (legacy.up == sample.up);
 }
 
+TEST_CASE ("Modern camera axes round each trigonometric factor before composition", "[camera][path-pose]") {
+    using namespace WallpaperEngine::Render;
+    // The measured yaw is near a rounding boundary. Check the depth axis
+    // independently of FOV and clipping-plane arithmetic.
+    const CameraTransform sample {
+        .center = { -1.262689233f, 1.137687683f, 2.331403732f },
+        .eye = { -2.756424189f, 0.509239972f, -2.398327112f },
+    };
+    const auto pose = cameraPathPose (CameraPath {}, 0.0f, sample);
+    const auto view = glm::lookAt (pose.eye, pose.center, pose.up);
+    CHECK (-view[0][2] == 0.2987675964832306f);
+    CHECK (-view[1][2] == 0.12569822371006012f);
+    CHECK (-view[2][2] == 0.9460116624832153f);
+    CHECK (-view[3][2] == 3.028365135192871f);
+}
+
 TEST_CASE ("Authored handles ease the value away from a straight line") {
     // One real channel out of Pokemon Deep Sea Dive 3562141459's
     // scripts/camera_paths_2233.json: two keyframes, auto tangents, zero y

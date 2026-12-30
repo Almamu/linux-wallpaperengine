@@ -19,9 +19,17 @@ inline Data::Model::CameraTransform cameraPathPose (
     const auto view = glm::lookAt (pose.eye, pose.center, pose.up);
     glm::vec3 angles;
     glm::extractEulerAngleZYX (glm::transpose (view), angles.z, angles.y, angles.x);
-    const auto rotation = glm::eulerAngleZYX (angles.z, angles.y, angles.x);
-    pose.center = pose.eye - glm::vec3 (rotation[2]);
-    pose.up = glm::vec3 (rotation[1]);
+    // Round the trigonometric values to float before composing the ZYX
+    // axes. A float-only sine can move a projected edge by a subpixel.
+    const glm::vec3 c (glm::cos (glm::dvec3 (angles)));
+    const glm::vec3 s (glm::sin (glm::dvec3 (angles)));
+    const glm::vec3 back {
+        s.z * s.x + c.z * c.x * s.y,
+        c.x * s.z * s.y - c.z * s.x,
+        c.y * c.x
+    };
+    pose.center = pose.eye - back;
+    pose.up = { c.z * s.y * s.x - c.x * s.z, c.z * c.x + s.z * s.y * s.x, c.y * s.x };
     return pose;
 }
 }
