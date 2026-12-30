@@ -71,7 +71,16 @@ void main() {
 #else
     vScreenCoord = (uSceneMVP * vec4(aPos, 0.0, 1.0)).xyw;
 #endif
-    gl_Position = uMVP * vec4(aPos - uGlyphPlacement, 0.0, 1.0);
+    vec2 pen = aPos - uGlyphPlacement;
+#ifdef GL_ARB_gpu_shader5
+    if (uGlyphPlacement != vec2(0.0) && vec3(uMVP[0].w, uMVP[1].w, uMVP[2].w) != vec3(0.0)) {
+        precise vec4 glyph = fma(uMVP[1], vec4(pen.y), uMVP[0] * pen.x);
+        precise vec4 clip = glyph + uMVP[3];
+        gl_Position = clip;
+        return;
+    }
+#endif
+    gl_Position = uMVP * vec4(pen, 0.0, 1.0);
 }
 )glsl";
 
@@ -1595,13 +1604,20 @@ std::optional<glm::ivec2> TextGlyphPage::place (uint32_t index, const FT_Bitmap&
     if (bitmap.width == 0 || bitmap.width > extent || bitmap.rows == 0 || bitmap.rows > extent
         || !bitmap.buffer || bitmap.pixel_mode != FT_PIXEL_MODE_GRAY) return std::nullopt;
     const int width = static_cast<int> (bitmap.width), height = static_cast<int> (bitmap.rows);
-    if (m_cursor.x + width > extent) {
-        m_cursor.x = 0;
-        m_cursor.y += m_rowHeight + 1;
-        m_rowHeight = 0;
+    // Reuse space at the end of the first row that fits. Only the last
+    // row can grow taller without overlapping another glyph.
+    auto row = std::find_if (m_rows.begin (), m_rows.end (), [&] (const Row& candidate) {
+        return candidate.cursor.x + width <= extent
+            && (height <= candidate.height || &candidate == &m_rows.back ());
+    });
+    if (row == m_rows.end ()) {
+        const int top = m_rows.empty () ? 0 : m_rows.back ().cursor.y + m_rows.back ().height + 1;
+        if (top + height > extent) return std::nullopt;
+        m_rows.push_back ({ { 0, top }, height });
+        row = m_rows.end () - 1;
     }
-    if (m_cursor.y + height > extent) return std::nullopt;
-    const auto origin = m_cursor;
+    const auto origin = row->cursor;
+    if (origin.y + height > extent) return std::nullopt;
     if (m_pixels.empty ()) m_pixels.resize (extent * extent);
     blitTextBitmap (bitmap, origin, { extent, extent }, m_pixels);
     // Stock's one-column gutter wraps horizontally when the last glyph
@@ -1610,8 +1626,8 @@ std::optional<glm::ivec2> TextGlyphPage::place (uint32_t index, const FT_Bitmap&
     for (int row = origin.y; row < origin.y + height; ++row)
         m_pixels[static_cast<size_t> (row) * extent + gutter] = 0;
     m_origins.emplace (index, origin);
-    m_cursor.x += width + 1;
-    m_rowHeight = std::max (m_rowHeight, height);
+    row->cursor.x += width + 1;
+    row->height = std::max (row->height, height);
     return origin;
 }
 
@@ -2214,7 +2230,21 @@ void CText::render () {
 	glEnable (GL_BLEND);
 	glBlendFunc (GL_SRC_ALPHA, m_text.colorBlendMode->value->getInt () == 31 ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
 	glUseProgram (m_program);
-	glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
+	const bool alignGlyphs = m_glyphPlacement != glm::vec2 (0.0f);
+	if (alignGlyphs) {
+	    // Project the pen origin with the model. Native composes the glyph
+	    // columns translation first, which also sets W for atlas interpolation.
+	    const auto pen = glm::translate (model, glm::vec3 (m_glyphPlacement, 0.0f));
+	    const auto vp = getScene ().getCamera ().getRasterProjection () * getScene ().getCamera ().getLookAt ();
+	    glm::mat4 glyphMVP;
+	    for (int i = 0; i < 4; ++i) {
+		glyphMVP[i] = vp[3] * pen[i].w + vp[2] * pen[i].z + vp[1] * pen[i].y + vp[0] * pen[i].x;
+	    }
+	    glUniform2fv (m_uGlyphPlacement, 1, glm::value_ptr (m_glyphPlacement));
+	    glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (glyphMVP));
+	} else {
+	    glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
+	}
 	glUniform4f (m_uColor, color.r * brightness, color.g * brightness, color.b * brightness, color.a * alpha);
 
 	glActiveTexture (GL_TEXTURE0);
@@ -2222,6 +2252,7 @@ void CText::render () {
 	glUniform1i (m_uTexture, 0);
 
 	drawGlyphs ();
+	if (alignGlyphs) glUniform2f (m_uGlyphPlacement, 0.0f, 0.0f);
         glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 #if !NDEBUG
 	glPopDebugGroup ();

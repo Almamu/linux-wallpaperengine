@@ -136,8 +136,11 @@ public:
     [[nodiscard]] const uint8_t* pixels () const { return m_pixels.data (); }
 
 private:
-    glm::ivec2 m_cursor { 0 };
-    int m_rowHeight = 0;
+    struct Row {
+        glm::ivec2 cursor;
+        int height;
+    };
+    std::vector<Row> m_rows;
     std::map<uint32_t, glm::ivec2> m_origins;
     std::vector<uint8_t> m_pixels;
 };

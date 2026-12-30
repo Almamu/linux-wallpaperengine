@@ -52,6 +52,24 @@ TEST_CASE ("gray glyph cache retains the measured horizontal gutter at the atlas
     }
 }
 
+TEST_CASE ("gray glyphs reuse space on earlier atlas rows without growing them", "[text][bitmap]") {
+    using WallpaperEngine::Render::Objects::TextGlyphPage;
+    TextGlyphPage page;
+    const auto place = [&] (uint32_t index, unsigned width, unsigned height) {
+        std::vector<uint8_t> pixels (width * height, 255);
+        const FT_Bitmap bitmap { .rows = height, .width = width, .pitch = static_cast<int> (width),
+            .buffer = pixels.data (), .pixel_mode = FT_PIXEL_MODE_GRAY };
+        return page.place (index, bitmap);
+    };
+    REQUIRE (place (1, 461, 99) == glm::ivec2 (0, 0));
+    REQUIRE (place (2, 64, 69) == glm::ivec2 (0, 100));
+    CHECK (place (3, 17, 18) == glm::ivec2 (462, 0));
+    CHECK (place (4, 17, 35) == glm::ivec2 (480, 0));
+    CHECK (place (5, 10, 100) == glm::ivec2 (65, 100));
+    CHECK (place (3, 17, 18) == glm::ivec2 (462, 0));
+    CHECK (place (6, 74, 95) == glm::ivec2 (76, 100));
+}
+
 TEST_CASE ("a full gray glyph page leaves existing entries usable", "[text][bitmap]") {
     using WallpaperEngine::Render::Objects::TextGlyphPage;
     TextGlyphPage page;
