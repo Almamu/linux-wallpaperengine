@@ -444,7 +444,8 @@ protected:
     void setupRenderer (RendererPass& draw);
     void setupGeometryCallbacks (RendererPass& draw);
     void setupParticleUniforms (Effects::CPass& pass);
-    void updateMatrices (const ReflectionView* reflection = nullptr, size_t rendererIndex = 0);
+    void updateMatrices (const ReflectionView* reflection = nullptr, size_t rendererIndex = 0,
+                         const glm::vec3* eventAnchor = nullptr);
     void updateParticleViewProjection (bool trail);
     void updateParticleRenderVars ();
     void updateInstanceColor (bool allowColorOverride, const glm::vec3& color);

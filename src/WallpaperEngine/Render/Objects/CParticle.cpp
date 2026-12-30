@@ -4672,7 +4672,7 @@ void CParticle::setupParticleUniforms (Effects::CPass& pass) {
     pass.addUniform ("g_RenderVar1", &m_renderVar1);
 }
 
-void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendererIndex) {
+void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendererIndex, const glm::vec3* eventAnchor) {
     const bool trail = rendererIndex == 0 ? m_useTrailRenderer : m_particle.renderers[rendererIndex].name == "spritetrail";
     const auto& camera = getScene ().getCamera ();
     const float width = camera.getWidth ();
@@ -4763,6 +4763,10 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 	    canvas = camera.getProjection () * glm::translate (view, glm::vec3 (parallax, 0.0f)) * centeredCanvas;
 	}
 	m_mvpMatrix = canvas * emitter;
+    } else if (eventAnchor) {
+	// A detached birth translates the emitter before projection. Translating
+	// an already projected quad can move the texture by a sampling step.
+	m_mvpMatrix = m_viewProjectionMatrix * m_worldModelMatrix * glm::translate (emitter, *eventAnchor);
     } else if (sharedCanvas) {
 	// An untransformed child sprite uses the same projected canvas as
 	// its emitter. Rebuilding it rounds the parallax translation twice.
@@ -5019,10 +5023,9 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
     }
 
     const bool is3D = getScene ().getScene ().camera.projection.isPerspective;
-    // A local sprite following a world-space particle expands its corners
-    // around the follow point before projection. Baking the anchor into the
-    // vertex instead rounds away small offsets at large canvas coordinates.
-    const bool localFollower = !is3D && m_followsWorldParticle && m_followPosition
+    // Eventspawn keeps the birth position but has no live parent serial.
+    // Expand local sprite corners around that anchor just as for world followers.
+    const bool localFollower = !is3D && m_followPosition && (m_followsWorldParticle || m_eventParentSerial == 0)
         && (m_particle.flags & 1) == 0 && std::ranges::none_of (m_draws, &RendererPass::trail);
     const glm::vec3 anchor = localFollower ? *m_followPosition : glm::vec3 (0.0f);
     uint32_t extent = m_particleCount;
@@ -5139,8 +5142,8 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
         // Clip the expanded quad, including trails that straddle the depth limit.
         if (clipCanvasTrails && draw.trail) glDisable (GL_DEPTH_CLAMP);
         else glEnable (GL_DEPTH_CLAMP);
-        updateMatrices (reflection, draw.rendererIndex);
-        if (localFollower) {
+        updateMatrices (reflection, draw.rendererIndex, localFollower && !m_followsWorldParticle ? &anchor : nullptr);
+        if (localFollower && m_followsWorldParticle) {
             m_mvpMatrix = glm::translate (m_mvpMatrix, anchor);
             m_mvpMatrixInverse = glm::inverse (m_mvpMatrix);
         }
