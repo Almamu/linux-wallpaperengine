@@ -15,11 +15,10 @@ float cubicBezier (const float p0, const float p1, const float p2, const float p
 	+ t * t * t * p3;
 }
 
-// Solver constants lifted from the reference runtime: it seeds the curve
-// parameter with the segment-relative position, then halves a step that starts
-// just under 1.0 until the solved frame is within a hundredth of a frame.
+// The runtime halves a step just under 1.0 until the solved position
+// is within a hundredth of a frame.
 constexpr float SOLVER_INITIAL_STEP = 0x1.ff7ceep-1f;
-constexpr float SOLVER_EPSILON = 0.01f;
+constexpr double SOLVER_EPSILON = 0.01;
 constexpr int SOLVER_ITERATIONS = 1000;
 // An x offset of 1.0 reaches half the segment, so handles stay valid when the
 // keyframes around them move.
@@ -104,7 +103,9 @@ float CameraPathChannel::evaluateFrame (const int frame, const float fallback) c
 	const float frame3 = static_cast<float> (next.frame);
 	const float frame2 = frame3 + next.incoming.offset.x * scale;
 
-	float parameter = static_cast<float> (frame - previous.frame) / static_cast<float> (span);
+	// Native divides the frame offset by the span as integers. Every
+	// interior sample therefore starts at zero, even far into a segment.
+	float parameter = 0.0f;
 	float step = SOLVER_INITIAL_STEP;
 	for (int iteration = 0; iteration < SOLVER_ITERATIONS; iteration++) {
 	    const float solved = cubicBezier (frame0, frame1, frame2, frame3, parameter);

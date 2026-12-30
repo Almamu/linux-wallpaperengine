@@ -174,14 +174,11 @@ TEST_CASE ("Modern camera curves use frame rate and Bezier handles") {
     CHECK (paths[0].flags == CameraPathSingle);
     CHECK_FALSE (paths[0].legacy);
 
-    // Handle x offsets are normalized against the segment, so symmetric handles
-    // still put the value midpoint on the frame midpoint.
-    CHECK (paths[0].center[0].evaluateFrame (5, 0.0f) == Catch::Approx (0.5f).margin (0.001f));
-    // A channel with no handles at all stays linear. The solver stops once the
-    // frame it solved for is within a hundredth of a frame, so off-midpoint
-    // samples carry that much slack scaled by the channel's range.
-    CHECK (paths[0].fov.evaluateFrame (5, 0.0f) == Catch::Approx (50.0f).margin (0.001f));
-    CHECK (paths[0].fov.evaluateFrame (2, 0.0f) == Catch::Approx (44.0f).margin (0.05f));
+    // Measured baked values. The search stops within 0.01 of the target
+    // frame, so even a symmetric segment can stop just short of its midpoint.
+    CHECK (paths[0].center[0].evaluateFrame (5, 0.0f) == 0.499249995f);
+    CHECK (paths[0].fov.evaluateFrame (5, 0.0f) == 49.9849968f);
+    CHECK (paths[0].fov.evaluateFrame (2, 0.0f) == 43.9921799f);
 
     CameraTransform fallback;
     fallback.center = { 9.0f, 8.0f, 7.0f };
@@ -192,6 +189,26 @@ TEST_CASE ("Modern camera curves use frame rate and Bezier handles") {
     CHECK (sampled.center.y == Catch::Approx (8.0f));
     CHECK (sampled.fov == Catch::Approx (40.0f));
     CHECK (sampled.zoom == Catch::Approx (1.0f));
+}
+
+TEST_CASE ("Camera path handle search matches sampled poses between whole frames", "[camera][curve-search]") {
+    const JSON data = JSON::parse (R"json({
+        "paths": [{
+            "options": {"fps":30,"length":300,"mode":"single"},
+            "eye": {"c0":[
+                {"frame":0,"value":1.45951,"front":{"enabled":true,"x":1,"y":0}},
+                {"frame":300,"value":-2.76954,"back":{"enabled":true,"x":-1,"y":0}}
+            ]}
+        }]
+    })json");
+    const auto paths = CameraPathParser::parse (data);
+    REQUIRE (paths.size () == 1);
+
+    // Stock eye positions before orientation or projection, sampled at the
+    // player clock. A fractional initial guess changes the baked frames.
+    CHECK (paths[0].evaluate (0.03410000354f, {}).eye.x == 1.459442854f);
+    CHECK (paths[0].evaluate (0.06810000539f, {}).eye.x == 1.459245682f);
+    CHECK (paths[0].evaluate (0.13610000908f, {}).eye.x == 1.458449364f);
 }
 
 TEST_CASE ("Authored handles ease the value away from a straight line") {
