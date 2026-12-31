@@ -3223,7 +3223,7 @@ TEST_CASE ("stock model reflection matches both helper and inline lighting", "[.
     CHECK (direct.find ("fma(screenUV.xxyy, lweScale") != std::string::npos);
     CHECK (direct.find ("(lweSquared * lweSquared) * lweFalloff") != std::string::npos);
     CHECK (direct.find ("rSqr2 / abs((denominator * denominator)") != std::string::npos);
-    constexpr auto weight = "min(vec3(1.0) - F, vec3(1.0)) * min(1.0 - metallic, 1.0 + abs(metallic))";
+    constexpr auto weight = "min(vec3(1.0) - F, vec3(1.0) + abs(F)) * min(1.0 - metallic, 1.0 + abs(metallic))";
     const auto diffuse = direct.find (weight);
     REQUIRE (diffuse != std::string::npos);
     CHECK (direct.find (weight, diffuse + 1) != std::string::npos);
@@ -3243,7 +3243,9 @@ TEST_CASE ("stock model reflection matches both helper and inline lighting", "[.
     const auto main = driver.find ("void main()");
     REQUIRE (main != std::string::npos);
     REQUIRE (helper < main);
-    CHECK (driver.find ("lweFalloff") == std::string::npos);
+    CHECK (driver.find ("(lweSquared * lweSquared) * lweFalloff") < helper);
+    CHECK (driver.find (weight) < helper);
+    CHECK (driver.find ("fma(diffuse * albedo, vec3(0.31830987334251404), specular * specularTint)") < helper);
     CHECK (driver.find ("rSqr2 / abs((denominator * denominator)") < helper);
     CHECK (driver.find ("lwePigment = fma(pigmentFactor, pigmentFactor * pigmentFactor, -0.25);", main) != std::string::npos);
     CHECK (driver.find ("light = fma(vec3(lwePigment * g_TintPigmentation)", main) != std::string::npos);

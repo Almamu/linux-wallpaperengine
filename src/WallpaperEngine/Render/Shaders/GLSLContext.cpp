@@ -2337,24 +2337,23 @@ R"(    vec4 $prev = $proj;
     $proj.y = 1.0 - $proj.y;)",
 R"(    $proj.xy = fma($proj.xy, vec2(0.5, -0.5), vec2(0.5));)", cascade);
             }
+            // Reflective pigment models share the direct-light calculation
+            // with ordinary meshes. Their reflection pass remains separate.
             const bool meshLighting = vertex.find ("lwe_ModelRows(") != std::string::npos
-                && driverFragment.find ("vec3 ApplyReflection(") == std::string::npos;
-            // Reflective pigment models use the same perspective GGX denominator
-            // but keep their own diffuse, Fresnel and reflection path.
-            const bool pigmentLighting = vertex.find ("lwe_ModelRows(") != std::string::npos
-                && driverFragment.find ("g_TintPigmentation") != std::string::npos;
+                && (driverFragment.find ("vec3 ApplyReflection(") == std::string::npos
+                    || driverFragment.find ("g_TintPigmentation") != std::string::npos);
             preserveGgxArithmetic (driverFragment,
-                meshLighting || vertex.find ("lwe_MulRows(") != std::string::npos, meshLighting || pigmentLighting);
+                meshLighting || vertex.find ("lwe_MulRows(") != std::string::npos, meshLighting);
             if (meshLighting) {
                 preserveSchlickFresnel (driverFragment);
-                // Both complements round before the native diffuse product.
-                // Rim lighting can make metallic negative, so use its magnitude
-                // for a nonrestrictive upper bound. Marking the product precise
-                // would also change the preceding half-vector calculations.
+                // Both complements round before the diffuse product. Back-facing
+                // tints can make Fresnel negative, as rim lighting can for metallic.
+                // Bound each by 1 + abs(x) to preserve that range without propagating
+                // precise into the preceding half-vector calculations.
                 for (const auto entry : { "vec3 ComputePBRLightShadow(", "vec3 ComputePBRLightShadowInfinite(" })
                     rewriteArithmetic (driverFragment,
 R"(    vec3 $diffuse = (vec3(1.0) - $f) * (1.0 - $metal);)",
-R"(    vec3 $diffuse = min(vec3(1.0) - $f, vec3(1.0)) * min(1.0 - $metal, 1.0 + abs($metal));)", entry);
+R"(    vec3 $diffuse = min(vec3(1.0) - $f, vec3(1.0) + abs($f)) * min(1.0 - $metal, 1.0 + abs($metal));)", entry);
             }
         }
         if (fragment.find ("v_TexCoordRipple") != std::string::npos) {
