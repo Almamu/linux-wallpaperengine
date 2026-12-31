@@ -2326,7 +2326,7 @@ TEST_CASE ("projected effect corners retain native dot products", "[shader][wate
     const std::string source = "uniform mat4 g_ModelViewProjectionMatrix;\n"
         "attribute vec3 a_Position;\n"
         "void main() { gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix); }\n";
-    for (const auto* name : { "custom", "effects/waterwaves", "effects/foliagesway" }) {
+    for (const auto* name : { "custom", "effects/waterwaves", "effects/foliagesway", "effects/twirl" }) {
         for (int ortho : { 0, 1 }) {
             CAPTURE (name, ortho);
             const ComboMap combos { { "SCENE_ORTHO", ortho } };
@@ -2334,7 +2334,7 @@ TEST_CASE ("projected effect corners retain native dot products", "[shader][wate
                 combos, overrides);
             const auto& result = vertex.compile ();
             const bool projected = std::string_view (name) == "effects/waterwaves"
-                || (std::string_view (name) == "effects/foliagesway" && !ortho);
+                || (!ortho && (std::string_view (name) == "effects/foliagesway" || std::string_view (name) == "effects/twirl"));
             CHECK ((result.find ("dot(rows[3], corner)") != std::string::npos) == projected);
             CHECK ((result.find ("mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix)") != std::string::npos) == !projected);
         }
