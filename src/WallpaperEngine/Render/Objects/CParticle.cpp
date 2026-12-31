@@ -4838,6 +4838,7 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 	const float roll = (m_particle.flags & 1) != 0 ? 0.0f
 	    : m_particle.angles->evaluateVec3 (getScene ().getElapsedTime ()).z;
 	glm::mat4 billboardCamera = cameraWorld;
+	bool projectParentUp = false;
 	if (!reflection && !m_particleParent && (m_particle.flags & 1) == 0 && m_particle.parent
 	    && !m_particle.attachment && !m_particle.renderers.empty ()) {
 	    const auto& renderer = m_particle.renderers[rendererIndex];
@@ -4850,9 +4851,12 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 		const glm::vec3 scale = object.groupScale->evaluateVec3 (time);
 		if (angles.x == 0.0f && angles.y == 0.0f && angles.z != 0.0f
 		    && scale.x > 0.0f && scale.x == scale.y && scale.x == scale.z) {
-		    // Carry a rigid parent roll through the camera basis. The view
-		    // tangents stay camera-facing independently of the sprite.
-		    billboardCamera = glm::rotate (glm::mat4 (1.0f), angles.z, { 0.0f, 0.0f, 1.0f }) * cameraWorld;
+		    const glm::vec3 emitterScale = m_particle.scale->evaluateVec3 (time);
+		    projectParentUp = roll == 0.0f && emitterScale.x > 0.0f
+			&& emitterScale.x == emitterScale.y && emitterScale.x == emitterScale.z;
+		    if (!projectParentUp) {
+			billboardCamera = glm::rotate (glm::mat4 (1.0f), angles.z, { 0.0f, 0.0f, 1.0f }) * cameraWorld;
+		    }
 		}
 	    }
 	}
@@ -4868,12 +4872,17 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 	// For untransformed screen sprites with no camera roll the reference
 	// projects world up into the camera plane before normalizing either
 	// tangent. Inverting the view first moves corners across subpixel edges.
-	if (!reflection && !trail && !m_useRopeRenderer && !m_particleParent && !m_particle.parent
+	const bool projectWorldUp = !reflection && !trail && !m_useRopeRenderer && !m_particleParent && !m_particle.parent
 	    && !m_particle.attachment && m_modelMatrix == flipY && roll == 0.0f
 	    && view[1][0] == 0.0f && view[1][1] > 0.0f
 	    && (m_particle.renderers.empty () || (m_particle.renderers[rendererIndex].name == "sprite"
-		&& m_particle.renderers[rendererIndex].orientation == "screen"))) {
-	    const glm::vec3 forward = glm::transpose (glm::mat3 (view))[2];
+		&& m_particle.renderers[rendererIndex].orientation == "screen"));
+	// A rigid parent's local up controls the roll, but every corner must
+	// remain in the camera plane. Project in authored space before flipping Y.
+	if (projectParentUp || projectWorldUp) {
+	    const glm::vec3 forward = projectParentUp
+		? glm::mat3 (flipY) * glm::normalize (glm::transpose (glm::mat3 (view * m_modelMatrix))[2])
+		: glm::transpose (glm::mat3 (view))[2];
 	    const glm::vec3 up = glm::vec3 (0.0f, 1.0f, 0.0f) - forward * forward.y;
 	    const glm::vec3 right = glm::cross (up, forward);
 	    if (glm::dot (right, right) > 1e-12f) {

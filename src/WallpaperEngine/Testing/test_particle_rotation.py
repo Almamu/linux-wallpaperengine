@@ -145,8 +145,8 @@ void main() {
 
 def run(engine, root):
     results = []
-    # For the centered marker at 60 degrees of camera yaw, a world Z roll
-    # projects at x = .75 + .25*cos(roll), y = -.5*sin(roll).
+    # At 60 degrees of yaw, the parent up axis projects to (-.5*sin(roll), cos(roll)).
+    # The marker must stay perpendicular to it even at a quarter turn.
     yawed_camera = {"camera_eye": "4.330127 0 2.5"}
     parent_roll = math.radians(11)
     cases = [
@@ -168,6 +168,7 @@ def run(engine, root):
         ("perspective-texture-up", {"marker_uv": (0.5, 0.25)}, (0, -1)),
         ("positive-parent-roll", {**yawed_camera, "parent_roll": parent_roll}, (0.9954, -0.0954)),
         ("negative-parent-roll", {**yawed_camera, "parent_roll": -parent_roll}, (0.9954, 0.0954)),
+        ("quarter-turn-parent", {**yawed_camera, "parent_roll": math.pi / 2}, (0, -1)),
         ("neutral-parent-roll", {**yawed_camera, "parent_roll": 0}, (1, 0)),
         ("unparented-yawed-camera", yawed_camera, (1, 0)),
     ]
