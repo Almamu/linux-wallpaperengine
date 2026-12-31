@@ -167,9 +167,9 @@ void preserveFilmGrain (std::string& source) {
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n#endif\n");
 }
 
-// The legacy image shader rounds differently from the model lighting path.
+// Legacy images and models share point lighting, but only images apply the screen UV corrections.
 // Keep the point light's squared distance and the stock fused operations.
-void preserveImagePointLighting (std::string& source) {
+void preservePointLighting (std::string& source, bool model) {
     constexpr std::string_view distance = "float _distance = length(L);";
     constexpr std::string_view radiance = "lightColor / vec3(_distance * _distance)";
     if (source.find ("vec3 ComputePBRLight(") == std::string::npos || source.find (distance) == std::string::npos
@@ -200,12 +200,14 @@ void preserveImagePointLighting (std::string& source) {
              "float x = max(1.0 - lightTheta, 0.001);\n    float x2 = x * x;\n"
              "    return fma(vec3(1.0) - baseReflectance, vec3(x * (x2 * x2)), baseReflectance);");
     replace ("f0 = mix(f0, color.xyz, vec3(metallic));", "f0 = fma(vec3(metallic), color.xyz - f0, f0);");
-    replace (" * vec2(0.1500000059604644775390625, 0.1500000059604644775390625 * g_Screen.z);",
-             " * vec2(1.0, g_Screen.z) * 0.15;");
-    replace ("((v_ScreenPos.xy / vec2(v_ScreenPos.z)) * 0.5) + vec2(0.5)",
-             "fma(v_ScreenPos.xy / vec2(v_ScreenPos.z), vec2(0.5), vec2(0.5))");
-    replace ("screenUV += (((tangent * normal.x) + (bitangent * normal.y)) * fresnelTerm);",
-             "screenUV = fma(fma(tangent, vec2(normal.x), bitangent * normal.y), vec2(fresnelTerm), screenUV);");
+    if (!model) {
+        replace (" * vec2(0.1500000059604644775390625, 0.1500000059604644775390625 * g_Screen.z);",
+                 " * vec2(1.0, g_Screen.z) * 0.15;");
+        replace ("((v_ScreenPos.xy / vec2(v_ScreenPos.z)) * 0.5) + vec2(0.5)",
+                 "fma(v_ScreenPos.xy / vec2(v_ScreenPos.z), vec2(0.5), vec2(0.5))");
+        replace ("screenUV += (((tangent * normal.x) + (bitangent * normal.y)) * fresnelTerm);",
+                 "screenUV = fma(fma(tangent, vec2(normal.x), bitangent * normal.y), vec2(fresnelTerm), screenUV);");
+    }
     replace ("((diffuse * albedo) / vec3(3.1415927410125732421875)) + specular",
              "fma(diffuse * albedo, vec3(0.31830987334251404), specular)");
     source.insert (source.find ('\n') + 1, "#ifdef GL_ARB_gpu_shader5\n#extension GL_ARB_gpu_shader5 : enable\n"
@@ -2481,8 +2483,31 @@ R"(    vec3 $n = vec3($xy, sqrt(clamp(fma(-$xy.y, $xy.y, fma(-$xy.x, $xy.x, 1.0)
 R"(    $color = ($color * (1.0 - $fresnel)) * $reflectivity;)",
 R"(    $color = ($color * min(1.0 - $fresnel, 1.0)) * $reflectivity;)");
         }
-        if (fragment.find ("// Legacy arithmetic genericimage2\n") != std::string::npos)
-            preserveImagePointLighting (driverFragment);
+        const bool legacyModel = fragment.find ("// Processed shader generic3\n") != std::string::npos
+            && driverFragment.find ("vec3 PerformLighting_Deprecated(") != std::string::npos;
+        if (legacyModel || fragment.find ("// Legacy arithmetic genericimage2\n") != std::string::npos)
+            preservePointLighting (driverFragment, legacyModel);
+        if (legacyModel) {
+            // The spotlight radius is squared before it scales the sampled cookie.
+            rewriteArithmetic (driverFragment,
+R"(        vec3 $dst = ((g_LSpot_Color[int($i)].xyz * $cookie) * g_LSpot_Color[int($i)].w) * g_LSpot_Color[int($i)].w;)",
+R"(        vec3 $dst = (g_LSpot_Color[int($i)].xyz * $cookie) * (g_LSpot_Color[int($i)].w * g_LSpot_Color[int($i)].w);)",
+                "vec3 PerformLighting_Deprecated(");
+            // Refine the reciprocal root once before combining the tangent axes.
+            // A rounded sqrt can move a grazing reflection across an RGB8 boundary.
+            rewriteArithmetic (driverFragment,
+R"(    $n.z = sqrt(clamp((1.0 - ($n.x * $n.x)) - ($n.y * $n.y), 0.0, 1.0));)",
+R"(    precise float lweZ2 = max(fma(-$n.y, $n.y, fma(-$n.x, $n.x, 1.0)), 0.0);
+    precise float lweInvZ = lweZ2 > 0.0 ? inversesqrt(lweZ2) : 0.0;
+    precise float lweZ = lweZ2 * lweInvZ;
+    precise float lweResidual = fma(-lweZ, lweInvZ, 1.0);
+    $n.z = fma(lweZ2, lweInvZ, (0.5 * lweZ) * lweResidual);)", "vec3 DecompressNormal(");
+            rewriteArithmetic (driverFragment,
+R"(    mat3 $basis = mat3(vec3(v_Tangent), vec3(v_Bitangent), vec3(v_Normal));
+    $n = $basis * $n;)",
+R"(    mat3 $basis = mat3(vec3(v_Tangent), vec3(v_Bitangent), vec3(v_Normal));
+    $n = fma($basis[2], vec3($n.z), fma($basis[0], vec3($n.x), $basis[1] * $n.y));)");
+        }
         if (fragment.find ("// begin of include from file common_pbr_2.h") != std::string::npos) {
             // Match the row dots and signed viewport scale before filtering a shadow cascade.
             constexpr auto cascade = "vec4 CalculateProjectedCoordsCascades(";
@@ -2548,6 +2573,23 @@ R"(    vec3 $diffuse = min(vec3(1.0) - $f, vec3(1.0) + abs($f)) * min(1.0 - $met
         }
         if (vertex.find ("// Legacy arithmetic composelayer\n") != std::string::npos) {
             preserveCompositionProjection (driverVertex);
+        }
+        // Retain the separate centering and projection steps of offset shadow quads.
+        if (rewriteArithmetic (driverVertex,
+R"(    vec2 $center = vec2(0.5);
+    vec2 $delta = $coord - $center;
+    $delta += ($offset / vec2(100.0));
+    $out = $center + $delta;)",
+R"(    vec2 $center = vec2(0.5);
+    precise vec2 $delta = $coord - $center;
+    $delta = fma($offset, vec2(0.01), $delta);
+    $out = $center + $delta;)")) {
+            rewriteArithmetic (driverVertex,
+R"(    gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 1.0);)",
+R"(    precise vec4 lwePoint = g_ModelViewProjectionMatrix[0] * a_Position.x;
+    lwePoint = fma(g_ModelViewProjectionMatrix[1], vec4(a_Position.y), lwePoint);
+    lwePoint = fma(g_ModelViewProjectionMatrix[2], vec4(a_Position.z), lwePoint);
+    gl_Position = lwePoint + g_ModelViewProjectionMatrix[3];)");
         }
         preserveRippleScroll (driverVertex);
         preserveIrisMotion (driverVertex);

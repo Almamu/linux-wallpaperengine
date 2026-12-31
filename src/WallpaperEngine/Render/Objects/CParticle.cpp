@@ -11,6 +11,7 @@
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Maths.h"
 #include "WallpaperEngine/Render/Utils/CanvasProjection.h"
+#include "WallpaperEngine/Render/Utils/ModelProjection.h"
 #include "WallpaperEngine/Render/Utils/NoiseUtils.h"
 
 #include <GL/glew.h>
@@ -4804,7 +4805,6 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     } else {
 	m_mvpMatrix = m_viewProjectionMatrix * m_modelMatrix;
     }
-    m_mvpMatrixInverse = glm::inverse (m_mvpMatrix);
 
     // Image quads map texture top toward -Y in the reflected 2D scene FBO.
     // Sprite tangents must use the same basis for asymmetric textures.
@@ -4854,7 +4854,18 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 		    const glm::vec3 emitterScale = m_particle.scale->evaluateVec3 (time);
 		    projectParentUp = roll == 0.0f && emitterScale.x > 0.0f
 			&& emitterScale.x == emitterScale.y && emitterScale.x == emitterScale.z;
-		    if (!projectParentUp) {
+		    if (projectParentUp) {
+			// The initial screen sprite is placed before the parent translation
+			// advances. Compose the local offset before projecting the origin.
+			auto sprite = m_modelMatrix;
+			if (getScene ().getSceneFrame () == 1 && object.origin->animation
+			    && !object.origin->property && !object.origin->value->getScriptSource ()) {
+			    auto world = parent->resolveWorldMatrix ();
+			    world[3] = glm::vec4 (object.origin->evaluateVec3 (0.0), 1.0f);
+			    sprite[3] = glm::translate (world, m_particle.origin->evaluateVec3 (time))[3];
+			}
+			m_mvpMatrix = modelClipTransform (m_viewProjectionMatrix, sprite, false);
+		    } else {
 			billboardCamera = glm::rotate (glm::mat4 (1.0f), angles.z, { 0.0f, 0.0f, 1.0f }) * cameraWorld;
 		    }
 		}
@@ -4877,21 +4888,23 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 	    && view[1][0] == 0.0f && view[1][1] > 0.0f
 	    && (m_particle.renderers.empty () || (m_particle.renderers[rendererIndex].name == "sprite"
 		&& m_particle.renderers[rendererIndex].orientation == "screen"));
-	// A rigid parent's local up controls the roll, but every corner must
-	// remain in the camera plane. Project in authored space before flipping Y.
 	if (projectParentUp || projectWorldUp) {
-	    const glm::vec3 forward = projectParentUp
-		? glm::mat3 (flipY) * glm::normalize (glm::transpose (glm::mat3 (view * m_modelMatrix))[2])
-		: glm::transpose (glm::mat3 (view))[2];
-	    const glm::vec3 up = glm::vec3 (0.0f, 1.0f, 0.0f) - forward * forward.y;
-	    const glm::vec3 right = glm::cross (up, forward);
-	    if (glm::dot (right, right) > 1e-12f) {
+	    // Project the authored up axis in world space, then transform both
+	    // axes into emitter space before normalizing the three tangents.
+	    const glm::mat3 model = glm::mat3 (m_modelMatrix * flipY);
+	    const glm::vec3 cameraForward = glm::transpose (glm::mat3 (view))[2];
+	    const glm::vec3 forward = glm::transpose (model) * cameraForward;
+	    const glm::vec3 projectedUp = model[1] - cameraForward * forward.y;
+	    if (glm::dot (projectedUp, projectedUp) > 1e-12f * glm::dot (model[1], model[1])) {
+		const glm::vec3 up = glm::transpose (model) * projectedUp;
+		const glm::vec3 right = glm::cross (up, forward);
 		m_orientationRight = glm::mat3 (flipY) * glm::normalize (right);
 		m_orientationUp = glm::mat3 (flipY) * glm::normalize (up);
 		m_orientationForward = glm::mat3 (flipY) * glm::normalize (forward);
 	    }
 	}
     }
+    m_mvpMatrixInverse = glm::inverse (m_mvpMatrix);
 
     if (!m_particle.renderers.empty () && m_particle.renderers[rendererIndex].orientation == "fixed") {
 	const auto& renderer = m_particle.renderers[rendererIndex];

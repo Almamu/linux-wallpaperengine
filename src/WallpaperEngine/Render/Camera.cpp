@@ -2,6 +2,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "Camera.h"
+#include "WallpaperEngine/Maths.h"
 #include "WallpaperEngine/Data/Model/DynamicValue.h"
 #include "Depth.h"
 
@@ -205,10 +206,12 @@ void Camera::updateMatrices () {
 	const float speed = shake.speed->evaluateFloat (elapsedTime);
 	const float phase = this->m_scene.getTime () * (speed * speed);
 	float amplitude = 0.1f * shake.amplitude->evaluateFloat (elapsedTime);
-	shakeOffset = glm::vec3 (std::cos (phase), std::sin (1.333f * phase), std::sin (phase));
 	if (this->m_isOrthogonal) {
-	    shakeOffset.z = 0.0f;
+	    shakeOffset = glm::vec3 (std::cos (phase), std::sin (1.333f * phase), 0.0f);
 	    amplitude *= 0.1f * this->m_height;
+	} else {
+	    const auto [sine, cosine] = Maths::rotationSinCos (phase);
+	    shakeOffset = glm::vec3 (cosine, Maths::rotationSinCos (1.333f * phase).first, sine);
 	}
 	const float exponent = std::pow (shake.roughness->evaluateFloat (elapsedTime), 3.0f);
 	if (exponent > 0.001f && exponent != 1.0f) {
@@ -219,9 +222,8 @@ void Camera::updateMatrices () {
     }
     this->m_renderEye = this->m_transform.eye + shakeOffset;
     this->m_renderCenter = this->m_transform.center + shakeOffset;
-    this->m_lookat = glm::lookAt (this->m_transform.eye, this->m_transform.center, this->m_transform.up);
-
     if (this->m_isOrthogonal) {
+	this->m_lookat = glm::lookAt (this->m_transform.eye, this->m_transform.center, this->m_transform.up);
 	if (this->m_hasRuntimeTransform) {
 	    // 2D layer geometry reflects authoring-space Y before drawing. Camera
 	    // layers, paths and scripts still supply authoring-space transforms, so
@@ -248,7 +250,9 @@ void Camera::updateMatrices () {
 	return;
     }
 
-    this->m_lookat = glm::translate (this->m_lookat, -shakeOffset);
+    // Recompute the perspective basis from the shaken endpoints. Translating
+    // a fixed view can round differently as the camera moves.
+    this->m_lookat = glm::lookAt (this->m_renderEye, this->m_renderCenter, this->m_transform.up);
     const float nearz = glm::max (this->getNearZ (), 0.0001f);
     const float farz = this->getFarZ ();
     this->m_projection = glm::perspective (

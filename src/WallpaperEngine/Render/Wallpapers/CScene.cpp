@@ -474,7 +474,7 @@ CScene::CScene (
 	if (const auto found = m_objects.find (object->id); found != m_objects.end ()) {
 	    if (auto* light = dynamic_cast<Objects::CLight*> (found->second)) {
 		m_lightObjects.push_back (light);
-		if (light->getLight ().castShadow) m_shadowLightOrder.push_back (light);
+		m_depthSortedLights.push_back (light);
 	    }
 	}
     }
@@ -708,7 +708,7 @@ void CScene::destroyObjects () noexcept {
     this->m_videoActivity.clear ();
     // bloom object is in the objects list, so no need to explicitly delete it
     this->m_bloomObject = nullptr;
-    this->m_shadowLightOrder.clear ();
+    this->m_depthSortedLights.clear ();
 
     for (const auto& val : this->m_objects | std::views::values) {
 	delete val;
@@ -2160,32 +2160,15 @@ void CScene::updateShadowAtlasLayout () {
     if (columns <= 0) return;
     const size_t capacity = static_cast<size_t> (columns) * rows;
 
-    const auto& view = this->getCamera ().getLookAt ();
-    const auto forward = -glm::vec3 (view[0][2], view[1][2], view[2][2]);
-    const double time = this->getElapsedTime ();
-    const auto depth = [forward, time] (const Light& light) {
-	const float value = glm::dot (light.origin->evaluateVec3 (time), forward);
-	return std::isnan (value) ? 0.0f : value;
-    };
-
-    // Native sorts its persistent light list before visibility filtering.
-    std::stable_sort (this->m_shadowLightOrder.begin (), this->m_shadowLightOrder.end (),
-	[&depth] (const auto* a, const auto* b) {
-	    const auto& first = a->getLight ();
-	    const auto& second = b->getLight ();
-	    if (first.type != second.type) return first.type < second.type;
-	    if (first.useCookie != second.useCookie) return first.useCookie;
-	    return depth (first) < depth (second);
-	});
-
     struct Region {
 	int point;
 	int feature;
     };
     std::vector<Region> regions;
-    for (const auto* light : this->m_shadowLightOrder) {
+    for (const auto* light : this->m_depthSortedLights) {
 	if (regions.size () == capacity) break;
 	const auto& data = light->getLight ();
+	if (!data.castShadow) continue;
 	if (!data.groupVisible->value->getBool () || !light->isVisibleThroughParents ()) continue;
 	const int slot = this->m_authoredLightSlots.at (light->getId ());
 	if (data.type == LightData::Type_Point) {
@@ -2236,10 +2219,33 @@ void CScene::updateShadowAtlasLayout () {
 }
 
 void CScene::updateLightState () {
-    this->updateShadowAtlasLayout ();
     const auto& camera = this->getCamera ();
     const bool reverseDepth = camera.usesReverseDepth ();
     auto& lights = this->m_lights;
+    // Slots with a shadow or cookie are tied to their texture masks. Plain
+    // spotlights are instead accumulated in ascending local camera depth.
+    const bool sortSpots = lights.spotCount > 1 && !lights.spotShadowMask && !lights.spotCookieMask;
+    if (lights.shadowViewCount || sortSpots) {
+	const auto& view = camera.getLookAt ();
+	const auto forward = -glm::vec3 (view[0][2], view[1][2], view[2][2]);
+	const double time = this->getElapsedTime ();
+	const auto depth = [forward, time] (const Light& light) {
+	    const float value = glm::dot (light.origin->evaluateVec3 (time), forward);
+	    return std::isnan (value) ? 0.0f : value;
+	};
+
+	// Native sorts its persistent light list before visibility filtering.
+	std::stable_sort (this->m_depthSortedLights.begin (), this->m_depthSortedLights.end (),
+	    [&depth] (const auto* a, const auto* b) {
+		const auto& first = a->getLight ();
+		const auto& second = b->getLight ();
+		if (first.type != second.type) return first.type < second.type;
+		if (first.useCookie != second.useCookie) return first.useCookie;
+		return depth (first) < depth (second);
+	    });
+    }
+    this->updateShadowAtlasLayout ();
+
     // Shader masks and uniform storage retain their authored slots after deletion.
     const glm::vec4 dark (0.0f, 0.0f, 0.0f, 1.0f);
     std::fill (lights.directionalColors.begin (), lights.directionalColors.end (), dark);
@@ -2252,11 +2258,17 @@ void CScene::updateLightState () {
     std::fill (lights.shadowFeatureEnabled.begin (), lights.shadowFeatureEnabled.end (), 0.0f);
     m_lightCookie.reset ();
 
-    for (const auto* light : this->m_lightObjects) {
+    int nextSpot = 0;
+    const auto& uniformLights = sortSpots ? m_depthSortedLights : m_lightObjects;
+    for (const auto* light : uniformLights) {
 	const auto& data = light->getLight ();
 	const auto authored = this->m_authoredLightSlots.find (light->getId ());
 	if (authored == this->m_authoredLightSlots.end ()) continue;
-	const int slot = authored->second;
+	int slot = authored->second;
+	if (sortSpots && data.type == LightData::Type_Spot) {
+	    if (!data.groupVisible->value->getBool () || !light->isVisibleThroughParents ()) continue;
+	    slot = nextSpot++;
+	}
 
 	if (data.type == LightData::Type_Directional) {
 	    // The shader uses the scaled world axis pointing towards the light.
@@ -2821,7 +2833,7 @@ void CScene::destroyQueuedLayers () {
 	m_deferredRenderOrder.erase (object);
 	std::erase (m_objectsByCursorOrder, object);
 	std::erase_if (m_lightObjects, [object] (const auto* light) { return light == object; });
-	std::erase_if (m_shadowLightOrder, [object] (const auto* light) { return light == object; });
+	std::erase_if (m_depthSortedLights, [object] (const auto* light) { return light == object; });
 	m_objects.erase (it);
 	delete object;
 	std::erase_if (m_runtimeLayerData, [id] (const auto& data) { return data->id == id; });

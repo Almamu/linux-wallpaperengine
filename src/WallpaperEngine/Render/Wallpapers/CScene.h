@@ -416,7 +416,7 @@ private:
     std::vector<Objects::CLight*> m_lightObjects = {};
     /** Per-type uniform indices assigned when the authored shader masks are built. */
     std::map<int, int> m_authoredLightSlots;
-    std::vector<const Objects::CLight*> m_shadowLightOrder;
+    std::vector<Objects::CLight*> m_depthSortedLights;
     SceneLights m_lights = {};
     std::unique_ptr<VolumetricLights> m_volumetricLights;
     SceneFog m_fog = {};

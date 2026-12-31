@@ -442,6 +442,7 @@ ObjectParser::parseImage (const JSON& it, const Project& project, ObjectData bas
     const auto& effects = it.optional ("effects");
     const auto& animationLayers = it.optional ("animationlayers");
 
+    offsetRelativeVectorKeys (*base.origin);
     auto result = std::make_unique<Image> (
 	std::move (base),
 	ImageData {

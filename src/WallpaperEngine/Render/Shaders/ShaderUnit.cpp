@@ -751,11 +751,13 @@ void projectModelVertices (std::string& source, bool skinning) {
     }
 
     // Normal maps use the same convention for the three tangent-space axes.
-    const bool transformBasis = code.find ("mul(a_Normal, CAST3X3(g_ModelMatrix))") != std::string::npos
+    const bool transformBasis = (code.find ("mul(a_Normal, CAST3X3(g_ModelMatrix))") != std::string::npos
+                                 || code.find ("mul(localNormal, CAST3X3(g_ModelMatrix))") != std::string::npos)
         && code.find ("lwe_MulBasis") == std::string::npos;
     if (transformBasis) {
-        for (const std::string_view line : { "mul(a_Normal, CAST3X3(g_ModelMatrix))", "mul(tangent, modelTransform)",
-                                            "mul(bitangent, modelTransform)", "mul(normal, modelTransform)" }) {
+        for (const std::string_view line : { "mul(a_Normal, CAST3X3(g_ModelMatrix))", "mul(localNormal, CAST3X3(g_ModelMatrix))",
+                                            "mul(tangent, modelTransform)", "mul(bitangent, modelTransform)",
+                                            "mul(normal, modelTransform)" }) {
             for (auto at = code.find (line); at != std::string::npos; at = code.find (line, at + line.size ()))
                 positions[at] = "lwe_MulBasis";
         }

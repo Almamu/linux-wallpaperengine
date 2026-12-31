@@ -1,6 +1,7 @@
 #include "CText.h"
 #include "TextMsdf.h"
 #include "WallpaperEngine/Render/Depth.h"
+#include "WallpaperEngine/Render/Utils/ModelProjection.h"
 #include "CImage.h"
 
 #include <algorithm>
@@ -1146,7 +1147,9 @@ void CText::renderEffectChain (const glm::mat4& mvp, const glm::mat4& sceneMVP, 
 	    // Terminal material geometry lives in the scene. Applying pixel offsets to
 	    // the local NDC quad would move its vertices well outside the text surface.
 	    m_sceneEffectMVP = glm::scale (
-		glm::translate (mvp, glm::vec3 (m_effectCompositeOffset, 0.0f)), glm::vec3 (1.0f, -1.0f, 1.0f)
+		getScene ().getScene ().camera.projection.isPerspective ? sceneMVP
+		    : glm::translate (mvp, glm::vec3 (m_effectCompositeOffset, 0.0f)),
+		glm::vec3 (1.0f, -1.0f, 1.0f)
 	    );
 	    m_sceneEffectMVPInverse = glm::inverse (m_sceneEffectMVP);
 	    glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, getScene ().isRenderingToComposition () ? GL_TRUE : GL_FALSE);
@@ -2213,10 +2216,17 @@ void CText::render () {
 	// space is y-up, so mirror the centered quad back around its own center
 	const glm::mat4 model
 	    = this->resolveWorldMatrix () * glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f, -1.0f, 1.0f));
-	const glm::mat4 mvp = getScene ().getCamera ().getRasterProjection () * getScene ().getCamera ().getLookAt () * model;
+	const auto vp = getScene ().getCamera ().getRasterProjection () * getScene ().getCamera ().getLookAt ();
+	const glm::mat4 mvp = vp * model;
+	// Align in the model before projection for both glyphs and the final
+	// effect quad. Translation-first products preserve clip W at text edges.
+	const auto project = [&] (glm::vec2 offset) {
+	    const auto pen = glm::translate (model, glm::vec3 (offset, 0.0f));
+	    return Render::Utils::modelClipTransform (vp, pen, false);
+	};
 
 	if (m_effectsEnabled) {
-	    renderEffectChain (mvp, glm::translate (mvp, glm::vec3 (m_effectCompositeOffset, 0.0f)), brightness, alpha, compositeEffects && drawToScene);
+	    renderEffectChain (mvp, project (m_effectCompositeOffset), brightness, alpha, compositeEffects && drawToScene);
 	    if (compositeEffects) {
 #if !NDEBUG
 		glPopDebugGroup ();
@@ -2232,14 +2242,7 @@ void CText::render () {
 	glUseProgram (m_program);
 	const bool alignGlyphs = m_glyphPlacement != glm::vec2 (0.0f);
 	if (alignGlyphs) {
-	    // Project the pen origin with the model. Native composes the glyph
-	    // columns translation first, which also sets W for atlas interpolation.
-	    const auto pen = glm::translate (model, glm::vec3 (m_glyphPlacement, 0.0f));
-	    const auto vp = getScene ().getCamera ().getRasterProjection () * getScene ().getCamera ().getLookAt ();
-	    glm::mat4 glyphMVP;
-	    for (int i = 0; i < 4; ++i) {
-		glyphMVP[i] = vp[3] * pen[i].w + vp[2] * pen[i].z + vp[1] * pen[i].y + vp[0] * pen[i].x;
-	    }
+	    const auto glyphMVP = project (m_glyphPlacement);
 	    glUniform2fv (m_uGlyphPlacement, 1, glm::value_ptr (m_glyphPlacement));
 	    glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (glyphMVP));
 	} else {
