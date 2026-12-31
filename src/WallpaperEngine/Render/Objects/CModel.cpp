@@ -874,15 +874,27 @@ void CModel::setupShadowProgram (const int leavesUVMode) {
     }
     vertex << "    gl_Position = projectRows(u_LightViewProjection, worldPosition);\n}\n";
 
+    // The single-sample depth atlas uses the native 2x2 coverage mask.
+    // Depth-only DXVK draws use the same first covered alphas as UNORM8.
+    // The caster projection already flips Y into atlas coordinates.
     static const std::string fragment = "#version 330 core\n"
+	"#ifdef GL_ARB_derivative_control\n"
+	"#extension GL_ARB_derivative_control : enable\n"
+	"#define coverageWidth fwidthCoarse\n"
+	"#else\n"
+	"#define coverageWidth fwidth\n"
+	"#endif\n"
 	"uniform bool u_AlphaToCoverage;\n"
 	"uniform sampler2D u_Albedo;\n"
 	"in vec2 v_TexCoord;\n"
 	"void main() {\n"
 	"    if (u_AlphaToCoverage) {\n"
 	"        float alpha = texture(u_Albedo, v_TexCoord).a;\n"
-	"        float coverage = (alpha - 0.5) / max(fwidth(alpha), 0.0001) + 0.5;\n"
-	"        if (coverage < 0.5) discard;\n"
+	"        float coverage = (alpha - 0.5) / max(coverageWidth(alpha), 0.0001) + 0.5;\n"
+	"        ivec2 pixel = ivec2(gl_FragCoord.xy);\n"
+	"        int phase = 2 * (pixel.y & 1) + (pixel.x & 1);\n"
+	"        const vec4 thresholds = vec4(0.12353515625, 0.625732421875, 0.876708984375, 0.37451171875);\n"
+	"        if (coverage < thresholds[phase]) discard;\n"
 	"    }\n"
 	"}\n";
     std::shared_ptr<Shaders::ShaderProgramCache::SharingGroup> group;
