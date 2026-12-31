@@ -3171,6 +3171,7 @@ TEST_CASE ("stock model reflection matches both helper and inline lighting", "[.
     CHECK (flatFragment.find ("lweProjected") == std::string::npos);
     CHECK (flatFragment.find ("lweFalloff") == std::string::npos);
     CHECK (flatFragment.find ("lwePigment") == std::string::npos);
+    CHECK (flatFragment.find ("rSqr2 / abs((denominator * denominator)") == std::string::npos);
     combos[WallpaperEngine::Render::Shaders::AuthoredModelClip] = 1;
     combos["SCENE_ORTHO"] = 0;
     Shader model (assets, "generic4", combos, overrides, textures, textures, constants);
@@ -3201,6 +3202,7 @@ TEST_CASE ("stock model reflection matches both helper and inline lighting", "[.
     REQUIRE (main != std::string::npos);
     REQUIRE (helper < main);
     CHECK (driver.find ("lweFalloff") == std::string::npos);
+    CHECK (driver.find ("rSqr2 / abs((denominator * denominator)") < helper);
     CHECK (driver.find ("lwePigment = fma(pigmentFactor, pigmentFactor * pigmentFactor, -0.25);", main) != std::string::npos);
     CHECK (driver.find ("light = fma(vec3(lwePigment * g_TintPigmentation)", main) != std::string::npos);
     CHECK (driver.find ("lweProjected = fma(g_ViewProjectionMatrix[2].xyz", helper) < main);

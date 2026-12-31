@@ -2330,8 +2330,12 @@ R"(    $proj.xy = fma($proj.xy, vec2(0.5, -0.5), vec2(0.5));)", cascade);
             }
             const bool meshLighting = vertex.find ("lwe_ModelRows(") != std::string::npos
                 && driverFragment.find ("vec3 ApplyReflection(") == std::string::npos;
+            // Reflective pigment models use the same perspective GGX denominator
+            // but keep their own diffuse, Fresnel and reflection path.
+            const bool pigmentLighting = vertex.find ("lwe_ModelRows(") != std::string::npos
+                && driverFragment.find ("g_TintPigmentation") != std::string::npos;
             preserveGgxArithmetic (driverFragment,
-                meshLighting || vertex.find ("lwe_MulRows(") != std::string::npos, meshLighting);
+                meshLighting || vertex.find ("lwe_MulRows(") != std::string::npos, meshLighting || pigmentLighting);
             if (meshLighting) {
                 rewriteArithmetic (driverFragment,
 R"(    return $base + ((vec3(1.0) - $base) * pow(max(1.0 - $theta, @floor), 5.0));)",
