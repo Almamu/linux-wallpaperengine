@@ -261,13 +261,21 @@ void ShaderUnit::preprocess () {
             || ((m_file == "effects/waterflow" || m_file == "effects/opacity")
                 && shaderSourceHash (m_content) == 0x24caa8c0d0f6ab03ULL)
             || (m_file == "effects/waterripple" && shaderSourceHash (m_content) == 0xef5fcf0575faf9bcULL));
-    const bool alignedImage = m_type == GLSLContext::UnitType_Vertex && m_file == "genericimage4"
-        && m_combos.contains ("LWE_ALIGNED_IMAGE") && shaderSourceHash (m_content) == 0xb6d5039b27f99448ULL;
-    if (projectedParticle || perspectiveImage || projectedEffect || alignedImage) {
+    const auto enabled = [this] (const char* name) {
+        if (const auto it = m_overrideCombos.find (name); it != m_overrideCombos.end ()) return it->second != 0;
+        const auto it = m_combos.find (name);
+        return it != m_combos.end () && it->second != 0;
+    };
+    const bool imageRows = m_type == GLSLContext::UnitType_Vertex && m_file == "genericimage4"
+        && (m_combos.contains ("LWE_ALIGNED_IMAGE")
+            || (m_combos.contains ("SCENE_ORTHO") && !enabled ("SCENE_ORTHO") && !enabled ("LIGHTING")
+                && !enabled ("REFLECTION") && !enabled ("SKINNING") && !enabled ("PRELIGHTING")))
+        && shaderSourceHash (m_content) == 0xb6d5039b27f99448ULL;
+    if (projectedParticle || perspectiveImage || projectedEffect || imageRows) {
         // Native DP4 accumulates X before Y. A column sum can move a rotated
-        // effect quad or an expanded particle corner across a subpixel boundary.
-        const std::string position = alignedImage ? "localPos" : projectedParticle ? "position" : "a_Position";
-        const std::string matrix = alignedImage ? "M_MVP" : "g_ModelViewProjectionMatrix";
+        // quad across a subpixel boundary or change its perspective divisor.
+        const std::string position = imageRows ? "localPos" : projectedParticle ? "position" : "a_Position";
+        const std::string matrix = imageRows ? "M_MVP" : "g_ModelViewProjectionMatrix";
         const std::string clip = "gl_Position = mul(vec4(" + position + ", 1.0), " + matrix + ");";
         if (const auto pos = m_preprocessed.find (clip); pos != std::string::npos)
             m_preprocessed.replace (pos, clip.size (),

@@ -2318,6 +2318,29 @@ TEST_CASE ("particle projection preserves native dot products across cached vari
     }
 }
 
+TEST_CASE ("unlit perspective images project all four components in row order", "[shader][image-projection]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap combos { { "SCENE_ORTHO", 0 }, { "LIGHTING", 0 }, { "REFLECTION", 0 } };
+    for (const auto* flag : { "", "SCENE_ORTHO", "LIGHTING", "REFLECTION", "SKINNING", "PRELIGHTING" }) {
+        CAPTURE (flag);
+        ComboMap overrides;
+        if (*flag) overrides.emplace (flag, 1);
+        Shader shader (assets, "genericimage4", combos, overrides, textures, textures, constants);
+        const auto& source = shader.vertex ();
+        CHECK ((source.find ("dot(rows[3], corner)") != std::string::npos) == !*flag);
+    }
+    const ComboMap overrides;
+    ShaderUnit custom (GLSLContext::UnitType_Vertex, "genericimage4", assets.vertexShader ("genericimage4") + "\n",
+        assets, constants, textures, textures, combos, overrides);
+    CHECK (custom.compile ().find ("dot(rows[3], corner)") == std::string::npos);
+}
+
 TEST_CASE ("projected effect corners retain native dot products", "[shader][waterwaves]") {
     const auto assets = shaderAssets ("");
     const ShaderConstantMap constants;
