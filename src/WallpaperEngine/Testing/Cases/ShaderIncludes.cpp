@@ -973,6 +973,8 @@ TEST_CASE ("directional shadows select matching cascade coordinates and atlas tr
     Shader shader (assets, "generic4", combos, overrides, textures, textures, constants);
     const auto fragment = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;
     REQUIRE (fragment.find ("CalculateProjectedCoordsCascades(") != std::string::npos);
+    CHECK (fragment.find ("fma(diffuse * albedo, vec3(0.31830987334251404), specular * specularTint)") != std::string::npos);
+    CHECK (fragment.find ("(lweSquared * lweSquared) * lweFalloff") != std::string::npos);
     CHECK (fragment.find ("dot(lweShadowRows[0], lweShadowPoint)") != std::string::npos);
     CHECK (fragment.find ("fma(proj.xy, vec2(0.5, -0.5), vec2(0.5))") != std::string::npos);
     CHECK (fragment.find ("mix(g_LFeature_ShadowProjectionTransform") == std::string::npos);

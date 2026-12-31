@@ -225,6 +225,7 @@ void preserveGgxArithmetic (std::string& source, bool model, bool perspectiveLig
     const auto g = source.find (geometry, d + distribution.size ());
     if (g == std::string::npos || source.find ("float Schlick_GGX(") == std::string::npos) return;
 
+    const std::string precision = perspectiveLighting ? "" : "precise ";
     // The directional light combines the diffuse and specular terms with
     // one MAD using the rounded reciprocal of pi.
     constexpr std::string_view direct =
@@ -232,7 +233,7 @@ void preserveGgxArithmetic (std::string& source, bool model, bool perspectiveLig
     if (const auto at = source.find (direct, g); model && at != std::string::npos) {
         source.replace (at, direct.size (),
             "\n#ifdef GL_ARB_gpu_shader5\n"
-            "    precise vec3 direct = fma(diffuse * albedo, vec3(0.31830987334251404), specular * specularTint);\n"
+            "    " + precision + "vec3 direct = fma(diffuse * albedo, vec3(0.31830987334251404), specular * specularTint);\n"
             "    return (direct * lightColor) * NL;\n"
             "#else\n    " + std::string (direct) + "\n#endif");
     }
@@ -240,7 +241,6 @@ void preserveGgxArithmetic (std::string& source, bool model, bool perspectiveLig
     // Perspective lighting rounds the squared denominator before multiplying by pi.
     // As in legacy point lighting, abs keeps this positive product grouped.
     // Avoid propagating precise into the view vector and half-vector calculations.
-    const std::string precision = perspectiveLighting ? "" : "precise ";
     source.replace (g, geometry.size (),
         "\n#ifdef GL_ARB_gpu_shader5\n    " + precision +
         "float divisor = fma(NV, 1.0 - roughnessScaled, roughnessScaled);\n"
@@ -2328,11 +2328,11 @@ R"(    vec4 $prev = $proj;
     $proj.y = 1.0 - $proj.y;)",
 R"(    $proj.xy = fma($proj.xy, vec2(0.5, -0.5), vec2(0.5));)", cascade);
             }
-            const bool inlineReflection = vertex.find ("lwe_ModelRows(") != std::string::npos
-                && driverFragment.find ("vec3 ApplyReflection(") == std::string::npos
-                && driverFragment.find ("float clipReflection =") != std::string::npos;
-            preserveGgxArithmetic (driverFragment, vertex.find ("lwe_MulRows(") != std::string::npos, inlineReflection);
-            if (inlineReflection) {
+            const bool meshLighting = vertex.find ("lwe_ModelRows(") != std::string::npos
+                && driverFragment.find ("vec3 ApplyReflection(") == std::string::npos;
+            preserveGgxArithmetic (driverFragment,
+                meshLighting || vertex.find ("lwe_MulRows(") != std::string::npos, meshLighting);
+            if (meshLighting) {
                 rewriteArithmetic (driverFragment,
 R"(    return $base + ((vec3(1.0) - $base) * pow(max(1.0 - $theta, @floor), 5.0));)",
 R"(    float lweFalloff = max(1.0 - $theta, @floor);
