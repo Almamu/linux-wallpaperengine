@@ -210,6 +210,10 @@ TEST_CASE ("MDLA bone keys round trigonometry before float quaternion products",
     const auto d = rotation ({ 0.0f, 0.0f, -0x1.cab968p+0f });
     CHECK (d.z == -0x1.8fc510p-1f);
     CHECK (d.w == 0x1.3fe340p-1f);
+
+    // The short cosine series rounds down at this half angle.
+    const auto small = rotation ({ 0.0f, 0.0f, 0x1.6620fcp-7f });
+    CHECK (small.w == 0x1.fffe0ap-1f);
 }
 
 TEST_CASE ("MDL bone controls retain their extra animation pose tracks", "[mdl][animation][solver-track-mask]") {

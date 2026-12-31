@@ -10,6 +10,14 @@ using namespace WallpaperEngine::Maths;
 // short Taylor polynomials in double. A one-bit difference can move a silhouette.
 std::pair<float, float> WallpaperEngine::Maths::rotationSinCos (float radians) {
     if (radians == 0.0f) return { 0.0f, 1.0f };
+    // For small rotations the native float functions stop at the cubic
+    // and quadratic terms. Extra terms can shift a bone key by one ULP.
+    if (std::abs (radians) < 0x1p-13f) return { radians, 1.0f };
+    if (std::abs (radians) < 0x1p-7f) {
+        const double angle = radians;
+        const double square = angle * angle;
+        return { angle - angle * square / 6, 1 - square / 2 };
+    }
     // Avoid loss of range-reduction precision on unbounded scripted spins.
     if (std::abs (radians) > 0x1p20f) return { std::sin (radians), std::cos (radians) };
     int quadrant = 0;
