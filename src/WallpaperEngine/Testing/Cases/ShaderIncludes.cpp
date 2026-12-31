@@ -2295,7 +2295,7 @@ void main() {
     }
 }
 
-TEST_CASE ("particle projection preserves native dot products across cached variants", "[shader][particle]") {
+TEST_CASE ("particle and spin projection preserve native dot products across cached variants", "[shader][particle]") {
     const auto assets = shaderAssets ("");
     const ShaderConstantMap constants;
     const TextureMap textures;
@@ -2303,13 +2303,14 @@ TEST_CASE ("particle projection preserves native dot products across cached vari
     const std::string source = "uniform mat4 g_ModelViewProjectionMatrix;\n"
         "void main() { vec3 position = vec3(1.0);\n"
         "gl_Position = mul(vec4(position, 1.0), g_ModelViewProjectionMatrix); }\n";
-    for (const auto* name : { "genericparticle", "custom" }) {
+    for (const auto* name : { "genericparticle", "effects/spin", "custom" }) {
         for (const int ortho : { 0, 1, 0 }) {
             CAPTURE (name, ortho);
             const ComboMap combos { { "SCENE_ORTHO", ortho } };
             ShaderUnit vertex (GLSLContext::UnitType_Vertex, name, source, *assets, constants, textures, textures,
                 combos, overrides);
-            const bool projected = std::string_view (name) == "genericparticle";
+            const bool projected = std::string_view (name) == "genericparticle"
+                || (std::string_view (name) == "effects/spin" && !ortho);
             const auto& result = vertex.compile ();
             CHECK ((result.find ("dot(rows[3], corner)") != std::string::npos) == projected);
             CHECK ((result.find ("mul(vec4(position, 1.0), g_ModelViewProjectionMatrix)") != std::string::npos)

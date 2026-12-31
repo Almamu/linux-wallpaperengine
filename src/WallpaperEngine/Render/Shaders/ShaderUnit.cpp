@@ -254,6 +254,8 @@ void ShaderUnit::preprocess () {
     const bool perspectiveImage = perspectiveModel && m_file == "fug_genericimage_1"
         && shaderSourceHash (m_content) == 0x0b7824a81ad92408ULL
         && shaderSourceHash (m_includes) == 0x6fb3caddca32ba29ULL;
+    const bool projectedSpin = m_type == GLSLContext::UnitType_Vertex && m_file == "effects/spin"
+        && m_combos.contains ("SCENE_ORTHO") && m_combos.at ("SCENE_ORTHO") == 0;
     const bool projectedEffect = m_type == GLSLContext::UnitType_Vertex
         && (m_file == "effects/waterwaves"
             || ((m_file == "effects/foliagesway" || m_file == "effects/twirl")
@@ -271,10 +273,10 @@ void ShaderUnit::preprocess () {
             || (m_combos.contains ("SCENE_ORTHO") && !enabled ("SCENE_ORTHO") && !enabled ("LIGHTING")
                 && !enabled ("REFLECTION") && !enabled ("SKINNING") && !enabled ("PRELIGHTING")))
         && shaderSourceHash (m_content) == 0xb6d5039b27f99448ULL;
-    if (projectedParticle || perspectiveImage || projectedEffect || imageRows) {
+    if (projectedParticle || projectedSpin || perspectiveImage || projectedEffect || imageRows) {
         // Native DP4 accumulates X before Y. A column sum can move a rotated
         // quad across a subpixel boundary or change its perspective divisor.
-        const std::string position = imageRows ? "localPos" : projectedParticle ? "position" : "a_Position";
+        const std::string position = imageRows ? "localPos" : (projectedParticle || projectedSpin) ? "position" : "a_Position";
         const std::string matrix = imageRows ? "M_MVP" : "g_ModelViewProjectionMatrix";
         const std::string clip = "gl_Position = mul(vec4(" + position + ", 1.0), " + matrix + ");";
         if (const auto pos = m_preprocessed.find (clip); pos != std::string::npos)
