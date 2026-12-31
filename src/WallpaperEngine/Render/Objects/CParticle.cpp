@@ -5166,17 +5166,25 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
     const bool clipCanvasTrails = !reflection && !is3D && !m_particleParent
         && (m_particle.flags & 1) != 0 && (m_particle.flags & 4) == 0;
     for (const auto& draw : m_draws) {
-        // Clip the expanded quad, including trails that straddle the depth limit.
-        if (clipCanvasTrails && draw.trail) glDisable (GL_DEPTH_CLAMP);
+        const bool screenSprite = is3D && !draw.trail && (m_particle.flags & 4) == 0
+            && draw.pass->getPass ().shader == "genericparticle"
+            && (m_particle.renderers.empty () || (m_particle.renderers[draw.rendererIndex].name == "sprite"
+                && m_particle.renderers[draw.rendererIndex].orientation == "screen"));
+        // Screen sprites crossing the camera plane clip after expansion.
+        // The mirrored pass keeps the reflection target's depth convention.
+        if ((clipCanvasTrails && draw.trail) || (!reflection && screenSprite)) glDisable (GL_DEPTH_CLAMP);
         else glEnable (GL_DEPTH_CLAMP);
         updateMatrices (reflection, draw.rendererIndex, localFollower && !m_followsWorldParticle ? &anchor : nullptr);
         if (localFollower && m_followsWorldParticle) {
             m_mvpMatrix = glm::translate (m_mvpMatrix, anchor);
             m_mvpMatrixInverse = glm::inverse (m_mvpMatrix);
         }
+        const bool reflectScreenSprite = reflection && screenSprite;
+        // Reflect the billboard basis and its winding together.
+        if (reflectScreenSprite) m_orientationUp = -m_orientationUp;
         // Reversing the trail's local right restores native texture U. The
         // mirrored view and unflipped planar target cancel in the other pass.
-        const bool reflectedWinding = reflection ? draw.trail && draw.pass->getPass ().shader == "genericparticle"
+        const bool reflectedWinding = reflection ? reflectScreenSprite || (draw.trail && draw.pass->getPass ().shader == "genericparticle")
             : is3D ? getScene ().getCamera ().isYFlipped ()
             : !draw.trail || draw.pass->getPass ().shader == "genericparticle";
         if (reflectedWinding) glFrontFace (GL_CW);

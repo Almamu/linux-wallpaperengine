@@ -3410,8 +3410,20 @@ void main() {
 )";
     const std::string fragment = R"(
 varying vec4 clipValue;
+uniform vec2 u_Step;
+uniform float u_Angle;
+uniform float u_Center;
+uniform float u_Zoom;
 void main() {
     vec2 ray2 = clipValue.xy / clipValue.w;
+#if WARP
+    float fov = u_Angle * -0.02 + 1.4;
+    ray2 += vec2(-2.0 * u_Center + 1.0, 0.0);
+    float aspect = u_Step.y / u_Step.x;
+    ray2.x *= aspect;
+    ray2 *= (1.0 - fov) + length(ray2) * fov;
+    ray2 *= u_Zoom;
+#endif
     float radius = length(ray2);
 #if MODE == 1
     float theta = atan(ray2.x / ray2.y);
@@ -3429,7 +3441,7 @@ void main() {
 }
 )";
     for (int mode : { 0, 1, 2, 3 }) {
-        const auto [v, f] = translateArithmetic (vertex, fragment, { { "MODE", mode } }, true);
+        const auto [v, f] = translateArithmetic (vertex, fragment, { { "MODE", mode }, { "WARP", 0 } }, true);
         CHECK ((f.find ("precise float lweSlope = ray2.y / ray2.x;") != std::string::npos) == (mode == 0));
         if (mode == 0) {
             CHECK_THAT (f, Catch::Matchers::ContainsSubstring ("fma(lweAtanT * lweAtanP, -2.0, 1.57079637)"));
@@ -3438,6 +3450,65 @@ void main() {
             CHECK_THAT (f, Catch::Matchers::ContainsSubstring ("float theta = atan(ray2.y / ray2.x);"));
         }
     }
-    const auto ordinary = translateArithmetic (vertex, fragment, { { "MODE", 0 } });
+    for (int mode : { 0, 1, 2, 3 }) {
+        const auto [v, f] = translateArithmetic (vertex, fragment, { { "MODE", mode }, { "WARP", 1 } }, true);
+        CHECK ((f.find ("fma(ray2.y, ray2.y, lwePointX2)") != std::string::npos) == (mode == 0));
+        CHECK ((f.find ("float lweSlope = ray2.y / ray2.x;") != std::string::npos) == (mode == 0));
+        CHECK (f.find ("precise float lweSlope") == std::string::npos);
+    }
+    const auto ordinary = translateArithmetic (vertex, fragment, { { "MODE", 0 }, { "WARP", 0 } });
     CHECK (ordinary.second.find ("lweSlope") == std::string::npos);
+}
+
+TEST_CASE ("projected refraction keeps the signed offset and tint phase", "[shader][arithmetic][refraction]") {
+    const std::string fragment = R"(
+uniform vec3 u_Basis;
+uniform vec3 u_Camera;
+uniform vec3 u_Screen;
+uniform vec3 u_Light;
+uniform vec3 u_Cool;
+uniform vec3 u_Warm;
+uniform float u_Level;
+uniform float u_Height;
+uniform float u_Bias;
+uniform float u_Time;
+uniform sampler2D u_Layer;
+uniform sampler2D u_Backdrop;
+void main() {
+    vec4 base = texture(u_Layer, u_Screen.xy);
+    vec3 n = normalize(u_Basis);
+    vec2 uv = u_Screen.xy / u_Screen.z * 0.5 + 0.5;
+    vec3 v = normalize(u_Camera);
+    float edge = 1.0 - max(dot(v, n), 0.0);
+    float strength = smoothstep(u_Height * 0.5, u_Height * 0.5 + 0.125, 6.0 * u_Level) * 0.625;
+    strength += edge;
+    strength += u_Bias;
+    vec3 illumination = u_Light;
+    base.rgb *= illumination;
+    vec2 shift = refract(v, n, 0.875).xy / u_Screen.z;
+#if SWAP
+    vec3 ray = texture(u_Backdrop, vec2(uv.x, 1.0 - uv.y) + shift.yx).rgb;
+#else
+    vec3 ray = texture(u_Backdrop, vec2(uv.x, 1.0 - uv.y) + shift).rgb;
+#endif
+    ray = ray * 1.125 * (0.375 + strength * 2.5);
+    float sheen = texture(u_Layer, n.xy + u_Height * 0.125).r;
+    sheen *= sheen;
+    sheen *= sheen;
+    sheen *= sheen * 0.5;
+    vec3 tinted = mix(ray, base.rgb, base.r * 0.25);
+    float phase = abs((u_Time / 8.0 - 1.0 * trunc((u_Time / 8.0) / 1.0)) * 2.0 - 1.0);
+    tinted *= mix(u_Cool, u_Warm, phase);
+    tinted += sheen;
+    gl_FragColor = vec4(tinted, 1.0);
+}
+)";
+    for (int swap : { 0, 1 }) {
+        const auto [v, f] = translateArithmetic (passthroughVertex, fragment, { { "SWAP", swap } }, true);
+        CAPTURE (swap);
+        CHECK ((f.find ("0.875 * 0.875") != std::string::npos) == !swap);
+        CHECK ((f.find ("(shift.y - uv.y) + 1.0") != std::string::npos) == !swap);
+        CHECK ((f.find ("u_Time * (1.0 / 8.0)") != std::string::npos) == !swap);
+        CHECK_THAT (f, Catch::Matchers::ContainsSubstring ("refract(v, n, 0.875)"));
+    }
 }

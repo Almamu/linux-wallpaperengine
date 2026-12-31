@@ -1044,7 +1044,74 @@ R"(    out_FragColor = vec4(fma($rgb, vec3($bump.x), vec3($specular)), $alpha);)
     }
 }
 
+// Projected refraction uses the same normal for rim lighting, displacement
+// and the highlight. Keep the unnormalized input for the highlight MAD.
+// A precise color propagates through the texture lookup into sqrt, changing
+// the sampled texel. min(x, x) rounds the two products locally on the GL
+// driver without clamping signed HDR values or changing the refraction.
+void preserveProjectedRefraction (std::string& fragment) {
+    if (fragment.find (" = refract(") == std::string::npos) return;
+    if (!rewriteArithmetic (fragment,
+R"(    vec3 $normal = normalize($input);
+    vec2 $screen = (($clip.xy / vec2($clip.z)) * 0.5) + vec2(0.5);
+    vec3 $eye = normalize($view);
+    float $rim = 1.0 - max(dot($eye, $normal), 0.0);
+    float $glow = smoothstep($height * @scale, ($height * @scale) + @outer, @level * $light) * @amount;
+    $glow += $rim;
+    $glow += $bias;
+    vec3 $ambient = $color;
+    vec4 $base = $diffuse;
+    vec3 $lit = $base.xyz * $ambient;
+    $diffuse.x = $lit.x;
+    $diffuse.y = $lit.y;
+    $diffuse.z = $lit.z;
+    vec2 $delta = refract($eye, $normal, @eta).xy / vec2($clip.z);
+    vec3 $rgb = texture($map, vec2($screen.x, 1.0 - $screen.y) + $delta).xyz;
+    $rgb = ($rgb * @gain) * (@floor + ($glow * @power));
+    float $reflection = texture($detail, $normal.xy + vec2($height * @offset)).x;
+    $reflection *= $reflection;
+    $reflection *= $reflection;
+    $reflection *= ($reflection * @shine);
+    vec3 $result = mix($rgb, $diffuse.xyz, vec3($diffuse.x * @weight));)",
+R"(    vec3 $normal = normalize($input);
+    vec2 $screen = (($clip.xy / vec2($clip.z)) * 0.5) + vec2(0.5);
+    vec3 $eye = normalize($view);
+    float lweCos = dot($eye, $normal);
+    float $rim = 1.0 - max(lweCos, 0.0);
+    float lweT = clamp(fma($light, @level, -($height * @scale)) * (1.0 / @outer), 0.0, 1.0);
+    float $glow = fma((lweT * lweT) * fma(lweT, -2.0, 3.0), @amount, $rim);
+    $glow += $bias;
+    vec3 $ambient = $color;
+    vec4 $base = $diffuse;
+    vec3 $lit = $base.xyz * $ambient;
+    $diffuse.xyz = $lit;
+    float lweK = fma(-fma(-lweCos, lweCos, 1.0), @eta * @eta, 1.0);
+    vec2 lweScaled = $normal.xy * fma(lweCos, @eta, sqrt(max(lweK, 0.0)));
+    vec2 $delta = (lweK >= 0.0 ? fma($eye.xy, vec2(@eta), -lweScaled) : vec2(0.0)) / vec2($clip.z);
+    vec3 $rgb = texture($map, vec2($screen.x + $delta.x, ($delta.y - $screen.y) + 1.0)).xyz;
+    vec3 lweScaledColor = $rgb * @gain;
+    $rgb = min(lweScaledColor, lweScaledColor) * fma($glow, @power, @floor);
+    vec2 lweHighlight = fma($input.xy, vec2(inversesqrt(dot($input, $input))), vec2($height * @offset));
+    float $reflection = texture($detail, lweHighlight).x;
+    $reflection *= $reflection;
+    $reflection *= $reflection;
+    $reflection *= ($reflection * @shine);
+    float lweWeight = $diffuse.x * @weight;
+    vec3 $result = fma(vec3(min(lweWeight, lweWeight)), fma($base.xyz, $ambient, -$rgb), $rgb);)")) return;
+
+    // The triangular tint uses the signed fractional part of the rounded
+    // phase. Subtracting the cycle count can fuse with the time scale.
+    rewriteArithmetic (fragment,
+R"(    float $t = abs(((($time / @outer) - (1.0 * trunc(($time / @outer) / 1.0))) * @scale) - @shift);
+    $rgb *= mix($a, $b, vec3($t));
+    $rgb += vec3($shine);)",
+R"(    float lwePhase = $time * (1.0 / @outer);
+    float $t = abs(fma(sign(lwePhase) * fract(abs(lwePhase)), @scale, -@shift));
+    $rgb = fma($rgb, fma(vec3($t), $b - $a, $a), vec3($shine));)");
+}
+
 void preserveArithmetic (std::string& vertex, std::string& fragment) {
+    preserveProjectedRefraction (fragment);
     preserveScalarCaustics (fragment);
     if (preserveNoiseOctaves (vertex)) preserveSoftLight (fragment);
     preserveLuminosity (fragment);
@@ -1775,32 +1842,42 @@ constexpr std::string_view reducedAtan = R"(
 // reduction and omit atan2's extra half-turn for negative x.
 void preserveProjectedAngle (std::string& fragment) {
     if (fragment.find (" = atan(") == std::string::npos) return;
-    if (!rewriteArithmetic (fragment,
-R"(    float $radius = length($point);
+    constexpr std::string_view polar = R"(    float $radius = length($point);
     float $angle = atan($point.y / $point.x);
-    vec2 $uv = vec2(@scale / $radius, $angle / 3.1415927410125732421875);)",
-R"(    float $radius = length($point);
+    vec2 $uv = vec2(@scale / $radius, $angle / 3.1415927410125732421875);)";
+    std::string angle = R"(    float $radius = length($point);
     precise float lweSlope = $point.y / $point.x;
     precise vec2 lweAxes = vec2(abs(lweSlope), 1.0);)" + std::string (reducedAtan) + R"(
     precise float $angle = lweSlope < 0.0 ? -lweAngle : lweAngle;
-    vec2 $uv = vec2(@scale / $radius, $angle * 0.3183098733425140380859375);)")) return;
-    // The projected horizontal shift rounds against the input before
-    // adding one. The field of view and radial scale use fused MADs.
-    rewriteArithmetic (fragment,
+    vec2 $uv = vec2(@scale / $radius, $angle * 0.3183098733425140380859375);)";
+    if (fragment.find (" *= vec2((1.0 - ") != std::string::npos) {
+        // Keep the two parts together. The signed slope must use the same
+        // projected point. Only the dot before sqrt needs precise rounding.
+        auto warpedAngle = angle;
+        constexpr std::string_view qualifier = "precise ";
+        for (auto at = warpedAngle.find (qualifier); at != std::string::npos; at = warpedAngle.find (qualifier, at))
+            warpedAngle.erase (at, qualifier.size ());
+        if (rewriteArithmetic (fragment,
 R"(    vec2 $point = $clip.xy / vec2($clip.w);
-    float $fov = ($angle * (-@factor)) + @base;
+    float $fov = ($field * (-@factor)) + @base;
     $point += vec2(((-2.0) * $center) + 1.0, 0.0);
     float $aspect = $texel.y / $texel.x;
     $point.x *= $aspect;
     $point *= vec2((1.0 - $fov) + (length($point) * $fov));
-    $point *= vec2($zoom);)",
-R"(    precise vec2 $point = $clip.xy / vec2($clip.w);
-    precise float $fov = fma($angle, -@factor, @base);
+    $point *= vec2($zoom);
+)" + std::string (polar),
+R"(    vec2 $point = $clip.xy / vec2($clip.w);
+    precise float $fov = fma($field, -@factor, @base);
     $point.x = fma(-2.0, $center, $point.x) + 1.0;
     precise float $aspect = $texel.y / $texel.x;
     $point.x *= $aspect;
-    $point *= vec2(fma(length($point), $fov, 1.0 - $fov));
-    $point *= vec2($zoom);)");
+    precise float lwePointX2 = $point.x * $point.x;
+    precise float lwePointSquared = fma($point.y, $point.y, lwePointX2);
+    $point *= vec2(fma(sqrt(lwePointSquared), $fov, 1.0 - $fov));
+    $point *= vec2($zoom);
+)" + warpedAngle)) return;
+    }
+    rewriteArithmetic (fragment, polar, angle);
 }
 
 void preserveFlareArithmetic (std::string& source) {
@@ -2499,6 +2576,8 @@ R"(    vec3 $diffuse = min(vec3(1.0) - $f, vec3(1.0) + abs($f)) * min(1.0 - $met
         }
         if (fragment.find ("// Legacy arithmetic effects/filmgrain\n") != std::string::npos) {
             preserveFilmGrain (driverFragment);
+        } else if (fragment.find ("// Processed shader effects/filmgrain\n") != std::string::npos) {
+            preserveSoftLight (driverFragment);
         }
         if (fragment.find ("// Legacy arithmetic effects/caustics\n") != std::string::npos) {
             preserveCausticsCoordinates (driverFragment);

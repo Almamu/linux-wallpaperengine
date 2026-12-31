@@ -86,6 +86,63 @@ def direction(image):
     return tuple(v / length for v in delta)
 
 
+def check_screen_sprite_depth_and_reflection(engine, root):
+    depth = root / "screen-sprite-depth"
+    scene = prepare(depth)
+    scene["general"]["nearz"] = 1.0
+    # Both centers have positive clip W. Only the left sprite lies beyond nearZ.
+    # The smaller quads keep both colored marks in their own half if clamped.
+    marker = scene["objects"][0]
+    scene["objects"] = [
+        dict(marker, origin="-0.55 0 8.75", scale="0.1 0.1 0.1"),
+        dict(marker, id=2, origin="0.43 0 9.25", scale="0.1 0.1 0.1"),
+    ]
+    picture, _ = capture(engine, depth, scene, ("--msaa", "off"))
+    middle = picture.width // 2
+    assert direction(picture.crop((0, 0, middle, picture.height)))[0] > 0.95
+    assert picture.crop((middle, 0, picture.width, picture.height)).getbbox() is None, (
+        "screen sprite between the eye and nearZ was not clipped"
+    )
+    print("PASS perspective screen sprite near-plane clipping", flush=True)
+
+    reflected = root / "screen-sprite-reflection"
+    rotation = 0.6
+    scene = prepare(reflected, rotation=rotation, cull=True, camera_eye="0 2 12")
+    scene["objects"][0]["origin"] = "0 4 0"
+    # Read the projected reflection below the ordinary marker. Both passes use
+    # normal culling, so a sign correction without the winding fix also fails.
+    (reflected / "models").mkdir()
+    planar_mesh(reflected, "probe", [(-1, -1), (3, -1), (-1, 3)])
+    write_json(reflected / "materials/probe.json", material("probe", ["white", "_rt_Reflection"]))
+    (reflected / "shaders/probe.vert").write_text("""
+attribute vec3 a_Position;
+varying vec3 v_ScreenPos;
+void main() {
+    gl_Position = vec4(a_Position.xy, 0.5, 1.0);
+    v_ScreenPos = gl_Position.xyw;
+}
+""")
+    (reflected / "shaders/probe.frag").write_text("""
+uniform sampler2D g_Texture1;
+varying vec3 v_ScreenPos;
+void main() {
+    vec2 uv = (v_ScreenPos.xy / v_ScreenPos.z) * 0.5 + 0.5;
+    gl_FragColor = vec4(texSample2D(g_Texture1, uv).rgb, 1.0);
+}
+""")
+    scene["objects"].insert(0, {"id": 2, "name": "Reflection readback", "model": "models/probe.mdl"})
+    picture, stats = capture(engine, reflected, scene, ("--msaa", "off", "--reflection", "enabled"))
+    assert "_rt_Reflection@320x180x" in stats, stats
+    middle = picture.height // 2
+    ordinary_direction = direction(picture.crop((0, 0, picture.width, middle)))
+    reflected_direction = direction(picture.crop((0, middle, picture.width, picture.height)))
+    assert all(abs(a - b) < 0.08 for a, b in zip(ordinary_direction,
+                                                (math.cos(rotation), math.sin(rotation)))), ordinary_direction
+    assert abs(reflected_direction[0] - ordinary_direction[0]) < 0.08, reflected_direction
+    assert abs(reflected_direction[1] + ordinary_direction[1]) < 0.08, reflected_direction
+    print("PASS perspective screen sprite reflection and winding", flush=True)
+
+
 def run(engine, root):
     results = []
     # For the centered marker at 60 degrees of camera yaw, a world Z roll
@@ -126,6 +183,7 @@ def run(engine, root):
                         "passed": passed})
         print(f"{'PASS' if passed else 'FAIL'} {name}: {actual}", flush=True)
     (root / "checks.json").write_text(json.dumps(results, indent=2) + "\n")
+    check_screen_sprite_depth_and_reflection(engine, root)
     return all(result["passed"] for result in results)
 
 
