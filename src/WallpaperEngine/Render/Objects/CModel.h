@@ -133,7 +133,7 @@ private:
     void updateAnimationPose (bool stepPhysics = false) const;
     void updateMorphBuffers ();
     void syncAnimationLayers () const;
-    [[nodiscard]] glm::mat4 resolveModelMatrix () const;
+    [[nodiscard]] glm::mat4 resolveModelMatrix (glm::vec2 parallax) const;
     void updateMatrices ();
 
     const Model3D& m_model;
@@ -170,6 +170,7 @@ private:
     glm::mat3 m_normalMatrix = glm::mat3 (1.0f);
     glm::vec3 m_eyePosition = glm::vec3 (0.0f);
     glm::vec3 m_canvasOffset = glm::vec3 (0.0f);
+    glm::vec3 m_canvasParallax = glm::vec3 (0.0f);
 
     std::vector<Effects::CPass*> m_passes = {};
     std::vector<RenderSortClass> m_renderSortClasses = {};

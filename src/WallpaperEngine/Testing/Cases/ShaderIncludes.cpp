@@ -945,6 +945,15 @@ void main() {
 }
 )");
     const AssetLocator assets (std::move (container));
+    const ComboMap luminosity { { "TOOLS", 2 }, { "BLENDMODE", 29 }, { "LINEAR", 0 } };
+    const TextureMap textures;
+    const ComboMap overrides;
+    const ShaderConstantMap constants;
+    Shader shader (assets, "hsl_probe", luminosity, overrides, textures, textures, constants);
+    CHECK_THAT (shader.fragment (), Catch::Matchers::ContainsSubstring ("hsl.x - 0.6666666269302368"));
+    CHECK_THAT (shader.fragment (), Catch::Matchers::ContainsSubstring ("hsl.x + 0.6666666269302368"));
+    const auto glsl = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;
+    CHECK_THAT (glsl, Catch::Matchers::ContainsSubstring ("precise vec3 lweDelta = BlendLuminosity"));
     for (const int mode : { 0, 1 }) {
         for (const int linear : { 0, 1 }) {
             const auto main = preprocessFragmentMain (assets, "hsl_probe",
@@ -1003,6 +1012,28 @@ TEST_CASE ("stock perspective models square diffuse attenuation before applying 
             CHECK ((source.find ("(saturate(lightDot) + rim) * (lightAttn * lightAttn);") != std::string::npos) == squared);
             CHECK ((source.find ("(saturate(lightDot) + rim) * lightAttn * lightAttn;") != std::string::npos) == !squared);
         }
+    }
+}
+
+TEST_CASE ("orthographic legacy models keep layer parallax in the view transform", "[.][shader][model-view]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const TextureMap textures;
+    const ComboMap overrides;
+    const ShaderConstantMap constants;
+    for (const int canvas : { 0, 1 }) {
+        const ComboMap combos { { "SCENE_ORTHO", 1 }, { "LWE_REFLECTED_AMBIENT_Y", canvas } };
+        Shader shader (assets, "generic2", combos, overrides, textures, textures, constants);
+        const auto& source = shader.vertex ();
+        CHECK ((source.find ("rasterModel[3].xyz -= lwe_CanvasParallax") != std::string::npos) == bool (canvas));
+        CHECK ((source.find ("rasterVP[3] += g_ViewProjectionMatrix") != std::string::npos) == bool (canvas));
+        const auto frag = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;
+        CHECK ((frag.find ("clamp(1.0 - dot(normal, viewDir)") != std::string::npos) == bool (canvas));
+        CHECK ((shader.fragment ().find ("(saturate(lightDot) + rim) * (lightAttn * lightAttn);")
+                != std::string::npos) == bool (canvas));
     }
 }
 
@@ -2927,6 +2958,21 @@ void main() {
     }
 }
 
+TEST_CASE ("a signed fourth power squares clamped sine twice", "[shader][arithmetic]") {
+    const std::string fragment = R"(
+uniform float u_Time;
+void main() {
+    float wave = sin(u_Time);
+    wave = sign(wave) * pow(abs(max(wave, 0.00001)), float(POWER));
+    gl_FragColor = vec4(wave);
+}
+)";
+    for (const int power : { 3, 4 }) {
+        const auto [v, f] = translateArithmetic (passthroughVertex, fragment, { { "POWER", power } });
+        CHECK ((f.find ("lweBand2 * lweBand2") != std::string::npos) == (power == 4));
+    }
+}
+
 TEST_CASE ("film noise folds coordinate scales and fuses both soft-light branches", "[shader][arithmetic]") {
     const std::string vertex = R"(
 attribute vec2 a_UV;
@@ -2934,6 +2980,7 @@ uniform float u_Clock;
 uniform float u_Zoom;
 uniform vec4 u_Size;
 uniform vec2 u_NoiseBias;
+uniform float u_Artifacts;
 varying vec4 v_NoiseUV;
 varying vec4 v_StreakUV;
 void main() {
@@ -2943,8 +2990,15 @@ void main() {
     v_NoiseUV.xy = (a_UV + tick) * u_Zoom;
     v_NoiseUV.zw = (a_UV - tick * 2.5) * u_Zoom * 0.52;
     v_NoiseUV *= vec4(ratio, 1.0, ratio, 1.0);
-    v_StreakUV.xy = v_NoiseUV.xy * vec2(0.01, 1.0);
+    v_StreakUV.xy = v_NoiseUV.xy * vec2(0.01, 1.0)
+#if ARTIFACTS
+        * u_Artifacts
+#endif
+    ;
     v_StreakUV.zw = v_NoiseUV.zw * vec2(0.001, 0.2)
+#if ARTIFACTS
+        * u_Artifacts
+#endif
 #if CUSTOM_UV
         + u_NoiseBias
 #endif
@@ -2979,10 +3033,15 @@ void main() {
     gl_FragColor = vec4(color, texture(u_Mask, v_StreakUV.xy).x + texture(u_Mask, v_StreakUV.zw).x);
 }
 )";
+    const auto [scaledVertex, scaledFragment] = translateArithmetic (vertex, fragment, {
+        { "ARTIFACTS", 1 }, { "BLENDMODE", 12 }, { "CUSTOM_UV", 0 }, { "CUSTOM_BLEND", 0 }, { "MASK", 0 }
+    });
+    CHECK_THAT (scaledVertex, Catch::Matchers::ContainsSubstring ("(v_NoiseUV.zw * u_Artifacts) * (vec2("));
+    CHECK_THAT (scaledFragment, Catch::Matchers::ContainsSubstring ("precise vec3 lweLow"));
     for (const auto& [customUV, customBlend, mode] : { std::tuple { 0, 0, 12 }, { 1, 0, 12 }, { 0, 1, 12 }, { 0, 0, 2 } }) {
         CAPTURE (customUV, customBlend, mode);
         const auto [v, f] = translateArithmetic (vertex, fragment, {
-            { "CUSTOM_UV", customUV }, { "CUSTOM_BLEND", customBlend }, { "BLENDMODE", mode }, { "MASK", 0 }
+            { "ARTIFACTS", 0 }, { "CUSTOM_UV", customUV }, { "CUSTOM_BLEND", customBlend }, { "BLENDMODE", mode }, { "MASK", 0 }
         });
         const bool softLight = !customUV && !customBlend && mode == 12;
         if (softLight) CHECK_THAT (v, Catch::Matchers::ContainsSubstring (" * (vec2("));

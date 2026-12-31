@@ -2845,8 +2845,13 @@ void CImage::setupPasses () {
 	    const bool pointSprite = samplesSourceTexture && sceneUvs && m_image.model->nopadding
 		&& usesCanvasProjection () && m_texture->isAnimated () && (m_texture->getFlags () & TextureFlags_NoInterpolation)
 		&& pass->getPass ().shader == "genericimage4";
-	    const bool autosizedPassthrough = m_retainedEffectPresentation && pass != m_retainedEffectPresentation
-		&& m_image.model->passthrough && m_image.model->autosize && !samplesSourceTexture;
+	    // A project layer also presents its last effect on the target diagonal.
+	    // Splitting the two triangles differently can shift filtered noise by one texel.
+	    const bool projectLayer = !m_image.model->fullscreen && m_image.copyBackground
+		&& m_passes.front ()->getPass ().shader == "composelayer";
+	    const bool autosizedPassthrough = (m_retainedEffectPresentation || projectLayer)
+		&& pass != m_retainedEffectPresentation && m_image.model->passthrough
+		&& m_image.model->autosize && !samplesSourceTexture;
 	    if (pointSprite || autosizedPassthrough
 		|| (!samplesSourceTexture && m_image.model->solidlayer && !m_image.model->passthrough
 		&& !m_hasPuppetMesh && !m_image.model->fullscreen)) {

@@ -539,6 +539,25 @@ R"(    float lweFalloff = max(1.0 - $theta, @floor);
 // Fold the octave frequency into the dependent UV scale, applying
 // aspect correction before frequency on the unscaled coordinates.
 bool preserveNoiseOctaves (std::string& vertex) {
+    // The VHS variant has a separate multiplier for both artifact UVs.
+    if (vertex.find (".zw * vec2(") != std::string::npos && rewriteArithmetic (vertex,
+R"(    vec2 $tmp = (($uv - vec2($t * @speed)) * $scale) * @freq;
+    $noise.z = $tmp.x;
+    $noise.w = $tmp.y;
+    $noise *= vec4($ratio, 1.0, $ratio, 1.0);
+    vec2 $first = ($noise.xy * vec2(@x, @y)) * $gain;
+    $other.x = $first.x;
+    $other.y = $first.y;
+    vec2 $second = ($noise.zw * vec2(@z, @w)) * $gain;)",
+R"(    vec2 $tmp = ($uv - vec2($t * @speed)) * $scale;
+    $noise.zw = $tmp;
+    $noise *= vec4($ratio, 1.0, $ratio, 1.0);
+    vec2 $first = ($noise.xy * $gain) * vec2(@x, @y);
+    $other.x = $first.x;
+    $other.y = $first.y;
+    vec2 $second = ($noise.zw * $gain) * (vec2(@z, @w) * @freq);
+    $noise.zw *= @freq;
+    $tmp *= @freq;)")) return true;
     return vertex.find (".zw * vec2(") != std::string::npos && rewriteArithmetic (vertex,
 R"(    vec2 $tmp = (($uv - vec2($t * @speed)) * $scale) * @freq;
     $noise.z = $tmp.x;
@@ -601,6 +620,38 @@ R"(vec3 $fn(int $mode, vec3 $a, vec3 $b, float $opacity)
 })");
 }
 
+// The native luminosity blend rounds the color delta before the final MAD.
+// GLSL precise also reaches the texture lookup, so preserve the fused scroll
+// feeding each octave instead of rounding time * speed separately.
+void preserveLuminosity (std::string& fragment) {
+    if (fragment.find ("BlendLuminosity(") == std::string::npos || !rewriteArithmetic (fragment,
+R"(    return mix($base, BlendLuminosity($a, $b), vec3($opacity));)",
+R"(    precise vec3 lweDelta = BlendLuminosity($a, $b) - $base;
+    return fma(lweDelta, vec3($opacity), $base);)", "vec3 ApplyBlending(")) return;
+
+    rewriteArithmetic (fragment,
+R"(        float $r = ((($max - $color.x) / 6.0) + ($delta / 2.0)) / $delta;
+        float $g = ((($max - $color.y) / 6.0) + ($delta / 2.0)) / $delta;
+        float $b = ((($max - $color.z) / 6.0) + ($delta / 2.0)) / $delta;)",
+R"(        precise float $r = fma($max - $color.x, 1.0/6.0, $delta * 0.5) / $delta;
+        precise float $g = fma($max - $color.y, 1.0/6.0, $delta * 0.5) / $delta;
+        precise float $b = fma($max - $color.z, 1.0/6.0, $delta * 0.5) / $delta;)", "vec3 RGBToHSL(");
+
+    rewriteArithmetic (fragment,
+R"(    vec4 $a = $uv;
+    vec2 $p = ($a.xy + ($speed.xy * $time)) * $scale.xy;
+    $uv.x = $p.x;
+    $uv.y = $p.y;
+    vec4 $b = $uv;
+    vec2 $q = ($b.zw + ($speed.zw * $time)) * $scale.zw;)",
+R"(    vec4 $a = $uv;
+    vec2 $p = fma($speed.xy, vec2($time), $a.xy) * $scale.xy;
+    $uv.x = $p.x;
+    $uv.y = $p.y;
+    vec4 $b = $uv;
+    vec2 $q = fma($speed.zw, vec2($time), $b.zw) * $scale.zw;)");
+}
+
 // SPIRV-Cross passes the same position and matrix through temporaries
 // when model projection has already been lowered to row dots.
 void rewriteProjectedArithmetic (std::string& vertex, std::string_view pattern, std::string_view replacement) {
@@ -643,6 +694,17 @@ R"(    precise vec4 lweOffset = vec4($time) * vec4(@x, @y, -@z, @w);
 }
 
 void preservePowers (std::string& vertex, std::string& fragment) {
+    // The moving VHS band squares the clamped sine twice. A generic power
+    // can round the offset to the neighboring filtered texel.
+    if (fragment.find (" * pow(abs(max(") != std::string::npos)
+        rewriteArithmetic (fragment,
+R"(    float $v = sin($time);
+    $v = sign($v) * pow(abs(max($v, 9.9999997473787516355514526367188e-06)), 4.0);)",
+R"(    float $v = sin($time);
+    float lweBand = max($v, 0.00001);
+    precise float lweBand2 = lweBand * lweBand;
+    $v = sign($v) * (lweBand2 * lweBand2);)");
+
     // X-first projection and lighting dots, followed by two rounded squares.
     if (vertex.find (", 4.0);") != std::string::npos)
         rewriteProjectedArithmetic (vertex,
@@ -966,6 +1028,13 @@ R"(    out_FragColor = vec4(fma($rgb, vec3($bump.x), vec3($specular)), $alpha);)
             }
             body.remove_prefix (end + 1);
         }
+        // Saturate the inverse facing term before weighting the rim. Otherwise
+        // the driver can contract (1 - facing) * weight into a single MAD.
+        if (vertex.find ("uniform vec3 lwe_CanvasParallax;") != std::string::npos)
+            rewriteArithmetic (fragment,
+                "    rim = pow((1.0 - clamp(dot(normal, viewDir), 0.0, 1.0)) * pow(halfLambertLight, 0.25), 6.0 - rim) * rim;",
+                "    rim = pow(clamp(1.0 - dot(normal, viewDir), 0.0, 1.0) * pow(halfLambertLight, 0.25), 6.0 - rim) * rim;",
+                "vec3 ComputeLightSpecular(");
         constexpr std::string_view spec = "float specular = max(dot(normalize(viewDir + lightDir), normal), 0.0);";
         if (const auto at = fragment.find (spec); at != std::string::npos)
             replaceShader5Block (fragment, at, spec.size (), R"(
@@ -978,6 +1047,7 @@ R"(    out_FragColor = vec4(fma($rgb, vec3($bump.x), vec3($specular)), $alpha);)
 void preserveArithmetic (std::string& vertex, std::string& fragment) {
     preserveScalarCaustics (fragment);
     if (preserveNoiseOctaves (vertex)) preserveSoftLight (fragment);
+    preserveLuminosity (fragment);
     preserveScrollingCoordinates (vertex);
     // Only the direct speed × time rotation rounds the sine products
     // first. Phase-offset spins use the compiler's original contraction.

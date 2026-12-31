@@ -639,8 +639,10 @@ void CModel::setupMaterialPasses (const std::vector<const Material*>& materials)
 	    pass->setViewProjectionMatrix (&this->m_viewProjectionMatrix);
 	    pass->addUniform ("g_NormalModelMatrix", &this->m_normalMatrix);
 	    pass->addUniform ("g_EyePosition", &this->m_eyePosition);
-	    if (camera.isOrthogonal () && cur->shader == "generic4") {
+	    if (camera.isOrthogonal () && (cur->shader == "generic4" || cur->shader == "generic2")) {
 		pass->addUniform ("lwe_CanvasOffset", &this->m_canvasOffset);
+		if (cur->shader == "generic2")
+		    pass->addUniform ("lwe_CanvasParallax", &this->m_canvasParallax);
 	    }
 	    if (this->m_skinningEnabled) {
 		pass->addUniform (
@@ -1296,7 +1298,7 @@ void CModel::updateMorphBuffers () {
     glBindBuffer (GL_ARRAY_BUFFER, static_cast<GLuint> (previous));
 }
 
-glm::mat4 CModel::resolveModelMatrix () const {
+glm::mat4 CModel::resolveModelMatrix (glm::vec2 parallax) const {
     glm::mat4 model = this->resolveWorldMatrix ();
     const auto& camera = this->getScene ().getCamera ();
 
@@ -1312,7 +1314,7 @@ glm::mat4 CModel::resolveModelMatrix () const {
 	) * flipY;
 	// The root offset is already in render coordinates. Prepend it so a
 	// parent's rotation or scale does not change the scene-space drift.
-	model = glm::translate (glm::mat4 (1.0f), glm::vec3 (this->resolveParallaxOffset (), 0.0f))
+	model = glm::translate (glm::mat4 (1.0f), glm::vec3 (parallax, 0.0f))
 	    * sceneToRender * model;
     }
 
@@ -1322,9 +1324,11 @@ glm::mat4 CModel::resolveModelMatrix () const {
 void CModel::updateMatrices () {
     const auto& camera = this->getScene ().getCamera ();
 
-    this->m_modelMatrix = this->resolveModelMatrix ();
+    const auto parallax = camera.isOrthogonal () ? this->resolveParallaxOffset () : glm::vec2 (0.0f);
+    this->m_modelMatrix = this->resolveModelMatrix (parallax);
     this->m_viewProjectionMatrix = camera.getRasterProjection () * camera.getLookAt ();
     const bool perspective = camera.isOrthogonal () && this->m_model.perspective->value->getBool ();
+    this->m_canvasParallax = perspective ? glm::vec3 (0.0f) : glm::vec3 (parallax, 0.0f);
     this->m_canvasOffset = camera.isOrthogonal () && !perspective
 	? glm::vec3 (camera.getWidth () * 0.5f, -camera.getHeight () * 0.5f, 0.0f) : glm::vec3 (0.0f);
     if (perspective) {
@@ -1440,18 +1444,21 @@ void CModel::renderReflection (const glm::mat4& view, const glm::vec3& eye) {
     const auto ordinaryInverse = this->m_modelViewProjectionMatrixInverse;
     const auto ordinaryEye = this->m_eyePosition;
     const auto ordinaryOffset = this->m_canvasOffset;
+    const auto ordinaryParallax = this->m_canvasParallax;
     const Data::Utils::ScopeGuard restore ([&] {
 	this->m_viewProjectionMatrix = ordinaryViewProjection;
 	this->m_modelViewProjectionMatrix = ordinaryModelViewProjection;
 	this->m_modelViewProjectionMatrixInverse = ordinaryInverse;
 	this->m_eyePosition = ordinaryEye;
 	this->m_canvasOffset = ordinaryOffset;
+	this->m_canvasParallax = ordinaryParallax;
     });
     this->m_viewProjectionMatrix = viewProjection;
     this->m_modelViewProjectionMatrix = Render::Utils::modelClipTransform (m_viewProjectionMatrix, m_modelMatrix, camera.isOrthogonal ());
     this->m_modelViewProjectionMatrixInverse = glm::inverse (this->m_modelViewProjectionMatrix);
     this->m_eyePosition = eye;
     this->m_canvasOffset = glm::vec3 (0.0f);
+    this->m_canvasParallax = glm::vec3 (0.0f);
     this->renderPasses (std::nullopt);
 }
 

@@ -123,6 +123,30 @@ uint64_t shaderSourceHash (std::string_view source) {
     return hash;
 }
 
+// The native compiler folds the hue wrap using the already rounded float
+// third. Rounding 2/3 directly (or adding a third and then subtracting 1)
+// changes the red and blue channels near an RGB8 boundary.
+void foldHueWrap (std::string& source) {
+    constexpr std::string_view begin = "// begin of include from file common_blending.h\n";
+    constexpr std::string_view end = "\n// end of included from file common_blending.h";
+    const auto header = source.find (begin);
+    if (header == std::string::npos) return;
+    const auto start = header + begin.size ();
+    const auto stop = source.find (end, start);
+    if (stop == std::string::npos || shaderSourceHash (std::string_view (source).substr (start, stop - start)) != 0xaebb3ad5d452cb7bULL) return;
+
+    constexpr std::string_view red = "HueToRGB(f1, f2, hsl.x + (1.0/3.0))";
+    constexpr std::string_view blue = "HueToRGB(f1, f2, hsl.x - (1.0/3.0))";
+    const auto r = source.find (red, start);
+    const auto b = source.find (blue, start);
+    if (r < b && b < stop) {
+        source.replace (b, blue.size (), "HueToRGB(f1, f2, hsl.x >= 0.0 && hsl.x - (1.0/3.0) < 0.0"
+            " ? hsl.x + 0.6666666269302368 : hsl.x - (1.0/3.0))");
+        source.replace (r, red.size (), "HueToRGB(f1, f2, hsl.x <= 1.0 && hsl.x + (1.0/3.0) > 1.0"
+            " ? hsl.x - 0.6666666269302368 : hsl.x + (1.0/3.0))");
+    }
+}
+
 // With normal blending and the original base color, the two lerps share a
 // starting value. The native shader carries the HSL delta through both weights
 // and adds the base once, avoiding a rounding step at the first blend.
@@ -243,7 +267,9 @@ void ShaderUnit::preprocess () {
     const bool orthoParticle = projectedParticle && m_combos.at ("SCENE_ORTHO") == 1;
     const bool perspectivePass = m_combos.contains (AuthoredModelClip)
         && m_combos.contains ("SCENE_ORTHO") && m_combos.at ("SCENE_ORTHO") == 0;
-    if (perspectivePass && m_type == GLSLContext::UnitType_Fragment && m_file == "generic2"
+    const bool canvasModel = m_file == "generic2" && m_combos.contains ("LWE_REFLECTED_AMBIENT_Y")
+        && m_combos.at ("LWE_REFLECTED_AMBIENT_Y") == 1;
+    if ((perspectivePass || canvasModel) && m_type == GLSLContext::UnitType_Fragment && m_file == "generic2"
         && shaderSourceHash (m_content) == 0x6b4fbf8c6427ddd2ULL && shaderSourceHash (m_includes) == 0x5837a20c034eb8bfULL) {
         // Stock squares attenuation before multiplying the diffuse contribution.
         constexpr std::string_view diffuse = "return color * (saturate(lightDot) + rim) * lightAttn * lightAttn;";
@@ -312,9 +338,34 @@ void ShaderUnit::preprocess () {
     const bool skinnedCutout = m_type == GLSLContext::UnitType_Vertex && m_file == "generic4"
         && m_combos.contains ("SCENE_ORTHO") && !enabled ("SCENE_ORTHO") && enabled ("ALPHATOCOVERAGE")
         && enabled ("SKINNING") && shaderSourceHash (m_content) == 0x4d97cefa4a7973e3ULL;
-    if (perspectiveModel || skinnedCutout) {
+    const bool canvasVertex = canvasModel && m_type == GLSLContext::UnitType_Vertex
+        && shaderSourceHash (m_content) == 0x027a327f68e067a4ULL;
+    if (perspectiveModel || skinnedCutout || canvasVertex) {
         const auto skinning = m_combos.find ("SKINNING");
         projectModelVertices (m_preprocessed, skinning != m_combos.end () && skinning->second != 0);
+    }
+    if (canvasVertex) {
+        // Native generic2 projects from canvas coordinates, with parallax in the view.
+        // Keep these translations local to this pass so shadows and culling still
+        // see the centered model. The two row dots round before lighting.
+        constexpr std::string_view world = "vec4 worldPos = lwe_ModelRows(vec4(a_Position, 1.0), g_ModelMatrix);";
+        constexpr std::string_view clip = "gl_Position = lwe_ModelRows(worldPos, g_ViewProjectionMatrix);";
+        const auto w = m_preprocessed.find (world);
+        const auto c = m_preprocessed.find (clip);
+        if (w < c && c != std::string::npos) {
+            m_preprocessed.replace (c, clip.size (),
+                "mat4 rasterVP = g_ViewProjectionMatrix;\n"
+                "rasterVP[3] += g_ViewProjectionMatrix * vec4(lwe_CanvasParallax, 0.0);\n"
+                "rasterVP[3] -= g_ViewProjectionMatrix * vec4(lwe_CanvasOffset, 0.0);\n"
+                "gl_Position = lwe_ModelRows(worldPos, rasterVP);\n"
+                "worldPos.xyz -= lwe_CanvasOffset;");
+            m_preprocessed.replace (w, world.size (),
+                "mat4 rasterModel = g_ModelMatrix;\n"
+                "rasterModel[3].xyz -= lwe_CanvasParallax;\n"
+                "rasterModel[3].xyz += lwe_CanvasOffset;\n"
+                "vec4 worldPos = lwe_ModelRows(vec4(a_Position, 1.0), rasterModel);");
+            m_preprocessed.insert (0, "uniform vec3 lwe_CanvasOffset;\nuniform vec3 lwe_CanvasParallax;\n");
+        }
     }
     if (projectedParticle) {
 	// The geometry shader uses the same row dot products for its local eye.
@@ -1494,6 +1545,8 @@ void ShaderUnit::preprocessIncludes () {
     if (!includesAdded) {
 	sLog.exception ("Could not find where to place includes for shader unit ", this->m_file);
     }
+
+    foldHueWrap (m_preprocessed);
 
     // Memoize the result for the next build of this unit. Shader sizes vary by
     // orders of magnitude, so an entry-count cap still allowed a few complex
