@@ -957,6 +957,29 @@ void main() {
     }
 }
 
+TEST_CASE ("directional shadows select matching cascade coordinates and atlas transforms", "[.][shader][model-cascades]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const TextureMap textures;
+    const ComboMap overrides;
+    const ShaderConstantMap constants;
+    ComboMap combos { { "SCENE_ORTHO", 0 }, { "LIGHTING", 1 }, { "LIGHTS_DIRECTIONAL", 1 },
+                      { "LIGHTS_DIRECTIONAL_SHADOW", 1 }, { "LIGHTS_DIRECTIONAL_SHADOW_MASK", 1 },
+                      { "LIGHTS_SHADOW_MAPPING", 1 }, { "LIGHTS_SHADOW_MAPPING_QUALITY", 2 }, { "REVERSEDEPTH", 1 },
+                      { "LIGHTS_SHADOW_FEATURES", 3 }, { WallpaperEngine::Render::Shaders::AuthoredModelClip, 1 } };
+    Shader shader (assets, "generic4", combos, overrides, textures, textures, constants);
+    const auto fragment = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;
+    REQUIRE (fragment.find ("CalculateProjectedCoordsCascades(") != std::string::npos);
+    CHECK (fragment.find ("dot(lweShadowRows[0], lweShadowPoint)") != std::string::npos);
+    CHECK (fragment.find ("fma(proj.xy, vec2(0.5, -0.5), vec2(0.5))") != std::string::npos);
+    CHECK (fragment.find ("mix(g_LFeature_ShadowProjectionTransform") == std::string::npos);
+    CHECK (fragment.find ("if (projectedCoords1.w > 0.5)") != std::string::npos);
+    CHECK (fragment.find ("if (projectedCoords2.w > 0.5)") != std::string::npos);
+}
+
 TEST_CASE ("stock perspective models square diffuse attenuation before applying light", "[.][shader][model-light]") {
     const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
     if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");

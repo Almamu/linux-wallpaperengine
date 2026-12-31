@@ -1729,6 +1729,8 @@ std::string ShaderUnit::generateLightingV1 () const {
 	    const std::string feature1 = std::to_string (features[0]);
 	    const std::string feature2 = std::to_string (features[1]);
 	    const std::string feature3 = std::to_string (features[2]);
+	    // Cascade flags are binary. Interpolating can round a selected coordinate
+	    // across a shadow filter boundary, even with a weight of one.
 	    code += "        float shadowFactor = 1.0;\n"
 		    "        if (g_LDirectional_ShadowEnabled[" + index + "] > 0.5) {\n"
 		    "            vec4 projectedCoords1 = CalculateProjectedCoordsCascades(worldPos,\n"
@@ -1737,14 +1739,15 @@ std::string ShaderUnit::generateLightingV1 () const {
 		    "                g_LFeature_ShadowProjection[" + feature2 + "]);\n"
 		    "            vec4 projectedCoords3 = CalculateProjectedCoordsCascades(worldPos,\n"
 		    "                g_LFeature_ShadowProjection[" + feature3 + "]);\n"
-		    "            vec4 uvTransforms = mix(g_LFeature_ShadowProjectionTransform[" + feature1 + "],\n"
-		    "                g_LFeature_ShadowProjectionTransform[" + feature2 + "], projectedCoords1.w);\n"
-		    "            uvTransforms = mix(uvTransforms, g_LFeature_ShadowProjectionTransform[" + feature3
-		    + "], projectedCoords2.w);\n"
-		      "            projectedCoords1.xyz = mix(projectedCoords1.xyz, projectedCoords2.xyz,\n"
-		      "                projectedCoords1.w);\n"
-		      "            projectedCoords1.xyz = mix(projectedCoords1.xyz, projectedCoords3.xyz,\n"
-		      "                projectedCoords2.w);\n"
+		    "            vec4 uvTransforms = g_LFeature_ShadowProjectionTransform[" + feature1 + "];\n"
+		    "            if (projectedCoords1.w > 0.5) {\n"
+		    "                uvTransforms = g_LFeature_ShadowProjectionTransform[" + feature2 + "];\n"
+		    "                projectedCoords1.xyz = projectedCoords2.xyz;\n"
+		    "            }\n"
+		    "            if (projectedCoords2.w > 0.5) {\n"
+		    "                uvTransforms = g_LFeature_ShadowProjectionTransform[" + feature3 + "];\n"
+		    "                projectedCoords1.xyz = projectedCoords3.xyz;\n"
+		    "            }\n"
 		      "#if !REVERSEDEPTH\n"
 		      "            projectedCoords1.z = projectedCoords1.z * 0.5 + 0.5 - 0.0015;\n"
 		      "#endif\n"

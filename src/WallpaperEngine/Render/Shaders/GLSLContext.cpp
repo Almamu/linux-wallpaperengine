@@ -2311,6 +2311,23 @@ R"(    $color = ($color * min(1.0 - $fresnel, 1.0)) * $reflectivity;)");
         if (fragment.find ("// Legacy arithmetic genericimage2\n") != std::string::npos)
             preserveImagePointLighting (driverFragment);
         if (fragment.find ("// begin of include from file common_pbr_2.h") != std::string::npos) {
+            // Match the row dots and signed viewport scale before filtering a shadow cascade.
+            constexpr auto cascade = "vec4 CalculateProjectedCoordsCascades(";
+            if (driverFragment.find (cascade) != std::string::npos) {
+                rewriteArithmetic (driverFragment,
+R"(    vec4 $proj = $transform * vec4($world, 1.0);)",
+R"(    mat4 lweShadowRows = transpose($transform);
+    vec4 lweShadowPoint = vec4($world, 1.0);
+    vec4 $proj = vec4(dot(lweShadowRows[0], lweShadowPoint), dot(lweShadowRows[1], lweShadowPoint),
+        dot(lweShadowRows[2], lweShadowPoint), dot(lweShadowRows[3], lweShadowPoint));)", cascade);
+                rewriteArithmetic (driverFragment,
+R"(    vec4 $prev = $proj;
+    vec2 $uv = ($prev.xy * vec2(0.5)) + vec2(0.5);
+    $proj.x = $uv.x;
+    $proj.y = $uv.y;
+    $proj.y = 1.0 - $proj.y;)",
+R"(    $proj.xy = fma($proj.xy, vec2(0.5, -0.5), vec2(0.5));)", cascade);
+            }
             const bool inlineReflection = vertex.find ("lwe_ModelRows(") != std::string::npos
                 && driverFragment.find ("vec3 ApplyReflection(") == std::string::npos
                 && driverFragment.find ("float clipReflection =") != std::string::npos;
