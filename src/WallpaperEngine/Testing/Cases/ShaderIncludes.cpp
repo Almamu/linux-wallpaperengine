@@ -2531,6 +2531,25 @@ void main() {
     CHECK (fragment.find ("nextValue(", call + 1) == std::string::npos);
 }
 
+TEST_CASE ("perspective cutout skinning keeps GL coverage orientation", "[shader][model-clip][cutout-rows]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap overrides;
+    for (const int ortho : { 0, 1 }) {
+        const ComboMap combos { { "SCENE_ORTHO", ortho }, { "ALPHATOCOVERAGE", 1 }, { "SKINNING", 1 }, { "BONECOUNT", 2 } };
+        Shader shader (assets, "generic4", combos, overrides, textures, textures, constants);
+        const auto& source = shader.vertex ();
+        CHECK ((source.find ("lwe_SkinRows(vec4(localPos") != std::string::npos) == !ortho);
+        CHECK ((source.find ("lwe_ModelRows(vec4(localPos") != std::string::npos) == !ortho);
+        CHECK_THAT (source, Catch::Matchers::ContainsSubstring ("#define GLSL 1"));
+    }
+}
+
 TEST_CASE ("Perspective skinning transforms positions and normals with row dots", "[shader][model-clip]") {
     const std::string vertex = R"(
 uniform mat4x3 g_Bones[2];

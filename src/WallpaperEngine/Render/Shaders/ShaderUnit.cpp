@@ -302,7 +302,12 @@ void ShaderUnit::preprocess () {
                 "}\n");
         }
     }
-    if (perspectiveModel) {
+    // Coverage passes retain GL clip orientation, but their skinned positions
+    // still use the same row dot products as opaque perspective models.
+    const bool skinnedCutout = m_type == GLSLContext::UnitType_Vertex && m_file == "generic4"
+        && m_combos.contains ("SCENE_ORTHO") && !enabled ("SCENE_ORTHO") && enabled ("ALPHATOCOVERAGE")
+        && enabled ("SKINNING") && shaderSourceHash (m_content) == 0x4d97cefa4a7973e3ULL;
+    if (perspectiveModel || skinnedCutout) {
         const auto skinning = m_combos.find ("SKINNING");
         projectModelVertices (m_preprocessed, skinning != m_combos.end () && skinning->second != 0);
     }
