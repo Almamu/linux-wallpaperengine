@@ -601,6 +601,19 @@ R"(vec3 $fn(int $mode, vec3 $a, vec3 $b, float $opacity)
 })");
 }
 
+// SPIRV-Cross passes the same position and matrix through temporaries
+// when model projection has already been lowered to row dots.
+void rewriteProjectedArithmetic (std::string& vertex, std::string_view pattern, std::string_view replacement) {
+    if (rewriteArithmetic (vertex, pattern, replacement) || vertex.find ("lwe_ModelRows(") == std::string::npos) return;
+
+    constexpr std::string_view projection = "gl_Position = $matrix * vec4($pos, 1.0);";
+    std::string rows (pattern);
+    rows.replace (rows.find (projection), projection.size (), R"(vec4 $point = vec4($pos, 1.0);
+    mat4 $transform = $matrix;
+    gl_Position = lwe_ModelRows($point, $transform);)");
+    rewriteArithmetic (vertex, rows, replacement);
+}
+
 void preserveScrollingCoordinates (std::string& vertex) {
     if (vertex.find (" + vec2(") != std::string::npos)
         rewriteArithmetic (vertex,
@@ -612,7 +625,7 @@ R"(    precise vec4 lweScroll = fma(vec4($time), vec4(@speed, @speed, -@reverse,
     // The second octave can have a different horizontal scale. Use
     // the incoming four coordinates so preceding assignments survive.
     if (vertex.find (".w += (") != std::string::npos)
-        rewriteArithmetic (vertex,
+        rewriteProjectedArithmetic (vertex,
 R"(    $uv *= vec4(@scale);
     $uv.x += ($time * @x);
     $uv.x *= @zoom;
@@ -632,7 +645,7 @@ R"(    precise vec4 lweOffset = vec4($time) * vec4(@x, @y, -@z, @w);
 void preservePowers (std::string& vertex, std::string& fragment) {
     // X-first projection and lighting dots, followed by two rounded squares.
     if (vertex.find (", 4.0);") != std::string::npos)
-        rewriteArithmetic (vertex,
+        rewriteProjectedArithmetic (vertex,
 R"(    gl_Position = $matrix * vec4($pos, 1.0);
     vec3 $dir = normalize($eye - $pos);
     float $dot = dot($dir, $normal);
@@ -1060,7 +1073,11 @@ void preservePulsePhase (std::string& source) {
 void preserveHelixProjection (std::string& source) {
     const auto start = source.find ("localPos.y += ", source.find ("void main()"));
     const auto end = source.find ("vec3 normal = normalize(", start);
-    if (end == std::string::npos || source.find ("gl_Position = g_ViewProjectionMatrix * worldPos;", start) >= end) return;
+    if (end == std::string::npos) return;
+    if (source.find ("gl_Position = g_ViewProjectionMatrix * worldPos;", start) >= end
+        && (source.find ("vec4 worldPos = lwe_ModelRows(", start) >= end
+            || source.find ("= g_ViewProjectionMatrix;", start) >= end
+            || source.find ("gl_Position = lwe_ModelRows(", start) >= end)) return;
     replaceShader5Block (source, start, end - start, R"(
     precise float angle = timeOffset * 3.1416;
     precise float c = cos(angle);
