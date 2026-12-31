@@ -2550,6 +2550,29 @@ TEST_CASE ("perspective cutout skinning keeps GL coverage orientation", "[shader
     }
 }
 
+TEST_CASE ("Morph normals are normalized before skinning even at rest", "[shader][model-clip][model-morph]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap overrides;
+    for (const auto* name : { "generic3", "generic4", "chroma4", "foliage4", "fur4" }) {
+        CAPTURE (name);
+        for (const int morph : { 0, 1 }) {
+            const ComboMap combos { { "LWE_MORPH_NORMALS", morph }, { "MORPHING", 0 }, { "SKINNING", 1 }, { "BONECOUNT", 2 } };
+            Shader shader (assets, name, combos, overrides, textures, textures, constants);
+            const auto& vertex = shader.vertex ();
+            const auto start = vertex.find ("vec3 localNormal = ");
+            REQUIRE (start != std::string::npos);
+            const auto init = vertex.substr (start, vertex.find (';', start) - start);
+            CHECK ((init.find ("normalize(a_Normal)") != std::string::npos) == bool (morph));
+        }
+    }
+}
+
 TEST_CASE ("Perspective skinning transforms positions and normals with row dots", "[shader][model-clip]") {
     const std::string vertex = R"(
 uniform mat4x3 g_Bones[2];

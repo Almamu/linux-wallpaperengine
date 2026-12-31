@@ -91,7 +91,7 @@ inline glm::vec3 evaluatePuppetMorphOffset (
  */
 inline bool deformModelMorphVertices (
     const MdlMesh& mesh, const MdlSubmesh& body, const std::vector<float>& weights,
-    uint64_t mask, std::vector<float>& vertices
+    uint64_t mask, std::vector<float>& vertices, bool normalizeNormals = true
 ) {
     if (mask == 0 || body.morphTargets.empty () || (body.flags & 0x800) != 0
         || body.vertexTag != mesh.vertexTag || (mesh.vertexTag & 0x10001) != 1
@@ -128,8 +128,8 @@ inline bool deformModelMorphVertices (
         for (size_t axis = 0; axis < 3; ++axis) vertices[position + axis] += positionDelta[axis] * body.morphScale;
         if (normals) {
             const size_t offset = vertex * stride + mesh.normalOffset / sizeof (float);
-            const auto normal = glm::normalize (glm::vec3 (vertices[offset], vertices[offset + 1], vertices[offset + 2])
-                + normalDelta * 3.465f);
+            auto normal = glm::vec3 (vertices[offset], vertices[offset + 1], vertices[offset + 2]) + normalDelta * 3.465f;
+            if (normalizeNormals) normal = glm::normalize (normal);
             for (size_t axis = 0; axis < 3; ++axis) vertices[offset + axis] = normal[axis];
         }
     }

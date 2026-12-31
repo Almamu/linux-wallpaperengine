@@ -268,6 +268,11 @@ void ShaderUnit::preprocess () {
         const auto it = m_combos.find (name);
         return it != m_combos.end () && it->second != 0;
     };
+    if (m_type == GLSLContext::UnitType_Vertex && enabled ("LWE_MORPH_NORMALS")) {
+        constexpr std::string_view local = "vec3 localNormal = a_Normal;";
+        if (const auto at = m_preprocessed.find (local); at != std::string::npos)
+            m_preprocessed.replace (at, local.size (), "vec3 localNormal = normalize(a_Normal);");
+    }
     const bool imageRows = m_type == GLSLContext::UnitType_Vertex && m_file == "genericimage4"
         && (m_combos.contains ("LWE_ALIGNED_IMAGE")
             || (m_combos.contains ("SCENE_ORTHO") && !enabled ("SCENE_ORTHO") && !enabled ("LIGHTING")

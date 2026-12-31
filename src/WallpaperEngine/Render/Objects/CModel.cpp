@@ -613,8 +613,12 @@ void CModel::setupMaterialPasses (const std::vector<const Material*>& materials)
 		runtimeCombos.emplace ("LWE_REFLECTED_AMBIENT_Y", 1);
 	    }
             if (m_morphingEnabled && supportsModelMorphShader (cur->shader)) {
-                // Position/normal morphs are already applied to the shared color/shadow VBO.
+                // The VBO contains the morphed position and unnormalized normal.
+                // Stock normalizes before skinning even with zero active weights.
                 runtimeCombos.insert_or_assign ("MORPHING", 0);
+                const auto& body = m_model.mesh.submeshes[submeshIndex];
+                if (!body.morphTargets.empty () && (body.flags & 0xc00) == 0x400)
+                    runtimeCombos.emplace ("LWE_MORPH_NORMALS", 1);
             }
 	    if (this->m_skinningEnabled) {
 		runtimeCombos.insert_or_assign ("SKINNING", 1);
@@ -1280,7 +1284,7 @@ void CModel::updateMorphBuffers () {
             [] (const auto& pass) { return supportsModelMorphShader (pass->shader); })) continue;
         const bool wasMorphed = !buffers.morphVertices.empty ();
         const bool morphed = index < m_modelMorphs.size () && deformModelMorphVertices (
-            m_model.mesh, body, m_modelMorphs[index].weights, m_modelMorphs[index].mask, buffers.morphVertices
+            m_model.mesh, body, m_modelMorphs[index].weights, m_modelMorphs[index].mask, buffers.morphVertices, false
         );
         m_morphActive |= morphed;
         if (!morphed && !wasMorphed) continue;

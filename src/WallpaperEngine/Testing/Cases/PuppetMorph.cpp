@@ -270,6 +270,9 @@ TEST_CASE ("Model morph vertices decode position and normal streams before skinn
     CHECK (vertices[5] == Catch::Approx (normal.z));
     CHECK (std::equal (vertices.begin () + 6, vertices.end (), body.vertices.begin () + 6));
     CHECK (body.vertices[0] == 2);
+    REQUIRE (deformModelMorphVertices (mesh, body, { .75f }, 1, vertices, false));
+    CHECK (vertices[3] == Catch::Approx (.75f * 3.465f));
+    CHECK (vertices[5] == 1);
     CHECK_FALSE (deformModelMorphVertices (mesh, body, { .75f }, 0, vertices));
     body.flags = 0x800;
     CHECK_FALSE (deformModelMorphVertices (mesh, body, { .75f }, 1, vertices));
