@@ -528,6 +528,14 @@ bool rewriteArithmetic (std::string& source, std::string_view pattern, std::stri
     return false;
 }
 
+void preserveSchlickFresnel (std::string& source) {
+    rewriteArithmetic (source,
+R"(    return $base + ((vec3(1.0) - $base) * pow(max(1.0 - $theta, @floor), 5.0));)",
+R"(    float lweFalloff = max(1.0 - $theta, @floor);
+    float lweSquared = lweFalloff * lweFalloff;
+    return fma(vec3(1.0) - $base, vec3((lweSquared * lweSquared) * lweFalloff), $base);)", "vec3 FresnelSchlick(");
+}
+
 // Fold the octave frequency into the dependent UV scale, applying
 // aspect correction before frequency on the unscaled coordinates.
 bool preserveNoiseOctaves (std::string& vertex) {
@@ -2301,6 +2309,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (
 R"(    vec3 $n = vec3($xy, sqrt(clamp((1.0 - ($xy.x * $xy.x)) - ($xy.y * $xy.y), 0.0, 1.0)));)",
 R"(    vec3 $n = vec3($xy, sqrt(clamp(fma(-$xy.y, $xy.y, fma(-$xy.x, $xy.x, 1.0)), 0.0, 1.0)));)");
             preserveGgxArithmetic (driverFragment, false, true);
+            preserveSchlickFresnel (driverFragment);
             // The stock reflection rounds the Fresnel subtraction before multiplying.
             // The factor is nonnegative, so the upper bound keeps that rounding
             // without propagating precise into the normal and UV calculations.
@@ -2337,11 +2346,7 @@ R"(    $proj.xy = fma($proj.xy, vec2(0.5, -0.5), vec2(0.5));)", cascade);
             preserveGgxArithmetic (driverFragment,
                 meshLighting || vertex.find ("lwe_MulRows(") != std::string::npos, meshLighting || pigmentLighting);
             if (meshLighting) {
-                rewriteArithmetic (driverFragment,
-R"(    return $base + ((vec3(1.0) - $base) * pow(max(1.0 - $theta, @floor), 5.0));)",
-R"(    float lweFalloff = max(1.0 - $theta, @floor);
-    float lweSquared = lweFalloff * lweFalloff;
-    return fma(vec3(1.0) - $base, vec3((lweSquared * lweSquared) * lweFalloff), $base);)", "vec3 FresnelSchlick(");
+                preserveSchlickFresnel (driverFragment);
                 // Both complements round before the native diffuse product.
                 // Rim lighting can make metallic negative, so use its magnitude
                 // for a nonrestrictive upper bound. Marking the product precise
