@@ -2047,6 +2047,14 @@ void CImage::setup () {
 		|| this->m_image.model->material->passes.size () > 1);
 	ComboMap baseCombos;
 	if (prelighting) baseCombos.emplace ("PRELIGHTING", 1);
+	// Project bottom-aligned perspective layers around their local center.
+	// The shader and the geometry must use the same corner basis.
+	if (m_image.alignment == "bottom" && scene.camera.projection.isPerspective
+	    && cur->shader == "genericimage4" && basePasses.size () == 1 && m_image.effects.empty ()
+	    && !comboEnabled ("LIGHTING") && !comboEnabled ("REFLECTION") && !m_hasPuppetMesh
+	    && !model.fullscreen && !model.passthrough && !isCompositionLayer () && !m_texture->isAnimated ()
+	    && m_image.colorBlendMode->value->getInt () == 0)
+	    baseCombos.emplace ("LWE_ALIGNED_IMAGE", 1);
 	// Childless composition layers still publish the cropped background RGB
 	// for clipping consumers. With background copying disabled, the stock
 	// clear-alpha shader keeps that RGB while effects start with zero coverage.
@@ -2984,9 +2992,12 @@ void CImage::updateFinalPassVisibility (const bool force) {
         && ((m_texture->getFlags () & TextureFlags_NoInterpolation) || parallaxImage)
         && !m_texture->isAnimated ()
         && ((material.shader == "genericimage4" && material.combos.empty ()) || legacyParallax);
+    const bool alignedImage = m_image.alignment == "bottom" && route.samplesSourceTexture
+        && m_texcoordScene != GL_NONE && route.sceneTexcoord == m_texcoordScene
+        && pass->getShader () && pass->getShader ()->getCombos ().contains ("LWE_ALIGNED_IMAGE");
     // Unpadded point sprites use the full target UVs and the corresponding local corners.
     const bool unitQuad = m_texcoordTarget != GL_NONE && route.sceneTexcoord == m_texcoordTarget;
-    if ((!route.samplesSourceTexture || localImage || unitQuad || m_alignedPlanarProjection)
+    if ((!route.samplesSourceTexture || localImage || alignedImage || unitQuad || m_alignedPlanarProjection)
         && !m_hasPuppetMesh && !model.passthrough) {
 	// Vertex effects also deform local image coordinates before layer scale/rotation.
 	pass->setPosition (this->m_effectSpacePosition);
