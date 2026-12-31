@@ -691,6 +691,14 @@ void projectModelVertices (std::string& source, bool skinning) {
         }
     }
 
+    // Shared model shaders also use row dots for their world-space normal.
+    constexpr std::string_view normal = "mul(normal, g_NormalModelMatrix)";
+    const bool worldNormal = code.find (normal) != std::string::npos && code.find ("lwe_MulBasis") == std::string::npos;
+    if (worldNormal) {
+        for (auto at = code.find (normal); at != std::string::npos; at = code.find (normal, at + normal.size ()))
+            positions[at] = "lwe_MulBasis";
+    }
+
     // Normal maps use the same convention for the three tangent-space axes.
     const bool transformBasis = code.find ("mul(a_Normal, CAST3X3(g_ModelMatrix))") != std::string::npos
         && code.find ("lwe_MulBasis") == std::string::npos;
@@ -715,7 +723,7 @@ void projectModelVertices (std::string& source, bool skinning) {
         "    return vec3(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v));\n"
         "}\n");
 
-    if (!transformBasis && !skin) return;
+    if (!transformBasis && !skin && !worldNormal) return;
     source.insert (0,
         "vec3 lwe_MulBasis(vec3 v, mat3 m) {\n"
         "    mat3 rows = transpose(m);\n"

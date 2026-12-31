@@ -2573,6 +2573,24 @@ TEST_CASE ("Morph normals are normalized before skinning even at rest", "[shader
     }
 }
 
+TEST_CASE ("Perspective model helpers transform world normals with row dots", "[shader][model-clip]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap overrides;
+    for (const int ortho : { 0, 1 }) {
+        const ComboMap combos { { WallpaperEngine::Render::Shaders::AuthoredModelClip, 1 }, { "SCENE_ORTHO", ortho } };
+        Shader shader (assets, "chroma4", combos, overrides, textures, textures, constants);
+        const auto& vertex = shader.vertex ();
+        CHECK ((vertex.find ("lwe_MulBasis(vec3(normal), g_NormalModelMatrix)") != std::string::npos) == !ortho);
+        CHECK ((vertex.find ("mul(normal, g_NormalModelMatrix)") != std::string::npos) == bool (ortho));
+    }
+}
+
 TEST_CASE ("Perspective skinning transforms positions and normals with row dots", "[shader][model-clip]") {
     const std::string vertex = R"(
 uniform mat4x3 g_Bones[2];
