@@ -6,7 +6,7 @@
 #include "WallpaperEngine/Data/Model/PropertyAnimation.h"
 #include "WallpaperEngine/Data/Model/UserSetting.h"
 
-#include <algorithm>
+#include <cmath>
 
 using namespace WallpaperEngine::Data::Parsers;
 using namespace WallpaperEngine::Data::Builders;
@@ -36,7 +36,9 @@ PropertyAnimationUniquePtr parseAnimation (const json& data) {
     const auto options = it.optional ("options");
 
     animation->fps = options.has_value () ? options->optional ("fps", 1.0f) : 1.0f;
-    animation->length = options.has_value () ? options->optional ("length", 0.0f) : 0.0f;
+    // The native loader reads the length and key positions as integer frames.
+    // FPS, key values and interpolation between samples remain fractional.
+    animation->length = options.has_value () ? std::trunc (options->optional ("length", 0.0)) : 0.0f;
     animation->mode = options.has_value () ? options->optional<std::string> ("mode", "loop") : "loop";
     animation->relative = it.optional ("relative", false);
     if (options.has_value ()) {
@@ -69,14 +71,16 @@ PropertyAnimationUniquePtr parseAnimation (const json& data) {
         auto& keyframes = animation->channels [channel];
 
 	for (const auto& keyframeData : channelData) {
+	    const float frame = std::trunc (keyframeData.optional ("frame", 0.0));
+	    // Keep the first key when two positions truncate to the same frame.
+	    if (frame <= (keyframes.empty () ? -1.0f : keyframes.back ().frame)) continue;
 	    keyframes.push_back (PropertyKeyframe {
-		.frame = keyframeData.optional ("frame", 0.0f),
+		.frame = frame,
 		.value = keyframeData.optional ("value", 0.0f),
 		.incoming = parseAnimationHandle (keyframeData, "back"),
 		.outgoing = parseAnimationHandle (keyframeData, "front"),
 	    });
 	}
-	std::ranges::sort (keyframes, {}, &PropertyKeyframe::frame);
 	// The native loader closes wraploop curves before playback. Holding the
 	// last authored key until fmod wraps causes a pause followed by a hard cut.
 	if (wrapLoop && animation->length > 0.0f) {

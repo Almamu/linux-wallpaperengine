@@ -569,6 +569,29 @@ TEST_CASE ("Mirrored property animations keep reversing after the first sweep") 
     CHECK (setting->evaluateVec3 (2.5f) == setting->evaluateVec3 (42.5f));
 }
 
+TEST_CASE ("Property animation loading truncates frame indices before merging keys", "[property-animation]") {
+    const auto setting = UserSettingParser::parse (
+	JSON::parse (R"({
+        "value":0,"animation":{
+            "c0":[{"frame":0,"value":0},{"frame":1.75,"value":0.375},
+                  {"frame":1.99,"value":7},{"frame":0.9,"value":8},{"frame":4.5,"value":1.25}],
+            "options":{"fps":2.5,"length":4.5,"mode":"mirror"}
+        }
+    })"),
+	{}
+    );
+    const auto& curve = *setting->animation;
+    CHECK (curve.fps == 2.5f);
+    CHECK (curve.length == 4.0f);
+    const auto& keys = curve.channels.at (0);
+    REQUIRE (keys.size () == 3);
+    CHECK (keys[1].frame == 1.0f);
+    CHECK (keys[1].value == 0.375f);
+    CHECK (keys[2].frame == 4.0f);
+    CHECK (setting->evaluateFloat (1.6) == Catch::Approx (1.25f));
+    CHECK (setting->evaluateFloat (3.2) == Catch::Approx (0.0f));
+}
+
 TEST_CASE ("Property wrap closure trims excess keys and replaces an existing end key") {
     const auto setting = UserSettingParser::parse (
 	JSON::parse (R"({
