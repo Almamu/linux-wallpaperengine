@@ -266,6 +266,12 @@ void VolumetricLights::render (
         if (point) {
             volumeTransform[0][0] = volumeTransform[1][1] = volumeTransform[2][2] = radius;
             volumeTransform[3] = glm::vec4 (origin, 1.0f);
+        } else if (!cookie && camera.usesReverseDepth ()) {
+            // Keep the light's roll on the polygonal cone. Reversing depth
+            // already swaps the winding, so leave the circular mesh Y axis alone.
+            lightProjection = Objects::CLight::calculateSpotProjection (
+                light->resolveWorldMatrix (), data.outerCone->evaluateFloat (time), radius, false, true);
+            volumeTransform = glm::inverse (lightProjection);
         } else {
             lightProjection = nativeClip () * (cookie ? light->getCookieProjection ()
                 : Objects::CLight::calculateSpotShadowViewProjection (
@@ -293,11 +299,23 @@ void VolumetricLights::render (
         const auto delta = cameraPoint - origin;
         const float axial = glm::dot (delta, direction);
         const glm::vec4 clipPoint = lightProjection * glm::vec4 (cameraPoint, 1.0f);
+        const auto insideSpot = [&] {
+            if (axial <= 0 || axial > radius) return false;
+            const float distance = glm::length (delta - direction * axial);
+            if (!camera.usesReverseDepth ())
+                return distance <= axial * std::tan (glm::radians (data.outerCone->evaluateFloat (time)));
+
+            // The native cone uses the projected far radius. Its approximate
+            // light basis can move the fullscreen switch by one presentation.
+            const auto center = volumeTransform[3];
+            const auto edge = center + volumeTransform[1];
+            const float extent = glm::length (glm::vec3 (edge) / edge.w - glm::vec3 (center) / center.w);
+            return distance <= (axial / radius) * extent;
+        };
         const bool inside = point ? glm::dot (delta, delta) < radius * radius
             : cookie ? clipPoint.w > 0 && std::abs (clipPoint.x) <= clipPoint.w
             && std::abs (clipPoint.y) <= clipPoint.w && clipPoint.z >= 0 && clipPoint.z <= clipPoint.w
-            : axial >= 0 && axial <= radius
-            && glm::length (delta - direction * axial) <= axial * std::tan (glm::radians (data.outerCone->evaluateFloat (time)));
+            : insideSpot ();
         // Atlas slots follow authored light identity through removals.
         const auto slot = m_scene.getAuthoredLightSlot (light->getId ());
         const int feature = !point && slot ? lights.spotShadowFeatures[*slot] : -1;
