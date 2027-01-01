@@ -1,4 +1,5 @@
 #include "CRenderable.h"
+#include "CImage.h"
 
 #include "WallpaperEngine/Data/Model/DynamicValue.h"
 #include "WallpaperEngine/Data/Model/Material.h"
@@ -260,7 +261,9 @@ void CRenderable::advanceTextureAnimation (const float deltaTime) {
 
     const auto& frames = this->m_texture->getFrames ();
     if (!this->getObject ().as<Data::Model::Image> ()->visible->value->getBool () || !this->isVisibleThroughParents ()) {
-	return;
+	// Hidden layers can still supply animated composites to other materials.
+	const auto* image = dynamic_cast<const CImage*> (this);
+	if (!image || !image->hasRetainedComposite ()) return;
     }
 
     const double duration = std::max (0.0f, frames[playback.sceneFrame]->frametime);

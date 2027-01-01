@@ -2654,7 +2654,7 @@ void CImage::updateEffectVisibility () {
     const auto needsPresentation = [&] {
 	if (m_retainedEffectPresentation == nullptr) return false;
 	const auto& scene = getScene ();
-	if (scene.isRenderTargetRetained (m_mainFBO) || scene.isRenderTargetRetained (m_subFBO)) return true;
+	if (hasRetainedComposite ()) return true;
 	if (isCompositionLayer ()) {
 	    return !m_compositionFBO && !m_passVisibility.empty ()
 		&& (scene.isRenderingToComposition () || !effectEnabled (m_passes[m_passes.size () - 2]));
@@ -3134,11 +3134,15 @@ void CImage::prepareRenderEffects () {
     }
 }
 
+bool CImage::hasRetainedComposite () const {
+    const auto& scene = getScene ();
+    return scene.isRenderTargetRetained (m_mainFBO) || scene.isRenderTargetRetained (m_subFBO);
+}
+
 bool CImage::isVolumetricBarrier () const {
     // Native image gate 1401ea2d0 admits retained/LED sources even when hidden.
     return CObject::isVolumetricBarrier () || this->m_image.ledSource->value->getBool ()
-	|| this->getScene ().isRenderTargetRetained (this->m_mainFBO)
-	|| this->getScene ().isRenderTargetRetained (this->m_subFBO);
+	|| hasRetainedComposite ();
 }
 
 void CImage::render () {
@@ -3173,8 +3177,7 @@ void CImage::render () {
     if (reflection && !m_finalPassDrawsToScene) return;
     const auto& scene = this->getScene ();
     const bool retainedOutput = (!this->m_finalPassDrawsToScene || this->m_directColorBlendPass != nullptr)
-	&& (this->m_image.ledSource->value->getBool ()
-	    || scene.isRenderTargetRetained (this->m_mainFBO) || scene.isRenderTargetRetained (this->m_subFBO));
+	&& (this->m_image.ledSource->value->getBool () || hasRetainedComposite ());
     size_t renderPassCount = this->m_passes.size ();
     if (!this->m_finalPassDrawsToScene && !this->m_hasPuppetMesh && this->m_compositionFBO == nullptr
 	&& !retainedOutput) {

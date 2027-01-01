@@ -53,6 +53,7 @@ public:
     void setup () override;
     void render () override;
     [[nodiscard]] bool isVolumetricBarrier () const override;
+    [[nodiscard]] bool hasRetainedComposite () const;
     void prepareRenderEffects ();
     void preparePuppetPose ();
     [[nodiscard]] bool preparesSockets () const;
