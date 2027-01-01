@@ -38,6 +38,13 @@ bool PropertyAnimation::isPlaying (const double time) const {
 	|| (rate < 0.0f ? elapsedFrame (time) > 0.0f : elapsedFrame (time) < length));
 }
 
+void PropertyAnimation::resetSingleEventClock () {
+    curveCursor.singleFromStart = false;
+    if (mode != "single" || events.empty ()) return;
+    curveCursor = { .time = anchorTime,
+        .singleFromStart = anchorFrame == 0.0 && rate == 1.0f && fps > 0.0f && length > 0.0f };
+}
+
 void PropertyAnimation::play (const double time) {
     if (timelineParent != nullptr) { timelineParent->play (time); return; }
     if (isPlaying (time)) return;
@@ -51,6 +58,7 @@ void PropertyAnimation::play (const double time) {
     }
     anchorTime = time;
     playing = true;
+    resetSingleEventClock ();
 }
 
 void PropertyAnimation::pause (const double time) {
@@ -72,6 +80,7 @@ void PropertyAnimation::setFrame (const float frame, const double time) {
     anchorFrame = frame;
     anchorTime = time;
     previousEventFrame = frame - (rate < 0.0f ? -0.0001f : 0.0001f);
+    resetSingleEventClock ();
 }
 
 void PropertyAnimation::setRate (const float value, const double time) {
@@ -80,13 +89,21 @@ void PropertyAnimation::setRate (const float value, const double time) {
     anchorFrame = elapsedFrame (time);
     anchorTime = time;
     rate = value;
+    resetSingleEventClock ();
 }
 
 std::vector<PropertyAnimation::Event> PropertyAnimation::takeEvents (const double time) {
     std::vector<Event> result;
     const auto& clock = playbackClock ();
     if (!clock.playing) return result;
-    const double current = elapsedFrame (time);
+    double current = elapsedFrame (time);
+    if (clock.curveCursor.singleFromStart && clock.curveCursor.time == time && current < clock.length) {
+        // Interior markers trigger after leaving their frame. A half-open
+        // upper bound keeps an exact landing pending across pause/resume.
+        // Leave frame zero and the endpoint on the original inclusive clock.
+        const float frame = std::min (clock.curveCursor.seconds * clock.fps, clock.length);
+        current = std::nextafter (static_cast<double> (frame), 0.0);
+    }
     const double previous = previousEventFrame;
     previousEventFrame = current;
     if (!std::isfinite (current) || !std::isfinite (previous) || current == previous) return result;
@@ -137,7 +154,7 @@ void PropertyAnimation::advanceCurveClock (const double time) {
 	return;
     }
     // Linked properties and multiple names may share this clock in one tick.
-    if (!usesCurveCursor () || time <= curveCursor.time) return;
+    if (!playing || time <= curveCursor.time || (!curveCursor.singleFromStart && !usesCurveCursor ())) return;
 
     // Native advances a float seconds cursor, reflecting a mirror at
     // either end. Folding the absolute frame instead changes blend rounding.

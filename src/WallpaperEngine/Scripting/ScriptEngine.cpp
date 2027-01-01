@@ -20,6 +20,7 @@
 #include "WallpaperEngine/Data/Utils/ScopeGuard.h"
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Render/CObject.h"
+#include "WallpaperEngine/Render/Objects/CParticle.h"
 #include "WallpaperEngine/Render/Objects/CImage.h"
 #include "WallpaperEngine/Render/Objects/CModel.h"
 #include "WallpaperEngine/Render/Objects/CSound.h"
@@ -1303,7 +1304,7 @@ void ScriptEngine::tick () {
 	if (auto* scriptable = dynamic_cast<ScriptableObject*> (object)) animatedObjects.insert (scriptable);
     }
     for (auto* object : animatedObjects) object->prepareAnimationEvents ();
-    for (auto* object : animatedObjects) {
+    const auto advanceLayer = [&] (ScriptableObject* object) {
 	for (const auto& [name, animation] : object->getAnimations ()) {
 	    animation->advanceCurveClock (m_scene.getElapsedTime ());
 	    for (const auto& event : animation->takeEvents (m_scene.getElapsedTime ())) {
@@ -1317,7 +1318,22 @@ void ScriptEngine::tick () {
 		dispatchAnimationEvent (*object, event, animation->name.empty () ? name : animation->name, scope);
 	    }
 	}
+    };
+
+    // Draw order may change as the camera moves. A marker on a parent can
+    // start an emitter later in the layer list during this same tick, while
+    // the emitter's own markers affect its next simulation step.
+    const auto& scene = m_scene.getScene ();
+    if (scene.camera.projection.isPerspective && scene.transparentSorting && !scene.customSortOrder) {
+	const auto layers = m_scene.getObjectsByCursorOrder ();
+	for (auto* layer : layers) {
+	    auto* object = dynamic_cast<ScriptableObject*> (layer);
+	    if (!animatedObjects.erase (object)) continue;
+	    if (auto* particle = dynamic_cast<Render::Objects::CParticle*> (layer)) particle->prepareLayerStep ();
+	    advanceLayer (object);
+	}
     }
+    for (auto* object : animatedObjects) advanceLayer (object);
 
     // Run all update methods through the same property path as the first update.
     for (const auto& entry : this->m_scriptModuleOrder) {

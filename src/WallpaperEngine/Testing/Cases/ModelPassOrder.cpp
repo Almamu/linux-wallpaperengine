@@ -50,6 +50,29 @@ TEST_CASE ("Model loops fold scaled float seconds once per tick", "[model-animat
     CHECK (clock.frameAt (42.0) == clock.length);
 }
 
+TEST_CASE ("Restarted model loops keep tick rounding at key boundaries", "[model-animation-blend]") {
+    CModel::AnimationLayer layer {};
+    auto& clock = layer.timeline;
+    clock.fps = 24.0f;
+    clock.length = 60.0f;
+    clock.mode = "loop";
+    REQUIRE (layer.sampleLoopSeconds (1.0).has_value ());
+    clock.pause (1.0);
+    double time = 3.0;
+    clock.setFrame (0.0f, time);
+    clock.play (time);
+    REQUIRE (layer.sampleLoopSeconds (time) == 0.0f);
+    for (int i = 0; i < 60; ++i) {
+        time += i % 30 == 0 || i % 30 > 20 ? 0.034f : 0.033f;
+        clock.advanceCurveClock (time);
+        REQUIRE (layer.sampleLoopSeconds (time).has_value ());
+    }
+    // Two seconds in total, one float step below 2 after the individual ticks.
+    CHECK (std::bit_cast<uint32_t> (*layer.sampleLoopSeconds (time)) == 0x3fffffffu);
+    clock.setFrame (0.0f, time);
+    CHECK (layer.sampleLoopSeconds (time) == 0.0f);
+}
+
 TEST_CASE ("Model one-shot markers follow the per-tick seconds cursor", "[model-animation-blend]") {
     CModel::AnimationLayer layer { .single = true };
     auto& clock = layer.timeline;

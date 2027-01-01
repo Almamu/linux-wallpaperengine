@@ -12,6 +12,7 @@
 #include "WallpaperEngine/Data/Model/DynamicValue.h"
 #include "WallpaperEngine/FileSystem/Container.h"
 #include "WallpaperEngine/Logging/Log.h"
+#include "WallpaperEngine/Maths.h"
 #include "WallpaperEngine/Render/Camera.h"
 
 using namespace WallpaperEngine::Render::Objects;
@@ -72,8 +73,8 @@ void CSound::load () {
 	const double time = this->getScene ().getElapsedTime ();
 	const float minimum = this->m_sound.minTime->evaluateFloat (time);
 	const float maximum = this->m_sound.maxTime->evaluateFloat (time);
-	const float fraction = std::uniform_real_distribution<float> (0.0f, 1.0f) (this->m_random);
-	delay = minimum + fraction * (maximum - minimum);
+	// File choice is independent. Delay shares the scene stream with particle births.
+	delay = Maths::randomFloat (this->getScene ().getParticleRandom (), minimum, maximum);
 	if (!std::isfinite (delay)) {
 	    delay = 0.0;
 	}

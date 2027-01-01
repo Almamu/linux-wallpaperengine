@@ -30,6 +30,12 @@ public:
     void setup () override;
     /** Refresh pose and transforms once, after the scene scripts and camera update. */
     void prepareRender ();
+    /** Sample an animated socket for a birth before render preparation, without stepping physics. */
+    void prepareAttachmentPose () const {
+        updateAnimationPose ();
+        // Scripts may still change blend weights or layer visibility before the draw.
+        m_poseTime = std::numeric_limits<double>::quiet_NaN ();
+    }
     void render () override;
     /** Submit one material class when a perspective scene sorts model passes. */
     void render (RenderSortClass renderClass);

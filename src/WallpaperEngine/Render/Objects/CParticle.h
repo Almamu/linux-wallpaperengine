@@ -333,6 +333,7 @@ public:
     void setup () override;
     void render () override;
     void prepareWorldBirths ();
+    void prepareLayerStep ();
     void prepareAutomaticStep ();
     void renderReflection (const glm::mat4& view, const glm::vec3& eye);
     void rebaseRenderTime (double offset) override;
@@ -457,6 +458,7 @@ protected:
 
 private:
     bool updateForRender ();
+    bool readyForDraw ();
     const Particle& m_particle;
     CParticle* m_particleParent = nullptr;
     std::array<bool, PARTICLE_CONTROL_POINT_COUNT> m_controlPointOverridesChanged {};

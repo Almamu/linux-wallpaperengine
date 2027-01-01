@@ -358,6 +358,55 @@ TEST_CASE ("Named property animations start paused and emit markers once", "[pro
     CHECK (animation.frameAt (16.0f) == 0.0f);
 }
 
+TEST_CASE ("Played one-shots cross interior markers after an exact landing", "[property-animation]") {
+    PropertyAnimation clock { .fps = 30.0f, .length = 90.0f, .mode = "single", .relative = false,
+        .events = {{0.0f, "on"}, {30.0f, "off"}, {90.0f, "end"}}, .playing = false };
+    double time = 1.5281;
+    const auto advance = [&] (float step) {
+        time += step;
+        clock.advanceCurveClock (time);
+        return clock.takeEvents (time);
+    };
+    clock.play (time);
+    // Deep Sea Dive 1674, presentations 47 through 76. Float seconds land
+    // exactly on frame 30 while summing the same deltas in double runs ahead.
+    for (int i = 0; i < 30; ++i) {
+        const auto events = advance (i >= 4 && i < 14 ? .034f : .033f);
+        REQUIRE (events.size () == (i == 0 ? 1 : 0));
+        if (i == 0) CHECK (events.front ().name == "on");
+    }
+    SECTION ("A pause at the marker preserves the pending event") {
+        clock.pause (time);
+        REQUIRE (advance (1.0f).empty ());
+        clock.play (time);
+        const auto off = advance (.033f);
+        REQUIRE (off.size () == 1);
+        CHECK (off.front ().name == "off");
+        CHECK (advance (.033f).empty ());
+    }
+    SECTION ("A replacement looping clip keeps inclusive crossings") {
+        clock.mode = "loop";
+        clock.setFrame (0.0f, time);
+        const auto loop = advance (1.0f);
+        REQUIRE (loop.size () == 2);
+        CHECK (loop.back ().name == "off");
+    }
+    SECTION ("Normal playback, replay and seek") {
+        CHECK (clock.curveCursor.seconds == 1.0f);
+        const auto off = advance (.033f);
+        REQUIRE (off.size () == 1);
+        CHECK (off.front ().name == "off");
+        CHECK (advance (0.0f).empty ());
+        const auto end = advance (2.0f);
+        REQUIRE (end.size () == 1);
+        CHECK (end.front ().name == "end");
+        clock.play (time);
+        REQUIRE (advance (.033f).size () == 1);
+        clock.setFrame (27.0f, time);
+        REQUIRE (advance (.1f).size () == 1);
+    }
+}
+
 TEST_CASE ("Property animation pause preserves mirror direction and rate continuity", "[property-animation]") {
     PropertyAnimation animation { .fps = 10.0f, .length = 10.0f, .mode = "mirror", .relative = false };
     CHECK (animation.frameAt (1.5f) == Catch::Approx (5.0f));

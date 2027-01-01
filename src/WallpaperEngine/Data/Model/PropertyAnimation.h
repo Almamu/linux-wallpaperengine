@@ -57,12 +57,13 @@ struct PropertyAnimation {
 	return timelineParent != nullptr ? timelineParent->playbackClock () : *this;
     }
 
-    // Only the live curve sampler accumulates seconds. Scripts and marker
-    // crossings retain their unfolded timeline, including seeks and rate changes.
+    // The live curve sampler and one-shot markers started from zero accumulate
+    // seconds. Explicit seeks and rate changes retain the unfolded timeline.
     struct {
 	double time = 0.0;
 	float seconds = 0.0f;
 	bool reverse = false;
+	bool singleFromStart = false;
     } curveCursor {};
     void advanceCurveClock (double time);
 
@@ -97,6 +98,7 @@ struct PropertyAnimation {
     [[nodiscard]] glm::vec3 evaluateVec3 (const glm::vec3& base, double time) const;
 
 private:
+    void resetSingleEventClock ();
     [[nodiscard]] bool usesCurveCursor () const;
     [[nodiscard]] float evaluateFrame (int channel, float frame, float fallback) const;
 };

@@ -1089,15 +1089,18 @@ void CModel::AnimationLayer::advanceSingleClock (const double time) {
 }
 
 std::optional<float> CModel::AnimationLayer::sampleLoopSeconds (const double time) {
-    // Script-controlled playheads retain their explicit frame, including the closing key.
+    // Nonzero script seeks retain their explicit frame, including the closing key.
     if (timeline.mode != "loop" || !timeline.playing || timeline.timelineParent != nullptr
-        || timeline.anchorTime != 0.0 || timeline.anchorFrame != 0.0 || timeline.rate <= 0.0f
+        || time < timeline.anchorTime || timeline.anchorFrame != 0.0 || timeline.rate <= 0.0f
         || timeline.fps <= 0.0f || timeline.length <= 0.0f || time < 0.0) return std::nullopt;
 
     // Native rounds and folds seconds on each tick. ScriptEngine may already have
     // advanced this cursor for an ordinary rate-one timeline.
     auto& cursor = timeline.curveCursor;
-    if (time < cursor.time) cursor = {};
+    // A script can restart the loop from zero after another clip finishes.
+    // Keep the per-tick float rounding from the restart, just as at scene load.
+    if (time < cursor.time || cursor.time < timeline.anchorTime || time == timeline.anchorTime)
+        cursor = { .time = timeline.anchorTime };
     if (time > cursor.time) {
         const float duration = timeline.length / timeline.fps;
         const float step = static_cast<float> (time - cursor.time) * timeline.rate;

@@ -860,7 +860,7 @@ void CParticle::renderReflection (const glm::mat4& view, const glm::vec3& eye) {
 	})) return;
 
     prepareAutomaticStep ();
-    if (!m_preparedVisible) return;
+    if (!readyForDraw ()) return;
     if (m_particleCount != 0) {
         const ReflectionView reflection { view, eye };
         glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
@@ -874,11 +874,17 @@ void CParticle::renderReflection (const glm::mat4& view, const glm::vec3& eye) {
     }
 }
 
+// Scripts can hide the layer or request a burst after its automatic step.
+// Reflections and the main pass must see the same state.
+bool CParticle::readyForDraw () {
+    if (!m_preparedVisible || !m_particle.visible->value->getBool () || !isVisibleThroughParents ()) return false;
+    if (m_pendingEmission > 0) update (0.0f);
+    return true;
+}
+
 void CParticle::render () {
-    // Playback commands and the planar pass can prepare the simulation early.
     if (m_preparedFrame == getScene ().getSceneFrame ()) {
-	if (!m_preparedVisible) return;
-	if (m_pendingEmission > 0) update (0.0f);
+        if (!readyForDraw ()) return;
     } else if (!updateForRender ()) return;
 
     // Render particles
@@ -910,6 +916,21 @@ void CParticle::render () {
 	    }
 	}
     }
+}
+
+void CParticle::prepareLayerStep () {
+    // These systems depend on child traversal, current collision bones or a rendered image.
+    if (m_hasModelCollisionOperator || !m_particle.children.empty () || !m_particle.visible->value->getBool ()
+        || !isVisibleThroughParents () || std::ranges::any_of (m_particle.emitters, [] (const auto& emitter) {
+            return emitter.name == "layerimage";
+        })) return;
+
+    // World-space births keep the socket position and orientation at emission.
+    if ((m_particle.flags & 1) && m_particle.parent && m_particle.attachment && (m_emitting || m_pendingEmission)) {
+        const auto* parent = dynamic_cast<const CModel*> (getScene ().getObject (*m_particle.parent));
+        if (parent) parent->prepareAttachmentPose ();
+    }
+    prepareAutomaticStep ();
 }
 
 // Native automatic births precede update() playback commands. Advance once
