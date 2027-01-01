@@ -58,6 +58,7 @@ public:
 	[[nodiscard]] bool hasBlendCurve () const;
 	[[nodiscard]] float evaluateBlend (double time) const;
 	void setBlend (float value, double time);
+	void advanceSingleClock (double time);
 	[[nodiscard]] std::optional<float> sampleLoopSeconds (double time);
     };
     struct SingleAnimationConfig {

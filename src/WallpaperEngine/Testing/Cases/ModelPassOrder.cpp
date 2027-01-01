@@ -50,6 +50,45 @@ TEST_CASE ("Model loops fold scaled float seconds once per tick", "[model-animat
     CHECK (clock.frameAt (42.0) == clock.length);
 }
 
+TEST_CASE ("Model one-shot markers follow the per-tick seconds cursor", "[model-animation-blend]") {
+    CModel::AnimationLayer layer { .single = true };
+    auto& clock = layer.timeline;
+    clock.fps = 24.0f;
+    clock.length = 85.0f;
+    clock.mode = "single";
+    clock.events.push_back ({ 84.0f, "reset" });
+    double time = 4.83;
+    clock.setFrame (0.0f, time);
+    auto advance = [&] (float delta) {
+        time += delta;
+        layer.advanceSingleClock (time);
+        clock.advanceCurveClock (time);
+        return clock.takeEvents (time);
+    };
+
+    // The native 30 fps trace reaches frame 84 on tick 106, one tick
+    // after summing the same millisecond deltas in double precision.
+    for (int tick = 0; tick < 105; ++tick) {
+        const float delta = (tick + 25) % 30 < 20 ? 0.033f : 0.034f;
+        REQUIRE (advance (delta).empty ());
+    }
+    CHECK (clock.frameAt (time) < 84.0f);
+    const auto events = advance (0.033f);
+    REQUIRE (events.size () == 1);
+    CHECK (events.front ().name == "reset");
+    CHECK (advance (0.0f).empty ());
+
+    clock.setFrame (24.0f, time);
+    REQUIRE (advance (0.25f).empty ());
+    CHECK (clock.frameAt (time) == 30.0f);
+    clock.setFrame (81.0f, time);
+    clock.pause (time);
+    REQUIRE (advance (1.0f).empty ());
+    clock.play (time);
+    REQUIRE (advance (0.125f).size () == 1);
+    CHECK (clock.frameAt (time) == 84.0f);
+}
+
 TEST_CASE ("Model pose weights sample the authored blend timeline", "[model-animation-blend]") {
     using namespace WallpaperEngine::Data;
     using Parsers::UserSettingParser;

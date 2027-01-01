@@ -1071,6 +1071,23 @@ void CModel::AnimationLayer::setBlend (const float value, const double time) {
     else settings->blend->value->update (weight, DynamicValue::UpdateSource::User);
 }
 
+void CModel::AnimationLayer::advanceSingleClock (const double time) {
+    if (!single || !timeline.playing || timeline.rate != 1.0f || timeline.fps <= 0.0f
+        || time <= timeline.anchorTime) return;
+
+    // A transient model clip accumulates float seconds from the tick that
+    // started it. Keep its pose and event crossings on that same playhead.
+    auto& cursor = timeline.curveCursor;
+    if (cursor.time != timeline.anchorTime || cursor.seconds * timeline.fps != timeline.anchorFrame) {
+        // A controller may have sought or resumed the clip between ticks.
+        cursor.seconds = static_cast<float> (timeline.anchorFrame / timeline.fps);
+    }
+    cursor.seconds += static_cast<float> (time - timeline.anchorTime);
+    cursor.time = time;
+    timeline.anchorTime = time;
+    timeline.anchorFrame = cursor.seconds * timeline.fps;
+}
+
 std::optional<float> CModel::AnimationLayer::sampleLoopSeconds (const double time) {
     // Script-controlled playheads retain their explicit frame, including the closing key.
     if (timeline.mode != "loop" || !timeline.playing || timeline.timelineParent != nullptr
@@ -1121,6 +1138,7 @@ void CModel::syncAnimationLayers () const {
 void CModel::prepareAnimationEvents () {
     syncAnimationLayers ();
     const double time = getScene ().getElapsedTime ();
+    for (const auto& layer : m_animationLayers) layer->advanceSingleClock (time);
     // Keep a completed clip until its last event interval has been dispatched.
     // Retire only here, never from a callback while ScriptEngine iterates events.
     std::erase_if (m_animationLayers, [&] (const auto& layer) {
