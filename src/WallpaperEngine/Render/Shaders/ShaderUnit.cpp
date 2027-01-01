@@ -288,6 +288,7 @@ void ShaderUnit::preprocess () {
                 && m_combos.contains ("SCENE_ORTHO") && m_combos.at ("SCENE_ORTHO") == 0)
             || ((m_file == "effects/waterflow" || m_file == "effects/opacity")
                 && shaderSourceHash (m_content) == 0x24caa8c0d0f6ab03ULL)
+            || (m_file == "effects/blur_combine" && shaderSourceHash (m_content) == 0x23857e6d66773520ULL)
             || (m_file == "effects/waterripple" && shaderSourceHash (m_content) == 0xef5fcf0575faf9bcULL));
     const auto enabled = [this] (const char* name) {
         if (const auto it = m_overrideCombos.find (name); it != m_overrideCombos.end ()) return it->second != 0;
