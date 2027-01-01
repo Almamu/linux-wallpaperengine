@@ -1637,8 +1637,11 @@ float CScene::calculateCameraFadeAlpha (const float elapsedTime, const float dur
     if (remaining < CAMERA_FADE_DURATION) {
 	return glm::clamp (1.0f - remaining / CAMERA_FADE_DURATION, 0.0f, 1.0f);
     }
-    if (elapsedTime < CAMERA_FADE_DURATION) {
-	return glm::clamp (1.0f - elapsedTime / CAMERA_FADE_DURATION, 0.0f, 1.0f);
+    // The native camera uses the rounded countdown for both fades. Using
+    // elapsedTime directly here can change the final 8-bit blend by one step.
+    if (remaining > duration - CAMERA_FADE_DURATION) {
+	const float openingElapsed = duration - remaining;
+	return glm::clamp (1.0f - openingElapsed / CAMERA_FADE_DURATION, 0.0f, 1.0f);
     }
     return 0.0f;
 }

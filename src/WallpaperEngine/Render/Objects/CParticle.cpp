@@ -5185,16 +5185,18 @@ void CParticle::renderSprites (const ReflectionView* reflection) {
 	glBlitFramebuffer (0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
 
-    const bool clipCanvasTrails = !reflection && !is3D && !m_particleParent
+    const bool clipCanvasTrails = !is3D && !m_particleParent
         && (m_particle.flags & 1) != 0 && (m_particle.flags & 4) == 0;
     for (const auto& draw : m_draws) {
-        const bool screenSprite = is3D && !draw.trail && (m_particle.flags & 4) == 0
-            && draw.pass->getPass ().shader == "genericparticle"
+        const bool perspectiveParticle = is3D && (m_particle.flags & 4) == 0
+            && draw.pass->getPass ().shader == "genericparticle";
+        const bool screenSprite = perspectiveParticle && !draw.trail
             && (m_particle.renderers.empty () || (m_particle.renderers[draw.rendererIndex].name == "sprite"
                 && m_particle.renderers[draw.rendererIndex].orientation == "screen"));
-        // Screen sprites crossing the camera plane clip after expansion.
+        // Clip expanded screen sprites and sprite trails against the near plane.
         // The mirrored pass keeps the reflection target's depth convention.
-        if ((clipCanvasTrails && draw.trail) || (!reflection && screenSprite)) glDisable (GL_DEPTH_CLAMP);
+        const bool clipTrail = draw.trail && (clipCanvasTrails || perspectiveParticle);
+        if (!reflection && (clipTrail || screenSprite)) glDisable (GL_DEPTH_CLAMP);
         else glEnable (GL_DEPTH_CLAMP);
         updateMatrices (reflection, draw.rendererIndex, localFollower && !m_followsWorldParticle ? &anchor : nullptr);
         if (localFollower && m_followsWorldParticle) {

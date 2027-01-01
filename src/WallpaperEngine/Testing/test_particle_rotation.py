@@ -105,6 +105,20 @@ def check_screen_sprite_depth_and_reflection(engine, root):
     )
     print("PASS perspective screen sprite near-plane clipping", flush=True)
 
+    trail = root / "sprite-trail-depth"
+    prepare(trail)
+    marker_path = trail / "particles/marker.json"
+    particle = json.loads(marker_path.read_text())
+    particle["renderer"] = [{"name": "spritetrail", "length": 1, "maxlength": 1}]
+    particle["initializer"].append({"name": "velocityrandom", "min": "0 1 0", "max": "0 1 0"})
+    write_json(marker_path, particle)
+    picture, _ = capture(engine, trail, scene, ("--msaa", "off"))
+    assert picture.crop((0, 0, middle, picture.height)).getbbox(), "visible sprite trail was lost"
+    assert picture.crop((middle, 0, picture.width, picture.height)).getbbox() is None, (
+        "sprite trail between the eye and nearZ was not clipped"
+    )
+    print("PASS perspective sprite trail near-plane clipping", flush=True)
+
     reflected = root / "screen-sprite-reflection"
     rotation = 0.6
     scene = prepare(reflected, rotation=rotation, cull=True, camera_eye="0 2 12")

@@ -455,6 +455,9 @@ TEST_CASE ("Wallpaper Engine fog authoring values map to shader parameters") {
 TEST_CASE ("Wallpaper Engine camera path startup fade envelope") {
     CHECK (CScene::calculateCameraFadeAlpha (0.0f, 10.0f) == 1.0f);
     CHECK (CScene::calculateCameraFadeAlpha (0.25f, 10.0f) == Catch::Approx (0.5f));
+    // At 99 ms the native 33-second shot crosses an 8-bit blend boundary.
+    CHECK (CScene::calculateCameraFadeAlpha (0.099f, 33.0f) == 0.802001953125f);
+    CHECK (CScene::calculateCameraFadeAlpha (0.25f, 0.625f) == 0.25f);
     CHECK (CScene::calculateCameraFadeAlpha (0.5f, 10.0f) == 0.0f);
     CHECK (CScene::calculateCameraFadeAlpha (9.5f, 10.0f) == 0.0f);
     CHECK (CScene::calculateCameraFadeAlpha (9.75f, 10.0f) == Catch::Approx (0.5f));
