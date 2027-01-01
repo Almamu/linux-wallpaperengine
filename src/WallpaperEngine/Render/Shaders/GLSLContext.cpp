@@ -2673,9 +2673,10 @@ R"(    precise vec4 lwePoint = g_ModelViewProjectionMatrix[0] * a_Position.x;
         // D3D shares the opacity gradient across each 2x2 quad. Fine derivatives
         // can flip individual samples of the cutout, including in reflections.
         if (driverFragment.find ("lwe_SingleSampleCoverageHeight") != std::string::npos) {
-            constexpr std::string_view width = "fwidth(out_FragColor.w)";
-            if (const auto at = driverFragment.find (width); at != std::string::npos) {
-                driverFragment.replace (at, width.size (), "lweCoverageWidth(out_FragColor.w)");
+            const auto direct = driverFragment.find ("fwidth(out_FragColor.w)");
+            const auto width = direct == std::string::npos ? driverFragment.find ("fwidth(alpha)") : direct;
+            if (width != std::string::npos) {
+                driverFragment.replace (width, std::string_view ("fwidth").size (), "lweCoverageWidth");
                 driverFragment.insert (driverFragment.find ('\n') + 1,
                     "#ifdef GL_ARB_derivative_control\n#extension GL_ARB_derivative_control : enable\n"
                     "#define lweCoverageWidth fwidthCoarse\n#else\n#define lweCoverageWidth fwidth\n#endif\n");

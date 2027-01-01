@@ -170,6 +170,29 @@ void foldHslBlend (std::string& source) {
         "albedo.rgb = (HSLToRGB(hsl) - albedo.rgb) * (u_channelMultiplier * mask * u_alpha);\n"
         "#else\n" + std::string (inner) + "\n#endif\n");
 }
+
+// OpenGL skips alpha-to-coverage on single-sample targets. Emulate the
+// first covered alpha in each cell of the D3D11/DXVK 2x2 mask. Adjacent
+// float probes on an RTX 3080 give different cutoffs for UNORM8 and float targets.
+void applyModelCoverage (std::string& source, const std::string& alpha, size_t start = 0) {
+    const std::string discard = "if (" + alpha + " < 0.5) discard;";
+    if (const auto pos = source.find (discard, start); pos != std::string::npos && (!start || pos < source.find ('}', start))) {
+	source.replace (pos, discard.size (),
+	    "if (lwe_SingleSampleCoverageHeight != 0) {\n"
+	    "    ivec2 coveragePixel = ivec2(gl_FragCoord.xy);\n"
+	    "    if (lwe_SingleSampleCoverageHeight > 0) {\n"
+	    "        coveragePixel.y = lwe_SingleSampleCoverageHeight - 1 - coveragePixel.y;\n"
+	    "    }\n"
+	    "    vec4 coverageThresholds = lwe_CoverageUnorm8 != 0\n"
+	    "        ? vec4(0.12353515625, 0.625732421875, 0.876708984375, 0.37451171875)\n"
+	    "        : vec4(0.125, 0.625, 0.875, 0.375);\n"
+	    "    int coveragePhase = 2 * (coveragePixel.y & 1) + (coveragePixel.x & 1);\n"
+	    "    if (" + alpha + " < coverageThresholds[coveragePhase]) discard;\n"
+	    "}");
+	source.insert (0,
+	    "#if ALPHATOCOVERAGE\nuniform int lwe_SingleSampleCoverageHeight;\nuniform int lwe_CoverageUnorm8;\n#endif\n");
+    }
+}
 } // namespace
 
 ShaderUnit::ShaderUnit (
@@ -203,9 +226,6 @@ void ShaderUnit::preprocess () {
         }
     }
 
-    // OpenGL skips alpha-to-coverage on single-sample targets. Emulate the
-    // first covered alpha in each cell of the D3D11/DXVK 2x2 mask. Adjacent
-    // float probes on an RTX 3080 give different cutoffs for UNORM8 and float targets.
     if (this->m_type == GLSLContext::UnitType_Fragment
 	&& (this->m_file == "generic4" || this->m_file == "generic4.frag")
 	&& shaderSourceHash (this->m_content) == 0xf8cc40571b3dae05ULL) {
@@ -227,23 +247,7 @@ void ShaderUnit::preprocess () {
 		    "normal = normalize(mul(normal, reflectionProjection));");
 	    }
 	}
-	constexpr std::string_view discard = "if (gl_FragColor.a < 0.5) discard;";
-	if (const auto pos = this->m_preprocessed.find (discard); pos != std::string::npos) {
-	    this->m_preprocessed.replace (pos, discard.size (),
-		"if (lwe_SingleSampleCoverageHeight != 0) {\n"
-		"    ivec2 coveragePixel = ivec2(gl_FragCoord.xy);\n"
-		"    if (lwe_SingleSampleCoverageHeight > 0) {\n"
-		"        coveragePixel.y = lwe_SingleSampleCoverageHeight - 1 - coveragePixel.y;\n"
-		"    }\n"
-		"    vec4 coverageThresholds = lwe_CoverageUnorm8 != 0\n"
-		"        ? vec4(0.12353515625, 0.625732421875, 0.876708984375, 0.37451171875)\n"
-		"        : vec4(0.125, 0.625, 0.875, 0.375);\n"
-		"    int coveragePhase = 2 * (coveragePixel.y & 1) + (coveragePixel.x & 1);\n"
-		"    if (gl_FragColor.a < coverageThresholds[coveragePhase]) discard;\n"
-		"}");
-	    this->m_preprocessed.insert (0,
-		"#if ALPHATOCOVERAGE\nuniform int lwe_SingleSampleCoverageHeight;\nuniform int lwe_CoverageUnorm8;\n#endif\n");
-	}
+	applyModelCoverage (m_preprocessed, "gl_FragColor.a");
     }
 
     // CPU puppet skinning supplies native mask alpha separately from color alpha:
@@ -1437,6 +1441,16 @@ void ShaderUnit::preprocessIncludes () {
 	// file contents ready, replace things
 	this->m_includes.replace (start, include->end - start, content);
 
+    }
+
+    // The shared model header applies the same coverage test to its inout parameter.
+    if (m_type == GLSLContext::UnitType_Fragment) {
+	constexpr std::string_view remap = "void ApplyAlphaToCoverage(inout float alpha)";
+	if (const auto pos = m_includes.find (remap); pos != std::string::npos
+	    && m_includes.find ("alpha = saturate((alpha - 0.5) / max(fwidth(alpha), 0.0001) + 0.5);", pos)
+		< m_includes.find ('}', pos)) {
+	    applyModelCoverage (m_includes, "alpha", pos);
+	}
     }
 
     // Also expose macros at the authored include location. Keep the original definitions

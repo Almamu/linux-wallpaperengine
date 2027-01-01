@@ -1096,6 +1096,31 @@ TEST_CASE ("stock orthographic models use the projected position for the view ve
     }
 }
 
+TEST_CASE ("Shared model alpha coverage uses the same quad derivative as inline coverage", "[.][shader][model-a2c]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const TextureMap textures;
+    const ShaderConstantMap constants;
+    for (const char* name : { "foliage4", "chroma4" }) {
+        for (const int coverage : { 0, 1 }) {
+            CAPTURE (name, coverage);
+            const ComboMap combos { { "ALPHATOCOVERAGE", coverage } }, overrides;
+            Shader shader (assets, name, combos, overrides, textures, textures, constants);
+            const auto driver = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ()).second;
+            // The driver text keeps a disabled copy of the original shader for diagnostics.
+            const auto active = driver.substr (0, driver.find ("#if 0"));
+            REQUIRE_FALSE (active.empty ());
+            CHECK ((active.find ("lwe_SingleSampleCoverageHeight") != std::string::npos) == (coverage == 1));
+            CHECK ((active.find ("lweCoverageWidth(alpha)") != std::string::npos) == (coverage == 1));
+            CHECK ((active.find ("#define lweCoverageWidth fwidthCoarse") != std::string::npos) == (coverage == 1));
+        }
+    }
+}
+
 TEST_CASE ("stock generic4 selects its coverage fallback at draw time", "[.][shader][generic4-a2c]") {
     // The production compatibility rule recognizes the original fragment by its full contents.
     const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
