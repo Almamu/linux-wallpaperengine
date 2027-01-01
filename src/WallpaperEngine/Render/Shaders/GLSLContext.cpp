@@ -745,6 +745,15 @@ R"(    precise float lweSquare = $v * $v;
 // Keep the lower edge of descending ramps in the same expression as the scale.
 void preserveRamps (std::string& fragment) {
     if (fragment.find ("smoothstep(") == std::string::npos) return;
+    // Linear dodge folds the mask edges into one multiply-add. Rounding the
+    // subtraction first can move the blended result across an RGBA8 threshold.
+    if (fragment.find (" + smoothstep(vec3(") != std::string::npos)
+        rewriteArithmetic (fragment,
+R"(    vec3 $out = mix($base.xyz, min($src.xyz + smoothstep(vec3(@lo), vec3(@hi), $noise), vec3(1.0)), vec3($blend));)",
+R"(    const float lweDodgeScale = 1.0 / (@hi - @lo);
+    vec3 lweDodgeRamp = fma($noise, vec3(lweDodgeScale), vec3(-@lo * lweDodgeScale));
+    vec3 $out = mix($base.xyz, min($src.xyz + smoothstep(vec3(0.0), vec3(1.0), lweDodgeRamp), vec3(1.0)), vec3($blend));)");
+
     if (fragment.find ("pow(smoothstep(") != std::string::npos)
         rewriteArithmetic (fragment,
 R"(    float $alpha = pow(smoothstep(@lo, @hi, $radius), 2.0);)",

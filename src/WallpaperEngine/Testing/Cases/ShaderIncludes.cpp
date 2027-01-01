@@ -2958,6 +2958,31 @@ void main() {
     }
 }
 
+TEST_CASE ("linear dodge fuses the constant-edge mask before the clamped blend", "[shader][arithmetic]") {
+    const std::string fragment = R"(
+uniform vec4 u_Color;
+uniform vec3 u_Noise;
+uniform float u_Strength;
+void main() {
+    vec4 base = u_Color;
+    vec4 source = u_Color;
+#if CUSTOM
+    vec3 ceiling = vec3(0.85);
+#else
+    const vec3 ceiling = vec3(1.0);
+#endif
+    vec3 result = mix(base.xyz, min(source.xyz + smoothstep(vec3(0.6), vec3(0.9), u_Noise), ceiling), vec3(u_Strength));
+    gl_FragColor = vec4(result, u_Color.a);
+}
+)";
+    for (int custom : { 0, 1 }) {
+        CAPTURE (custom);
+        const auto [v, f] = translateArithmetic (passthroughVertex, fragment, { { "CUSTOM", custom } });
+        CHECK ((f.find ("fma(u_Noise, vec3(lweDodgeScale)") != std::string::npos) == !custom);
+        CHECK (f.find ("smoothstep(vec3(") != std::string::npos); // Preserved for drivers without GPU shader 5.
+    }
+}
+
 TEST_CASE ("a signed fourth power squares clamped sine twice", "[shader][arithmetic]") {
     const std::string fragment = R"(
 uniform float u_Time;
