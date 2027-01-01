@@ -4904,12 +4904,15 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
 	m_viewRight = viewToLocal[0];
 	m_viewUp = viewToLocal[1];
 
-	// For untransformed screen sprites with no camera roll the reference
-	// projects world up into the camera plane before normalizing either
-	// tangent. Inverting the view first moves corners across subpixel edges.
-	const bool projectWorldUp = !reflection && !trail && !m_useRopeRenderer && !m_particleParent && !m_particle.parent
-	    && !m_particle.attachment && m_modelMatrix == flipY && roll == 0.0f
-	    && view[1][0] == 0.0f && view[1][1] > 0.0f
+	// On a banked camera the projected up axis can visibly diverge from
+	// screen up. World-space births no longer inherit a socket's rotation.
+	// Translated and yaw-only local emitters also keep their vertical axis.
+	const bool banked = view[1][0] != 0.0f;
+	const bool vertical = m_modelMatrix[1].x == 0.0f && m_modelMatrix[1].z == 0.0f
+	    && m_modelMatrix[1].y < 0.0f;
+	const bool projectWorldUp = !reflection && !trail && !m_useRopeRenderer && !m_particleParent
+	    && roll == 0.0f && view[1][1] > 0.0f
+	    && (banked ? vertical : !m_particle.parent && !m_particle.attachment && m_modelMatrix == flipY)
 	    && (m_particle.renderers.empty () || (m_particle.renderers[rendererIndex].name == "sprite"
 		&& m_particle.renderers[rendererIndex].orientation == "screen"));
 	if (projectParentUp || projectWorldUp) {
