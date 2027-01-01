@@ -2978,6 +2978,45 @@ void main() {
     }
 }
 
+TEST_CASE ("paired stripe masks keep the moving edges and rounded cubic products", "[shader][arithmetic]") {
+    const std::string fragment = R"(
+uniform float u_Height;
+uniform float u_Clock;
+uniform float u_Bias;
+uniform vec4 u_Color;
+#if SAME_EDGE
+#define INNER_SLOPE 6.0
+#else
+#define INNER_SLOPE 7.0
+#endif
+void main() {
+    float local = u_Height + 0.1;
+    float narrow = 1.0 - clamp(smoothstep(0.0, 0.01, local) * smoothstep(1.0 - local * INNER_SLOPE, 1.0 - local * 6.0, sin(local * 125.0 + u_Clock)), 0.0, 1.0);
+    float broad = 1.0 - clamp(smoothstep(0.0, 0.125, local) * smoothstep(-1.0 - local * 6.0, 1.0 - local * 6.0, sin(local * 125.0 + u_Clock)), 0.0, 1.0)
+#if CUSTOM
+        + u_Bias
+#endif
+    ;
+    gl_FragColor = u_Color;
+    gl_FragColor.w = max(u_Bias * broad, u_Color.w * narrow);
+}
+)";
+    for (const auto& [custom, sameEdge] : { std::pair { 0, 0 }, { 1, 0 }, { 0, 1 } }) {
+        CAPTURE (custom, sameEdge);
+        const auto [v, f] = translateArithmetic (passthroughVertex, fragment, { { "CUSTOM", custom }, { "SAME_EDGE", sameEdge } });
+        const bool matched = !custom && !sameEdge;
+        CHECK ((f.find ("float lweStripeWave = sin(fma(") != std::string::npos) == matched);
+        CHECK ((f.find ("precise float lweHaloAlpha = u_Bias * broad;") != std::string::npos) == matched);
+        CHECK ((f.find ("1.0 / 0.125") != std::string::npos) == matched);
+        CHECK ((f.find (" + u_Bias") != std::string::npos) == bool (custom));
+        if (matched) {
+            const auto fallback = f.find ("#else", f.find ("float lweStripeWave"));
+            REQUIRE (fallback != std::string::npos);
+            CHECK (f.find ("1.0 - clamp(smoothstep(", fallback) < f.find ("#endif", fallback));
+        }
+    }
+}
+
 TEST_CASE ("linear dodge fuses the constant-edge mask before the clamped blend", "[shader][arithmetic]") {
     const std::string fragment = R"(
 uniform vec4 u_Color;

@@ -508,6 +508,7 @@ bool rewriteArithmetic (std::string& source, std::string_view pattern, std::stri
         if (operands.contains ("$matrix")
             && source.find ("mat4 " + std::string (operands.at ("$matrix")) + ";") == std::string::npos) return 0;
         if (operands.contains ("@hi") && operands.at ("@lo") == operands.at ("@hi")) return 0;
+        if (operands.contains ("@inner") && operands.at ("@inner") == "0.0") return 0;
         if (operands.contains ("@outer") && operands.at ("@outer") == "0.0") return 0;
         return size - input.size ();
     };
@@ -759,6 +760,34 @@ R"(    vec3 $out = mix($base.xyz, min($src.xyz + smoothstep(vec3(@lo), vec3(@hi)
 R"(    const float lweDodgeScale = 1.0 / (@hi - @lo);
     vec3 lweDodgeRamp = fma($noise, vec3(lweDodgeScale), vec3(-@lo * lweDodgeScale));
     vec3 $out = mix($base.xyz, min($src.xyz + smoothstep(vec3(0.0), vec3(1.0), lweDodgeRamp), vec3(1.0)), vec3($blend));)");
+
+    // Paired stripe and halo masks share a sine. Keep the fused moving edges
+    // and multiply the rounded cubics before taking their complements.
+    if (fragment.find (" = 1.0 - clamp(smoothstep(0.0, ") != std::string::npos
+        && rewriteArithmetic (fragment,
+R"(    float $cut = 1.0 - clamp(smoothstep(0.0, @inner, $bar) * smoothstep(1.0 - ($bar * @lo), 1.0 - ($bar * @hi), sin(($bar * @rate) + $clock)), 0.0, 1.0);
+    float $smooth = 1.0 - clamp(smoothstep(0.0, @outer, $bar) * smoothstep((-1.0) - ($bar * @hi), 1.0 - ($bar * @hi), sin(($bar * @rate) + $clock)), 0.0, 1.0);)",
+R"(    float lweStripeWave = sin(fma($bar, @rate, $clock));
+    precise float lweStripeStart = fma(-$bar, @lo, 1.0);
+    precise float lweStripeEnd = fma(-$bar, @hi, 1.0);
+    precise float lweHaloStart = fma(-$bar, @hi, -1.0);
+    precise float lweStripeInv = 1.0 / (lweStripeEnd - lweStripeStart);
+    precise float lweStripe = clamp(lweStripeInv * (lweStripeWave - lweStripeStart), 0.0, 1.0);
+    precise float lweHalo = clamp((lweStripeWave - lweHaloStart) * 0.5, 0.0, 1.0);
+    precise float lweStripeGate = clamp($bar * (1.0 / @inner), 0.0, 1.0);
+    precise float lweHaloGate = clamp($bar * (1.0 / @outer), 0.0, 1.0);
+    precise float lweStripeCubic = (lweStripe * lweStripe) * fma(lweStripe, -2.0, 3.0);
+    precise float lweHaloCubic = (lweHalo * lweHalo) * fma(lweHalo, -2.0, 3.0);
+    precise float lweStripeGateCubic = (lweStripeGate * lweStripeGate) * fma(lweStripeGate, -2.0, 3.0);
+    precise float lweHaloGateCubic = (lweHaloGate * lweHaloGate) * fma(lweHaloGate, -2.0, 3.0);
+    precise float $cut = 1.0 - min(lweStripeCubic * lweStripeGateCubic, 1.0);
+    precise float $smooth = 1.0 - min(lweHaloCubic * lweHaloGateCubic, 1.0);)")) {
+        // Round halo opacity before selecting the greater of disc and halo alpha.
+        rewriteArithmetic (fragment,
+R"(    out_FragColor.w = max($glow * $halo, $color.w * $stripe);)",
+R"(    precise float lweHaloAlpha = $glow * $halo;
+    out_FragColor.w = max(lweHaloAlpha, $color.w * $stripe);)");
+    }
 
     if (fragment.find ("pow(smoothstep(") != std::string::npos)
         rewriteArithmetic (fragment,
