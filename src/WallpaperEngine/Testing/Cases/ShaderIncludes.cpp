@@ -3281,6 +3281,34 @@ void main() {
     }
 }
 
+TEST_CASE ("legacy model lighting keeps the hardware root of the two-channel normal", "[.][shader][legacy-normal]") {
+    const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
+    if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");
+    auto container = std::make_unique<Container> ();
+    container->mount (root, "/");
+    const AssetLocator assets (std::move (container));
+    const TextureMap textures;
+    const ComboMap overrides;
+    const ShaderConstantMap constants;
+    for (int reflection : { 0, 1 }) {
+        CAPTURE (reflection);
+        ComboMap combos { { WallpaperEngine::Render::Shaders::AuthoredModelClip, 1 },
+                          { "SCENE_ORTHO", 0 }, { "VERSION", 2 }, { "TEX4FORMAT", 9 },
+                          { "LIGHTING", 1 }, { "LIGHTS_SPOT", 3 }, { "LIGHTS_DIRECTIONAL", 1 },
+                          { "NORMALMAP", 1 }, { "TEX1FORMAT", 8 }, { "SHADINGGRADIENT", 1 },
+                          { "REFLECTION", reflection }, { "RIMLIGHTING", 1 - reflection } };
+        Shader model (assets, "generic3", combos, overrides, textures, textures, constants);
+        const auto driver = GLSLContext::get ().toGlsl (model.vertex (), model.fragment ()).second;
+        const auto active = driver.substr (0, driver.find ("#if 0"));
+        REQUIRE (active.find ("PerformLighting_Deprecated(") != std::string::npos);
+        CHECK (active.find ("fma(-normal.y, normal.y, fma(-normal.x, normal.x, 1.0))") != std::string::npos);
+        CHECK (active.find ("normal.z = sqrt(lweZ2);") != std::string::npos);
+        CHECK (active.find ("lwe_Diffuse(") == std::string::npos);
+        CHECK (active.find ("precise vec2 lweDisplaced") == std::string::npos);
+        CHECK ((active.find ("lweDisplaced = fma(") != std::string::npos) == bool (reflection));
+    }
+}
+
 TEST_CASE ("stock model reflection matches both helper and inline lighting", "[.][shader][planar-highlight]") {
     const auto* root = std::getenv ("LWE_TEST_STOCK_ASSETS");
     if (!root) SKIP ("Set LWE_TEST_STOCK_ASSETS to the Wallpaper Engine assets directory");

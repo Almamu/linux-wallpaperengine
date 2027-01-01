@@ -188,14 +188,20 @@ void preservePointLighting (std::string& source, bool model) {
              "fma(-compressedNormal.y, compressedNormal.y, fma(-compressedNormal.x, compressedNormal.x, 1.0))");
     replace ("((NH * NH) * (rSqr2 - 1.0)) + 1.0", "fma(NH * NH, fma(rSqr, rSqr, -1.0), 1.0)");
     replace ("(NV * (1.0 - roughnessScaled)) + roughnessScaled", "fma(NV, 1.0 - roughnessScaled, roughnessScaled)");
-    // Keep subtraction and multiplication separate without forcing the
-    // normal and specular calculations feeding F to use precise arithmetic.
-    replace ("vec3 ComputePBRLight(",
-             "vec3 lwe_Diffuse(vec3 F, float metallic) {\n"
-             "#ifdef GL_ARB_gpu_shader5\n    precise\n#endif\n"
-             "    vec3 value = (vec3(1.0) - F) * (1.0 - metallic);\n    return value;\n}\nvec3 ComputePBRLight(");
-    replace ("vec3 diffuse = (vec3(1.0) - F) * (1.0 - metallic);",
-             "vec3 diffuse = lwe_Diffuse(F, metallic);");
+    if (model && source.find ("vec3 DecompressNormal(") != std::string::npos) {
+        // Bound the rounded complements without propagating precise back
+        // through the lighting inputs and changing the normal's square root.
+        replace ("vec3 diffuse = (vec3(1.0) - F) * (1.0 - metallic);",
+                 "vec3 diffuse = min(vec3(1.0) - F, vec3(1.0) + abs(F)) * min(1.0 - metallic, 1.0 + abs(metallic));");
+    } else {
+        // Keep the image path's diffuse subtraction separate from the product.
+        replace ("vec3 ComputePBRLight(",
+                 "vec3 lwe_Diffuse(vec3 F, float metallic) {\n"
+                 "#ifdef GL_ARB_gpu_shader5\n    precise\n#endif\n"
+                 "    vec3 value = (vec3(1.0) - F) * (1.0 - metallic);\n    return value;\n}\nvec3 ComputePBRLight(");
+        replace ("vec3 diffuse = (vec3(1.0) - F) * (1.0 - metallic);",
+                 "vec3 diffuse = lwe_Diffuse(F, metallic);");
+    }
     replace ("return baseReflectance + ((vec3(1.0) - baseReflectance) * pow(max(1.0 - lightTheta, 0.001000000047497451305389404296875), 5.0));",
              "float x = max(1.0 - lightTheta, 0.001);\n    float x2 = x * x;\n"
              "    return fma(vec3(1.0) - baseReflectance, vec3(x * (x2 * x2)), baseReflectance);");
@@ -940,6 +946,12 @@ R"(    precise float lweScaledW = $uv.w * @scale;
     // vertical offset by aspect before applying the common strength. Some
     // shaders leave this in ApplyReflection instead of inlining it in main.
     if (fragment.find ("v_ScreenPos") != std::string::npos) {
+        // Round the aspect-scaled offset before Fresnel so the driver cannot
+        // fold both reflection gains together. On the older
+        // normal path, precise would also change how the driver computes Z.
+        const bool legacyNormal = fragment.find ("sqrt(lweZ2)") != std::string::npos;
+        const std::string precision = legacyNormal ? "" : "precise ";
+        const auto offset = legacyNormal ? "min($scaled, abs($scaled))" : "$scaled";
         constexpr std::string_view reflection = "vec3 ApplyReflection(";
         const auto entry = fragment.find (reflection) != std::string::npos ? reflection : "void main()";
         if (vertex.find ("lwe_ModelRows(") != std::string::npos && rewriteArithmetic (fragment,
@@ -956,9 +968,9 @@ R"(    vec3 lweProjected = $matrix[0].xyz * $n.x;
     $n = normalize(lweProjected);
     $n.y = -$n.y;
     vec3 $tmp = $n;
-    precise vec2 $scaled = ($tmp.xy * vec2(1.0, $screen.z)) * @gain;
-    $n.xy = $scaled;
-    precise vec2 lweDisplaced = fma($n.xy * (($fresnel * $fresnel) * ($fresnel * $fresnel)), vec2(@amount), $uv);
+    )" + precision + R"(vec2 $scaled = ($tmp.xy * vec2(1.0, $screen.z)) * @gain;
+    $n.xy = )" + offset + R"(;
+    )" + precision + R"(vec2 lweDisplaced = fma($n.xy * (($fresnel * $fresnel) * ($fresnel * $fresnel)), vec2(@amount), $uv);
     $uv = lweDisplaced;)", entry)) {
             // The edge fade uses a MAD with the precomputed scale and bias.
             // Keep the Fresnel subtraction rounded before multiplying the sample.
@@ -2502,15 +2514,11 @@ R"(    $color = ($color * min(1.0 - $fresnel, 1.0)) * $reflectivity;)");
 R"(        vec3 $dst = ((g_LSpot_Color[int($i)].xyz * $cookie) * g_LSpot_Color[int($i)].w) * g_LSpot_Color[int($i)].w;)",
 R"(        vec3 $dst = (g_LSpot_Color[int($i)].xyz * $cookie) * (g_LSpot_Color[int($i)].w * g_LSpot_Color[int($i)].w);)",
                 "vec3 PerformLighting_Deprecated(");
-            // Refine the reciprocal root once before combining the tangent axes.
-            // A rounded sqrt can move a grazing reflection across an RGB8 boundary.
+            // Stock takes the square root directly after the two fused subtractions.
             rewriteArithmetic (driverFragment,
 R"(    $n.z = sqrt(clamp((1.0 - ($n.x * $n.x)) - ($n.y * $n.y), 0.0, 1.0));)",
 R"(    precise float lweZ2 = max(fma(-$n.y, $n.y, fma(-$n.x, $n.x, 1.0)), 0.0);
-    precise float lweInvZ = lweZ2 > 0.0 ? inversesqrt(lweZ2) : 0.0;
-    precise float lweZ = lweZ2 * lweInvZ;
-    precise float lweResidual = fma(-lweZ, lweInvZ, 1.0);
-    $n.z = fma(lweZ2, lweInvZ, (0.5 * lweZ) * lweResidual);)", "vec3 DecompressNormal(");
+    $n.z = sqrt(lweZ2);)", "vec3 DecompressNormal(");
             rewriteArithmetic (driverFragment,
 R"(    mat3 $basis = mat3(vec3(v_Tangent), vec3(v_Bitangent), vec3(v_Normal));
     $n = $basis * $n;)",
