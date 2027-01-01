@@ -112,6 +112,30 @@ TEST_CASE ("Model one-shot markers follow the per-tick seconds cursor", "[model-
     CHECK (clock.frameAt (time) == 84.0f);
 }
 
+TEST_CASE ("A loop played once samples the last tick remainder without replaying markers", "[model-animation-blend]") {
+    WallpaperEngine::Data::Model::MdlAnimationClip clip {};
+    CModel::AnimationLayer layer { .clip = &clip, .single = true };
+    auto& clock = layer.timeline;
+    clock.fps = 24.0f;
+    clock.length = 114.0f;
+    clock.mode = "single";
+    clock.events = {{0.0f, "start"}, {114.0f, "end"}};
+    clock.setFrame (0.0f, 1.0);
+    layer.advanceSingleClock (5.735);
+    REQUIRE (clock.takeEvents (5.735).size () == 1);
+    CHECK_FALSE (layer.sampleLoopSeconds (5.735).has_value ());
+    layer.advanceSingleClock (5.769);
+    const auto remainder = layer.sampleLoopSeconds (5.769);
+    REQUIRE (remainder.has_value ());
+    CHECK (*remainder == Catch::Approx (.019f).margin (.000001f));
+    const auto events = clock.takeEvents (5.769);
+    REQUIRE (events.size () == 1);
+    CHECK (events.front ().name == "end");
+    CHECK (clock.takeEvents (5.769).empty ());
+    clip.mode = "single";
+    CHECK_FALSE (layer.sampleLoopSeconds (5.769).has_value ());
+}
+
 TEST_CASE ("Model pose weights sample the authored blend timeline", "[model-animation-blend]") {
     using namespace WallpaperEngine::Data;
     using Parsers::UserSettingParser;

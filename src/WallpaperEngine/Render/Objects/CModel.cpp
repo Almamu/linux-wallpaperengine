@@ -1089,6 +1089,14 @@ void CModel::AnimationLayer::advanceSingleClock (const double time) {
 }
 
 std::optional<float> CModel::AnimationLayer::sampleLoopSeconds (const double time) {
+    if (single && clip && (clip->mode.empty () || clip->mode == "loop") && timeline.playing
+        && timeline.fps > 0.0f && timeline.length > 0.0f && timeline.rate > 0.0f) {
+        // A loop played once still samples the remainder of its final tick.
+        // Leave the event timeline unfolded until retirement on the next tick.
+        const float duration = timeline.length / timeline.fps;
+        const float elapsed = timeline.elapsedFrame (time) / timeline.fps;
+        if (elapsed >= duration) return std::fmod (elapsed, duration);
+    }
     // Nonzero script seeks retain their explicit frame, including the closing key.
     if (timeline.mode != "loop" || !timeline.playing || timeline.timelineParent != nullptr
         || time < timeline.anchorTime || timeline.anchorFrame != 0.0 || timeline.rate <= 0.0f
@@ -1101,6 +1109,9 @@ std::optional<float> CModel::AnimationLayer::sampleLoopSeconds (const double tim
     // Keep the per-tick float rounding from the restart, just as at scene load.
     if (time < cursor.time || cursor.time < timeline.anchorTime || time == timeline.anchorTime)
         cursor = { .time = timeline.anchorTime };
+    // A socket can be sampled before event dispatch. Advance the shared
+    // loop clock there too, so a wrap isn't lost on the second read.
+    if (time > cursor.time) timeline.advanceCurveClock (time);
     if (time > cursor.time) {
         const float duration = timeline.length / timeline.fps;
         const float step = static_cast<float> (time - cursor.time) * timeline.rate;
@@ -1223,7 +1234,7 @@ void CModel::animationControlsChanged (PropertyAnimation& animation) {
     m_poseTime = std::numeric_limits<double>::quiet_NaN ();
 }
 
-void CModel::updateAnimationPose (const bool stepPhysics) const {
+void CModel::updateAnimationPose (const bool stepPhysics, const std::string* socket) const {
     const auto& animationData = this->m_model.animationData;
     if (animationData.bones.empty ()) {
 	return;
@@ -1237,8 +1248,22 @@ void CModel::updateAnimationPose (const bool stepPhysics) const {
     const auto frame = this->getScene ().getSceneFrame ();
     const bool advancePhysics = hasPhysics && stepPhysics && m_physicsFrame != frame
         && this->m_model.groupVisible->value->getBool () && this->isVisibleThroughParents ();
-    // Setup and lazy reads retain the current pose without consuming a physical update.
-    if (hasPhysics && !advancePhysics && !this->m_worldBones.empty ()) return;
+    std::optional<size_t> birthBone;
+    if (hasPhysics && !advancePhysics && !this->m_worldBones.empty ()) {
+        // A particle may need the current animation before the model's physics
+        // step. Keep the simulated pose for lazy reads and spring-driven sockets.
+        if (!socket || m_physicsFrame == frame) return;
+        const auto entry = animationData.attachments.find (*socket);
+        if (entry == animationData.attachments.end ()) return;
+        birthBone = entry->second.bone;
+        int32_t bone = *birthBone;
+        for (size_t i = 0; bone >= 0; ++i) {
+            if (i >= animationData.bones.size () || static_cast<size_t> (bone) >= animationData.bones.size ()) return;
+            const auto& joint = animationData.bones[bone];
+            if (joint.spring || joint.rope || !joint.dependencies.empty ()) return;
+            bone = joint.parent;
+        }
+    }
     if (sceneTime == this->m_poseTime && !advancePhysics) {
 	return;
     }
@@ -1248,19 +1273,25 @@ void CModel::updateAnimationPose (const bool stepPhysics) const {
 	const auto* settings = layer->settings;
 	const bool visible = settings != nullptr ? settings->visible->value->getBool () : layer->visible;
 	float weight = visible ? std::clamp (layer->evaluateBlend (sceneTime), 0.0f, 1.0f) : 0.0f;
+	const auto seconds = layer->sampleLoopSeconds (sceneTime);
 	if (layer->single) {
 	    const float elapsed = layer->timeline.elapsedFrame (sceneTime) / layer->timeline.fps;
 	    const float duration = layer->timeline.length / layer->timeline.fps;
-	    if (elapsed >= duration) continue;
+            if (elapsed >= duration && !seconds) continue;
 	    if (layer->blendTime > 0.0f) {
 		if (layer->blendIn) weight *= std::clamp (elapsed / layer->blendTime, 0.0f, 1.0f);
 		if (layer->blendOut) weight *= std::clamp ((duration - elapsed) / layer->blendTime, 0.0f, 1.0f);
 	    }
         }
-	const auto seconds = layer->sampleLoopSeconds (sceneTime);
 	activeAnimations.push_back ({ .animation = layer->clip, .time = seconds.value_or (0.0f), .weight = weight,
 	    .additive = settings != nullptr && settings->additive->value->getBool (),
 	    .frame = seconds ? *seconds * layer->timeline.fps : layer->timeline.frameAt (sceneTime), .enabled = visible });
+    }
+
+    if (birthBone) {
+        const auto pose = MdlAnimationEvaluator::evaluate (animationData, activeAnimations);
+        m_worldBones[*birthBone] = pose.worldBones[*birthBone];
+        return;
     }
 
     m_animationBounds = evaluateMdlAnimationBounds (activeAnimations,

@@ -31,8 +31,8 @@ public:
     /** Refresh pose and transforms once, after the scene scripts and camera update. */
     void prepareRender ();
     /** Sample an animated socket for a birth before render preparation, without stepping physics. */
-    void prepareAttachmentPose () const {
-        updateAnimationPose ();
+    void prepareAttachmentPose (const std::string& name) const {
+        updateAnimationPose (false, &name);
         // Scripts may still change blend weights or layer visibility before the draw.
         m_poseTime = std::numeric_limits<double>::quiet_NaN ();
     }
@@ -137,7 +137,7 @@ private:
     void syncModelDataMaterials ();
     void setupShadowProgram (int leavesUVMode = -1);
     void renderPasses (std::optional<RenderSortClass> renderClass);
-    void updateAnimationPose (bool stepPhysics = false) const;
+    void updateAnimationPose (bool stepPhysics = false, const std::string* socket = nullptr) const;
     void updateMorphBuffers ();
     void syncAnimationLayers () const;
     [[nodiscard]] glm::mat4 resolveModelMatrix (glm::vec2 parallax) const;

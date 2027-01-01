@@ -925,10 +925,12 @@ void CParticle::prepareLayerStep () {
             return emitter.name == "layerimage";
         })) return;
 
-    // World-space births keep the socket position and orientation at emission.
-    if ((m_particle.flags & 1) && m_particle.parent && m_particle.attachment && (m_emitting || m_pendingEmission)) {
+    // A paused system can still receive an animation-event burst. Keep
+    // publishing its socket each tick so that emitParticles snapshots the
+    // latest completed pose, even before automatic emission resumes.
+    if ((m_particle.flags & 1) && m_particle.parent && m_particle.attachment) {
         const auto* parent = dynamic_cast<const CModel*> (getScene ().getObject (*m_particle.parent));
-        if (parent) parent->prepareAttachmentPose ();
+        if (parent) parent->prepareAttachmentPose (*m_particle.attachment);
     }
     prepareAutomaticStep ();
 }
@@ -2917,9 +2919,9 @@ InitializerFunc CParticle::createVelocityRandomInitializer (const VelocityRandom
     DynamicValue* maxValue = init.max ? init.max->value.get () : nullptr;
     DynamicValue* speedOverride = getInstanceOverride ().speed->value.get ();
 
-    // Missing velocity bounds in a 2D scene span the XY plane. Explicit zero stays stationary.
+    // Missing bounds use a unit range per axis in 3D and a 32-pixel XY range in 2D. Explicit zero stays stationary.
     const glm::vec3 extent = getScene ().getScene ().camera.projection.isPerspective
-        ? glm::vec3 (0.0f) : glm::vec3 (32.0f, 32.0f, 0.0f);
+        ? glm::vec3 (1.0f) : glm::vec3 (32.0f, 32.0f, 0.0f);
     return [this, minValue, maxValue, speedOverride, extent] (ParticleInstance& p) {
 	const float speedMultiplier = (m_particle.flags & 16) != 0 ? 1.0f : speedOverride->getFloat ();
 	// The instance speed scales the authored range before sampling.
