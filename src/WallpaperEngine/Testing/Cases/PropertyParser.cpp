@@ -407,6 +407,106 @@ TEST_CASE ("Played one-shots cross interior markers after an exact landing", "[p
     }
 }
 
+TEST_CASE ("One-shot replay waits for the marker clock to finish", "[property-animation]") {
+    PropertyAnimation clock { .fps = 30.0f, .length = 90.0f, .mode = "single", .relative = false,
+        .events = {{0.0f, "start"}, {90.0f, "end"}}, .playing = false };
+    double time = 100.462;
+    clock.play (time);
+    REQUIRE (clock.takeEvents (time).size () == 1);
+    // The 90 recorded ticks sum to just over three seconds in double.
+    // The running float cursor still has one tick left when play() is called.
+    for (int i = 0; i < 90; ++i) {
+        time += i % 30 >= 6 && i % 30 < 16 ? .034f : .033f;
+        if (i == 89) clock.play (time); // A timer runs before marker dispatch.
+        clock.advanceCurveClock (time);
+        CHECK (clock.takeEvents (time).empty ());
+    }
+    CHECK (clock.isPlaying (time));
+    clock.play (time);
+    time += .033f;
+    clock.advanceCurveClock (time);
+    const auto end = clock.takeEvents (time);
+    REQUIRE (end.size () == 1);
+    CHECK (end.front ().name == "end");
+    CHECK_FALSE (clock.isPlaying (time));
+    clock.play (time);
+    const auto start = clock.takeEvents (time);
+    REQUIRE (start.size () == 1);
+    CHECK (start.front ().name == "start");
+}
+
+TEST_CASE ("Loop markers stay on the sampled curve across repeated wraps", "[property-animation]") {
+    PropertyAnimation clock { .fps = 30.0f, .length = 120.0f, .mode = "loop", .relative = false,
+        .events = {{0.0f, "start"}, {30.0f, "stop"}} };
+    double time = 0.0;
+    const auto step = [&] (float delta) {
+        time += delta;
+        clock.advanceCurveClock (time);
+        return clock.takeEvents (time);
+    };
+    // Replay the 30 Hz presentation cadence through the 53rd wrap. Absolute
+    // time has passed 212 s while the float curve is still on its final key.
+    step (.0001f);
+    for (int i = 0; i < 15; ++i) step (.034f);
+    for (int i = 0; i < 14; ++i) step (.035f);
+    for (int i = 0; i < 211 * 30 - 1; ++i) step (i % 30 < 20 ? .033f : .034f);
+    CHECK (step (.034f).empty ());
+    const auto start = step (.033f);
+    REQUIRE (start.size () == 1);
+    CHECK (start.front ().name == "start");
+    for (int i = 1; i < 30; ++i) CHECK (step (i < 20 ? .033f : .034f).empty ());
+    const auto stop = step (.033f);
+    REQUIRE (stop.size () == 1);
+    CHECK (stop.front ().name == "stop");
+}
+
+TEST_CASE ("Freezing a loop at a sampled marker cannot cross it backwards", "[property-animation]") {
+    PropertyAnimation clock { .fps = 30.0f, .length = 120.0f, .mode = "loop", .relative = false,
+        .events = {{30.0f, "stop"}} };
+    double time = 0;
+    for (int i = 0; i < 24; ++i) {
+        time += i < 4 ? .030f : .044f;
+        clock.advanceCurveClock (time);
+    }
+    REQUIRE (clock.takeEvents (time).size () == 1);
+    clock.setRate (0.0f, time);
+    CHECK (clock.takeEvents (time + .033f).empty ());
+}
+
+TEST_CASE ("A pre-tick loop command preserves markers already delivered", "[property-animation]") {
+    for (const bool pause : {false, true}) {
+        PropertyAnimation clock { .fps = 30.0f, .length = 6000.0f, .mode = "loop", .relative = false };
+        PropertyAnimation track { .events = {{5605.0f, "pulse"}}, .timelineParent = &clock };
+        double time = 0.0;
+        for (int i = 0; i < 11676; ++i) {
+            time += .016f;
+            track.advanceCurveClock (time);
+        }
+        REQUIRE (track.takeEvents (time).size () == 1);
+        // The next absolute frame is 5604.96. The sampled clock already passed 5605.
+        time += .016f;
+        if (pause) {
+            track.pause (time);
+            time += 1.0;
+            track.play (time);
+        } else {
+            track.setRate (0.0f, time);
+        }
+        track.advanceCurveClock (time);
+        CHECK (track.takeEvents (time).empty ());
+    }
+}
+
+TEST_CASE ("Linked markers retain every loop across a late tick", "[property-animation]") {
+    PropertyAnimation clock { .fps = 30.0f, .length = 120.0f, .mode = "loop", .relative = false };
+    PropertyAnimation track { .events = {{30.0f, "pulse"}}, .timelineParent = &clock };
+    track.advanceCurveClock (13.25);
+    CHECK (track.takeEvents (13.25).size () == 4);
+    clock.pause (13.25);
+    clock.play (14.0);
+    CHECK (track.takeEvents (14.0).empty ());
+}
+
 TEST_CASE ("Property animation pause preserves mirror direction and rate continuity", "[property-animation]") {
     PropertyAnimation animation { .fps = 10.0f, .length = 10.0f, .mode = "mirror", .relative = false };
     CHECK (animation.frameAt (1.5f) == Catch::Approx (5.0f));

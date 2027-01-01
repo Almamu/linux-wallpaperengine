@@ -48,7 +48,7 @@ public:
     struct AnimationLayer {
 	const ImageAnimationLayer* settings = nullptr;
 	const MdlAnimationClip* clip = nullptr;
-	PropertyAnimation timeline = {};
+	PropertyAnimation timeline { .modelClip = true };
 	std::string key;
 	float blend = 1.0f;
 	bool visible = true;

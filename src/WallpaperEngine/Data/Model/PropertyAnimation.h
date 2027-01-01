@@ -61,10 +61,13 @@ struct PropertyAnimation {
     // seconds. Explicit seeks and rate changes retain the unfolded timeline.
     struct {
 	double time = 0.0;
+	double completedFrames = 0.0;
 	float seconds = 0.0f;
 	bool reverse = false;
 	bool singleFromStart = false;
     } curveCursor {};
+    // Model layers prepare their clip clocks separately from property commands.
+    bool modelClip = false;
     void advanceCurveClock (double time);
 
     [[nodiscard]] double elapsedFrame (double time) const;
@@ -98,6 +101,7 @@ struct PropertyAnimation {
     [[nodiscard]] glm::vec3 evaluateVec3 (const glm::vec3& base, double time) const;
 
 private:
+    void advanceCommandClock (double time);
     void resetSingleEventClock ();
     [[nodiscard]] bool usesCurveCursor () const;
     [[nodiscard]] float evaluateFrame (int channel, float frame, float fallback) const;

@@ -15,6 +15,17 @@ float cubicBezier (const float p0, const float p1, const float p2, const float p
 
 double PropertyAnimation::elapsedFrame (const double time) const {
     if (timelineParent != nullptr) return timelineParent->elapsedFrame (time);
+    // A play() from update must see the same finish tick as the markers.
+    // Summing the steps again in double can restart a one-shot a tick early.
+    // Model clips already advance their anchor to the current frame.
+    if (playing && curveCursor.singleFromStart && anchorFrame == 0.0 && time == curveCursor.time) {
+        if (curveCursor.seconds >= length / fps) return length;
+        return static_cast<double> (curveCursor.seconds) * fps;
+    }
+    if (mode == "loop" && time == curveCursor.time && usesCurveCursor ()) {
+        // Keep the sampled phase when a marker pauses playback or changes rate.
+        return curveCursor.completedFrames + static_cast<double> (curveCursor.seconds) * fps;
+    }
     return anchorFrame + (playing ? (time - anchorTime) * fps * rate : 0.0f);
 }
 
@@ -45,8 +56,14 @@ void PropertyAnimation::resetSingleEventClock () {
         .singleFromStart = anchorFrame == 0.0 && rate == 1.0f && fps > 0.0f && length > 0.0f };
 }
 
+void PropertyAnimation::advanceCommandClock (const double time) {
+    // Timer and input handlers can run before the scene advances the property.
+    if (!modelClip && (mode == "loop" || curveCursor.singleFromStart)) advanceCurveClock (time);
+}
+
 void PropertyAnimation::play (const double time) {
     if (timelineParent != nullptr) { timelineParent->play (time); return; }
+    if (mode == "single") advanceCommandClock (time);
     if (isPlaying (time)) return;
 
     // Keep the unfolded timeline when resuming the reverse half of a mirror.
@@ -63,6 +80,7 @@ void PropertyAnimation::play (const double time) {
 
 void PropertyAnimation::pause (const double time) {
     if (timelineParent != nullptr) { timelineParent->pause (time); return; }
+    advanceCommandClock (time);
     anchorFrame = elapsedFrame (time);
     anchorTime = time;
     playing = false;
@@ -86,6 +104,7 @@ void PropertyAnimation::setFrame (const float frame, const double time) {
 void PropertyAnimation::setRate (const float value, const double time) {
     if (timelineParent != nullptr) { timelineParent->setRate (value, time); return; }
     if (!std::isfinite (value)) return;
+    advanceCommandClock (time);
     anchorFrame = elapsedFrame (time);
     anchorTime = time;
     rate = value;
@@ -167,7 +186,11 @@ void PropertyAnimation::advanceCurveClock (const double time) {
     }
     if (mode == "loop") {
 	curveCursor.seconds += delta;
-	if (curveCursor.seconds >= duration) curveCursor.seconds = std::fmod (curveCursor.seconds, duration);
+        if (curveCursor.seconds >= duration) {
+            // Count actual wraps, including multiple cycles crossed by a late tick.
+            curveCursor.completedFrames += std::floor (static_cast<double> (curveCursor.seconds) / duration) * length;
+            curveCursor.seconds = std::fmod (curveCursor.seconds, duration);
+        }
 	return;
     }
     if (delta >= duration) {
