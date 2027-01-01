@@ -2000,14 +2000,34 @@ R"(    precise float $time = fma($clock, $speed, $offset);
     $out = $delta;)");
 }
 
-// The second phase rounds the time product first. Both phases add the
-// rotated velocity in a final MAD, before the authored scale and aspect.
-void preserveRippleScroll (std::string& source) {
-    if (source.find (R"(vec2 rotateVec2(vec2 v, float r)
+constexpr std::string_view standardRotation = R"(vec2 rotateVec2(vec2 v, float r)
 {
     vec2 cs = vec2(cos(r), sin(r));
     return vec2((v.x * cs.x) - (v.y * cs.y), (v.x * cs.y) + (v.y * cs.x));
-})") == std::string::npos) return;
+})";
+
+void preserveFoliageRotation (std::string& vertex) {
+    if (vertex.find (standardRotation) == std::string::npos) return;
+    // Only the phase rotation rounds the sine product before the cosine MAD.
+    // Leave the independent noise-axis rotation unchanged.
+    rewriteArithmetic (vertex,
+R"(    vec2 $uv = a_TexCoord;
+    float $angle = g_Direction;
+    vec2 $phase = rotateVec2($uv, $angle);
+    v_Params.x = $phase.x;
+    v_Params.y = $phase.y;)",
+R"(    vec2 $uv = a_TexCoord;
+    float $angle = g_Direction;
+    vec2 $phase = rotateVec2($uv, $angle);
+    v_Params.x = $phase.x;
+    precise float lweFoliageSine = $uv.x * sin($angle);
+    v_Params.y = fma($uv.y, cos($angle), lweFoliageSine);)");
+}
+
+// The second phase rounds the time product first. Both phases add the
+// rotated velocity in a final MAD, before the authored scale and aspect.
+void preserveRippleScroll (std::string& source) {
+    if (source.find (standardRotation) == std::string::npos) return;
     // Native shaders square the speed first for both authored multiplication orders.
     for (const std::string phase : { "($speed * $speed) * $time", "($time * $speed) * $speed" }) {
         if (rewriteArithmetic (source,
@@ -2572,6 +2592,8 @@ R"(    vec3 $diffuse = min(vec3(1.0) - $f, vec3(1.0) + abs($f)) * min(1.0 - $met
         }
         auto driverVertex = vertexCompiler.compile ();
         preserveArithmetic (driverVertex, driverFragment);
+        if (driverFragment.find ("float lwe_FoliageDot(") != std::string::npos)
+            preserveFoliageRotation (driverVertex);
         if (worley) preserveWorleyProjection (driverVertex);
         if (worleyGain) preserveWorleyGain (driverFragment);
         if (fragment.find ("// Legacy arithmetic neongrid\n") != std::string::npos) {

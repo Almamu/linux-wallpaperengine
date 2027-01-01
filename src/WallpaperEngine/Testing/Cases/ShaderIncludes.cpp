@@ -681,7 +681,24 @@ void main() {
 
 TEST_CASE ("foliage keeps the stock phase and multiply-add order together", "[shader][foliage]") {
     auto container = std::make_unique<Container> ();
-    container->getVFS ().add ("shaders/effects/foliagesway.vert", "void main() { gl_Position = vec4(0.0); }");
+    container->getVFS ().add ("shaders/effects/foliagesway.vert", R"(
+attribute vec2 a_TexCoord;
+uniform float g_Direction;
+varying vec3 v_Params;
+vec2 rotateVec2(vec2 v, float r) {
+    vec2 cs = vec2(cos(r), sin(r));
+#if EDIT_ROTATION
+    return vec2(v.x, v.y * cs.x);
+#else
+    return vec2(v.x * cs.x - v.y * cs.y, v.x * cs.y + v.y * cs.x);
+#endif
+}
+void main() {
+    v_Params.xy = rotateVec2(a_TexCoord, g_Direction);
+    v_Params.z = 1.0;
+    gl_Position = vec4(a_TexCoord, 0.0, 1.0);
+}
+)");
     container->getVFS ().add ("shaders/effects/foliagesway.frag", R"(
 uniform float _lweFragment_g_Phase;
 uniform float _lweFragment_g_Speed;
@@ -712,10 +729,13 @@ void main() {
     const ShaderConstantMap constants;
     const TextureMap textures;
     const ComboMap overrides;
-    for (int custom : { 0, 1 }) {
-        const ComboMap combos { { "CUSTOM", custom } };
+    for (int edit : { 0, 1, 2 }) {
+        const bool custom = edit == 1;
+        const ComboMap combos { { "CUSTOM", custom }, { "EDIT_ROTATION", edit == 2 } };
         Shader shader (assets, "effects/foliagesway", combos, overrides, textures, textures, constants);
         const auto result = GLSLContext::get ().toGlsl (shader.vertex (), shader.fragment ());
+        const auto vertex = result.first.substr (0, result.first.find ("#if 0"));
+        CHECK ((vertex.find ("precise float lweFoliageSine = ") != std::string::npos) == (edit == 0));
         const auto active = result.second.substr (0, result.second.find ("#if 0"));
         CHECK ((active.find ("lwe_CPhase = fma(") != std::string::npos) == !custom);
         CHECK ((active.find ("lwe_FoliageDot(csines, amp)") != std::string::npos) == !custom);
