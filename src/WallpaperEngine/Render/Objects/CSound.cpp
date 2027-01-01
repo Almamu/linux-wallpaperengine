@@ -126,7 +126,7 @@ bool CSound::attachPendingStream () {
     stream->setGain (this->getGain () * this->m_distanceGain);
     stream->setStereoGain (this->m_stereoGain.x, this->m_stereoGain.y);
     stream->setPaused (!this->m_playing);
-    this->m_nextStartRemaining = std::max (0.0, stream->getDuration () + this->m_pendingDelay);
+    this->m_nextStartRemaining = std::max (0.0f, static_cast<float> (stream->getDuration ()) + this->m_pendingDelay);
     this->m_lastCompletion = 0;
     this->m_waiting = false;
     this->m_started = true;
@@ -139,7 +139,8 @@ bool CSound::attachPendingStream () {
     }
     const int id = this->getScene ().getAudioContext ().addStream (stream.get ());
     this->m_audioStreams.emplace (id, stream.release ());
-    return false;
+    // This tick's elapsed time predates playback. Start counting on the next tick.
+    return true;
 }
 
 void CSound::unload (const bool recordSingleCompletion) {
@@ -223,7 +224,7 @@ void CSound::render () {
     if (mode == "random" && gain > 0.0f && outputEnabled) {
 	// Native random timing starts with duration + delay and freezes when the
 	// combined gain is zero, even if an already playing handle finishes silently.
-	this->m_nextStartRemaining = std::max (0.0, this->m_nextStartRemaining - delta);
+	this->m_nextStartRemaining = std::max (0.0f, this->m_nextStartRemaining - static_cast<float> (delta));
     }
     if (!this->m_audioStreams.empty ()) {
 	const auto* stream = this->m_audioStreams.begin ()->second;

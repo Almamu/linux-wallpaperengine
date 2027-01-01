@@ -44,7 +44,7 @@ public:
 
 protected:
     void load ();
-    /** Adds a stream built by load () once its worker is done; true while it is still being built */
+    /** Returns true while the stream is opening and on the tick that attaches it. */
     bool attachPendingStream ();
     void unload (bool recordSingleCompletion = false);
     [[nodiscard]] float getGain () const;
@@ -54,7 +54,7 @@ private:
     std::map<int, Audio::AudioStream*> m_audioStreams = {};
     /** Stream being opened off the render thread, and the random-mode delay chosen for it */
     std::future<std::unique_ptr<Audio::AudioStream>> m_pendingStream;
-    double m_pendingDelay = 0.0;
+    float m_pendingDelay = 0.0f;
     std::string m_pendingFile;
 
     const Sound& m_sound;
@@ -67,7 +67,9 @@ private:
     bool m_paused = false;
     bool m_waiting = false;
     bool m_started = false;
-    double m_nextStartRemaining = 0.0;
+    // Native subtracts each tick in float. Even a one-tick shift changes
+    // when the next random delay consumes the shared scene stream.
+    float m_nextStartRemaining = 0.0f;
     double m_previousTime = 0.0;
     /** OpenAL retains each handle's attenuation settings until the next playback. */
     float m_attenuation = 1.0f;
