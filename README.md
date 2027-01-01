@@ -168,6 +168,7 @@ If you're one of those developers, feel free to open an issue to get your projec
 - [wallpaperengine-gui](https://github.com/MikiDevLog/wallpaperengine-gui) by @MikiDevLog
 - [linux-wallpaperengine-controllfer for Noctalia Shell](https://noctalia.dev/plugins/linux-wallpaperengine-controller/) by @PaloMiku
 - [waypaper](https://github.com/anufrievroman/waypaper) by @anufrievroman
+- [WE Manager](https://github.com/WallpaperEngineLover/we_manager) by @WallpaperEngineLover (uses the [linux-wallpaperengine-kde](https://github.com/WallpaperEngineLover/linux-wallpaperengine-kde) fork)
 
 ### 🔧 Common Options
 
