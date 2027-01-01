@@ -30,6 +30,7 @@
 #include "WallpaperEngine/Data/Utils/MemoryStream.h"
 #include "WallpaperEngine/Data/Utils/ScopeGuard.h"
 #include "WallpaperEngine/Logging/Log.h"
+#include "WallpaperEngine/Maths.h"
 #include "WallpaperEngine/Render/CTexture.h"
 #include "WallpaperEngine/Render/CompositionScratch.h"
 #include "WallpaperEngine/Render/Utils/CanvasProjection.h"
@@ -3804,7 +3805,7 @@ void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
         );
     }
     if (alignedPlanar) {
-        // Project the canvas offset separately from the origin and rotated alignment.
+        // Stock rotates the edge offset in scene coordinates before projecting the image origin.
         const auto& scene = getScene ();
         const auto screen = glm::translate (m_sceneViewProjectionMatrix,
             glm::vec3 (resolveParallaxOffset (), transform.origin.z));
@@ -3812,8 +3813,12 @@ void CImage::updateEffectSceneMatrix (const ResolvedTransform& transform) {
             glm::vec3 (-scene.getWidth () * 0.5f, scene.getHeight () * 0.5f, 0.0f));
         const glm::vec4 origin (transform.origin.x, -transform.origin.y, 0.0f, 0.0f);
         const float alignment = m_size.x * (m_image.alignment == "left" ? 0.5f : -0.5f);
-        m_effectSceneProjection[3] = canvas[3] + (m_sceneViewProjectionMatrix * origin
-            + m_effectSceneProjection[0] * alignment);
+        const auto [sine, cosine] = Maths::rotationSinCos (-transform.angles.z);
+        const glm::vec4 xAxis = glm::vec4 (cosine, sine, 0.0f, 0.0f) * scale.x;
+        const glm::vec4 yAxis = glm::vec4 (-sine, cosine, 0.0f, 0.0f) * scale.y;
+        m_effectSceneProjection[0] = m_sceneViewProjectionMatrix * xAxis;
+        m_effectSceneProjection[1] = m_sceneViewProjectionMatrix * yAxis;
+        m_effectSceneProjection[3] = canvas[3] + m_sceneViewProjectionMatrix * (origin + xAxis * alignment);
     }
     if (m_image.model->passthrough && isCompositionLayer () && !m_compositionFBO
         && m_retainedEffectPresentation && usesCanvasProjection ()) {
