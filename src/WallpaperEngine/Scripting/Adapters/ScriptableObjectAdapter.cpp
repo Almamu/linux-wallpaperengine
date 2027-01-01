@@ -1363,7 +1363,10 @@ JSValue scriptableobject_property_get (JSContext* ctx, JSValueConst obj_val, JSA
 	    auto& adapters = container->adapter.getEngine ().getAdapters ();
 	    switch (property.getType ()) {
 		case DynamicValue::Float:
-		case DynamicValue::Int: return JS_NewFloat64 (ctx, setting->evaluateFloat (time));
+		case DynamicValue::Int: {
+		    const float sample = setting->evaluateFloat (time);
+		    return JS_NewFloat64 (ctx, property.usesScriptDegrees () ? glm::degrees (sample) : sample);
+		}
 		case DynamicValue::Vec2: {
 		    DynamicValue sampled (glm::vec2 (setting->evaluateVec3 (time)));
 		    return adapters.vec2->instantiate (sampled, true);
@@ -1465,7 +1468,7 @@ int scriptableobject_property_set (
 	} else if (JS_IsNumber (val)) {
 	    double number = 0.0;
 	    JS_ToFloat64 (ctx, &number, val);
-	    property.update (static_cast<float> (number), DynamicValue::UpdateSource::User);
+	    property.update (property.fromScriptFloat (static_cast<float> (number)), DynamicValue::UpdateSource::User);
 	} else if (JS_IsObject (val)) {
 	    const auto component = [ctx, &val] (const char* key) -> float {
 		JSValue field = JS_GetPropertyStr (ctx, val, key);

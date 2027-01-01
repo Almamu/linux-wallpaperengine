@@ -59,6 +59,11 @@ public:
     [[nodiscard]] const glm::vec3& getVec3 () const;
     [[nodiscard]] const glm::vec2& getVec2 () const;
     [[nodiscard]] const float& getFloat () const;
+    // Shader controls marked rad2deg store radians but expose degrees to SceneScript.
+    void setScriptDegrees (bool degrees) { m_scriptDegrees = degrees; }
+    [[nodiscard]] bool usesScriptDegrees () const { return m_scriptDegrees; }
+    [[nodiscard]] float getScriptFloat () const { return m_scriptDegrees ? glm::degrees (m_float) : m_float; }
+    [[nodiscard]] float fromScriptFloat (float value) const { return m_scriptDegrees ? glm::radians (value) : value; }
     [[nodiscard]] const int& getInt () const;
     [[nodiscard]] const bool& getBool () const;
     [[nodiscard]] const std::string& getString () const;
@@ -154,6 +159,7 @@ private:
     float m_float = 0.0f;
     int m_int = 0;
     bool m_bool = false;
+    bool m_scriptDegrees = false;
     std::string m_string;
     UnderlyingType m_type = Null;
     std::optional<ConditionInfo> m_condition = std::nullopt;

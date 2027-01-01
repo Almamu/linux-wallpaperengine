@@ -119,7 +119,15 @@ CPass::CPass (
     m_runtimeCombos (std::move (runtimeCombos)), m_target (target),
     m_effectFBOBindings (std::move (effectFBOBindings)),
     m_blendingmode (pass.blending), m_depthtestmode (pass.depthtest), m_depthwritemode (pass.depthwrite) {
-    if (!deferShaderSetup) this->initialize ();
+    // Scripts on initially hidden effects still run before their first draw.
+    // Resolve scalar control units before dispatching init().
+    const auto scriptedScalar = [] (const auto& entry) {
+	const auto& value = entry.second->value;
+	return value && value->getScriptSource () &&
+	       (value->getType () == DynamicValue::Float || value->getType () == DynamicValue::Int);
+    };
+    if (!deferShaderSetup || std::ranges::any_of (m_override.constants, scriptedScalar) ||
+	std::ranges::any_of (m_pass.constants, scriptedScalar)) this->initialize ();
     if (!m_userTextureEntries.empty ()) {
 	m_renderable.getScene ().registerUserTexturePass (this);
     }
@@ -1930,6 +1938,10 @@ void CPass::setupShaderVariables () {
     for (const auto* constants : { &this->m_pass.constants, &this->m_override.constants }) {
 	for (const auto& [name, value] : *constants) {
 	    auto [vertex, fragment] = this->m_shader->findParameter (name);
+	    if (value->value->getScriptSource ()) {
+		value->value->setScriptDegrees ((vertex && vertex->usesScriptDegrees ()) ||
+					       (fragment && fragment->usesScriptDegrees ()));
+	    }
 	    if (vertex && fragment && vertex->getName () == fragment->getName ()) fragment = nullptr;
 	    for (const auto* variable : { vertex, fragment }) {
 		if (!variable) continue;

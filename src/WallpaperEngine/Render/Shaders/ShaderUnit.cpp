@@ -2901,6 +2901,8 @@ void ShaderUnit::parseParameterConfiguration (
     }
 
     if (material.has_value () && parameter != nullptr) {
+	const auto conversion = data.find ("conversion");
+	parameter->setScriptDegrees (type == "float" && conversion != data.end () && *conversion == "rad2deg");
 	parameter->setIdentifierName (*material);
 	parameter->setName (name);
 

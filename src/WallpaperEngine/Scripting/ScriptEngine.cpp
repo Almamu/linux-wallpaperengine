@@ -111,6 +111,7 @@ JSValue ScriptEngine::scriptPropertyToJs (const UserSetting& setting) const {
 }
 
 JSValue ScriptEngine::dynamicToJs (DynamicValue& value, const bool snapshotVectors) const {
+    if (value.usesScriptDegrees ()) return JS_NewFloat64 (this->m_context, value.getScriptFloat ());
     switch (value.getType ()) {
 	case DynamicValue::Null:
 	    return JS_NULL;
@@ -306,6 +307,13 @@ static void jsToDynamicValue (JSContext* ctx, JSValue val, DynamicValue& source)
 	// are snapshots; mutating them alone does not write back to the property.
 	// Missing hooks also return undefined through call().
 	return;
+    }
+
+    if (source.usesScriptDegrees () && JS_IsNumber (val)) {
+        double degrees;
+        JS_ToFloat64 (ctx, &degrees, val);
+        source.update (source.fromScriptFloat (static_cast<float> (degrees)), DynamicValue::UpdateSource::Script);
+        return;
     }
 
     if (tag == JS_TAG_INT) {

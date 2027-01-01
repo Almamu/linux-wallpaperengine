@@ -80,6 +80,27 @@ compileLinked (const std::string& vertexSource, const std::string& fragmentSourc
 }
 } // namespace
 
+TEST_CASE ("Only rad2deg scalar shader controls use degrees in scripts", "[shader][script-angle]") {
+    const auto assets = shaderAssets ("");
+    const ShaderConstantMap constants;
+    const TextureMap textures;
+    const ComboMap combos;
+    const std::string source = R"(
+uniform float g_Spin; // {"material":"spin","conversion":"rad2deg","default":1.0}
+uniform float g_Direction; // {"material":"angle","direction":true,"default":1.0}
+void main() { gl_FragColor = vec4(g_Spin + g_Direction); }
+)";
+    ShaderUnit unit (GLSLContext::UnitType_Fragment, "angle.frag", source, *assets, constants, textures,
+                     textures, combos, combos);
+    const auto& parameters = unit.getParameters ();
+    REQUIRE (parameters.size () == 2);
+    CHECK (parameters[0]->getFloat () == 1.0f);
+    CHECK (parameters[0]->getScriptFloat () == 57.295780181884766f);
+    CHECK (parameters[0]->fromScriptFloat (90.0f) == 1.5707963267948966f);
+    CHECK (parameters[1]->getScriptFloat () == 1.0f);
+    CHECK (parameters[1]->fromScriptFloat (90.0f) == 90.0f);
+}
+
 TEST_CASE ("shared material controls retain their stage defaults", "[shader][stage-defaults]") {
     auto container = std::make_unique<Container> ();
     container->getVFS ().add ("shaders/sway.vert", R"(
