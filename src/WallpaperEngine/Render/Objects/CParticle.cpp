@@ -4764,9 +4764,10 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     // Apply parallax in view space before projecting the canvas corner.
     // Rounding the projected eye and parallax separately moves ribbon edges.
     const bool sceneCanvas = !is3D && !reflection && !m_particleParent && (m_particle.flags & 4) == 0;
-    const bool sharedCanvas = m_particleParent && !is3D && !reflection && !trail && !m_followsWorldParticle
-	&& (m_particle.flags & 5) == 0 && (m_particleParent->m_particle.flags & 5) == 0
+    const bool sharedBasis = m_particleParent && !is3D && !reflection && !trail && !m_followsWorldParticle
+	&& (m_particle.flags & 1) == 0 && (m_particle.flags & 5) == (m_particleParent->m_particle.flags & 5)
 	&& m_modelMatrix == m_particleParent->m_modelMatrix;
+    const bool sharedCanvas = sharedBasis && (m_particle.flags & 4) == 0;
     if (sceneCanvas && worldSpace && spriteTrail) {
         // The native canvas maps Z from [-2000, 2000] to [0, 1]. OpenGL
         // clips against [-1, 1] before the viewport depth transform.
@@ -4817,7 +4818,7 @@ void CParticle::updateMatrices (const ReflectionView* reflection, size_t rendere
     // The screen-facing sprite basis is built in emitter space. Project
     // the layer's up axis into the camera plane before applying the model
     // transpose. With a tilted layer the local tangents can also have depth.
-    if (!is3D && !worldSpace && !reflection && (!m_particleParent || sharedCanvas)
+    if (!is3D && !worldSpace && !reflection && (!m_particleParent || sharedBasis)
         && !m_particle.parent && !m_particle.attachment
         && !trail && !m_useRopeRenderer && m_modelMatrix[2].z > 0.0f) {
         const glm::mat3 toLocal = glm::transpose (glm::mat3 (m_modelMatrix));
